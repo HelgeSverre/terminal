@@ -85,7 +85,7 @@ import Testing
     #expect(SessionKeeper.claim(socketPath: socketPath(), count: 1) == nil)
   }
 
-  @Test func handoffIsOffUnlessAskedFor() {
+  @Test func handoffDirectoryFollowsThePreference() {
     let home = URL(fileURLWithPath: "/Users/someone")
     let installed = URL(fileURLWithPath: "/Applications/Helge Terminal.app")
     let built = URL(fileURLWithPath: "/Users/someone/code/terminal/dist/Terminal.app")

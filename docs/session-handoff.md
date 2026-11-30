@@ -1,6 +1,6 @@
 # Session handoff: replacing the app under running programs
 
-Status: experimental, off unless enabled. Verified locally with real programs
+Status: experimental, on by default for the installed app since 0.6.6. Verified locally with real programs
 on 2026-11-18, including an update installed by Sparkle from a local feed
 (`just update-rehearsal`, below). Evidence is in
 [reports/session-handoff-2026-11-18](../reports/session-handoff-2026-11-18/README.md).
@@ -11,11 +11,11 @@ or an update, while shells, editors, agents and anything else in its panes
 keep running. The new app shows the same windows, tabs and splits, with the
 same processes behind them.
 
-## Enabling it
+## Turning it on and off
 
 | Copy | How |
 | --- | --- |
-| Installed app | `defaults write no.helgesverre.terminal KeepSessionsAcrossRelaunch -bool true`, then restart it once |
+| Installed app | On by default. Turn it off with `defaults write no.helgesverre.terminal KeepSessionsAcrossRelaunch -bool false`, then restart it once |
 | Development build | Pass `--handoff-directory DIRECTORY` |
 
 When enabled, the app menu has **Relaunch Keeping Sessions**, and an update

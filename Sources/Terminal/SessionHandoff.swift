@@ -31,16 +31,17 @@ struct HandoffManifest: Codable {
 }
 
 enum SessionHandoffLocation {
-  /// The preference that turns handoff on for an installed copy. It is an
-  /// experiment and off unless set:
-  /// `defaults write no.helgesverre.terminal KeepSessionsAcrossRelaunch -bool true`.
+  /// The preference that controls handoff for an installed copy. It is on
+  /// unless turned off:
+  /// `defaults write no.helgesverre.terminal KeepSessionsAcrossRelaunch -bool false`.
   static let preference = "KeepSessionsAcrossRelaunch"
+  static var isEnabled: Bool { UserDefaults.standard.object(forKey: preference) as? Bool ?? true }
   /// Where handoffs are left: where `--handoff-directory` says, or, for an
-  /// installed copy with the preference set, beside its recovery state. A
+  /// installed copy with the preference on, beside its recovery state. A
   /// copy with neither does not hand off, so a development build cannot
   /// take an installed app's panes.
   static func directory(arguments: [String], bundle: URL, home: URL,
-                        enabled: Bool = UserDefaults.standard.bool(forKey: preference)) -> URL? {
+                        enabled: Bool = isEnabled) -> URL? {
     #if TERMINAL_DIAGNOSTICS
     if let rehearsal = UpdateRehearsal.current { return rehearsal.handoffDirectory }
     #endif
