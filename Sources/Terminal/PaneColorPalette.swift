@@ -153,6 +153,10 @@ final class PaneColorPaletteView: NSView, NSTextFieldDelegate {
     hexInput.delegate = self
     hexInput.target = self
     hexInput.action = #selector(commitCustomHex(_:))
+    // Only Return commits. The field holds the current color, so committing
+    // when focus leaves it would pick that color and close the popover the
+    // moment it opens and moves focus to the grid.
+    hexInput.cell?.sendsActionOnEndEditing = false
     hexInput.setAccessibilityLabel("Custom pane color hex")
     hexInput.setAccessibilityIdentifier("no.helgesverre.terminal.pane.color.hex")
     stack.addArrangedSubview(custom)

@@ -138,4 +138,16 @@ import Testing
     let group = try #require(swatch.superview?.superview)
     #expect(group.accessibilityRole() == .radioGroup && group.accessibilityLabel() == "Pane color")
   }
+
+  /// Opening the popover moves focus from the hex field, which holds the
+  /// current color, to the grid. Leaving the field must not pick that color:
+  /// the pick closed the popover the moment it opened.
+  @Test func leavingTheHexFieldDoesNotPick() throws {
+    let host = Host()
+    host.palette.selected = PaneColorChoice.palette[3].color
+    #expect(host.window.makeFirstResponder(host.hexField))
+    #expect(host.palette.focusSelection())
+    #expect(host.picks.isEmpty, "focus leaving the hex field picked \(host.picks)")
+    #expect(host.focused === host.palette.swatches[3])
+  }
 }

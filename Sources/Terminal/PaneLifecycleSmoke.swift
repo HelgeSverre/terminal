@@ -46,7 +46,7 @@ import TerminalUI
   /// defers a layout transaction; it also avoids forcing a renderer display.
   private enum Step: String {
     case initial, titleSetup, waitForInactiveTitle, waitForActiveTitle, waitForBackgroundTitle
-    case waitForBackgroundExit, deactivateWindow, clickInactivePane, verifyInactiveClick, nest, position, closeRight, verifyPromotion, resplit, verifyResplit
+    case waitForBackgroundExit, deactivateWindow, clickInactivePane, verifyInactiveClick, rightClickHeader, verifyColorPopover, nest, position, closeRight, verifyPromotion, resplit, verifyResplit
     case headersOff, headersOn, verifyHeadersOn
     case prepareNarrowLeaf, positionNarrowLeaf, splitNarrowLeaf, verifyNarrowLeaf
     case resizeNarrowSmaller, verifyNarrowSmaller, resizeNarrowLarger, verifyNarrowLarger
@@ -187,6 +187,34 @@ import TerminalUI
       guard window.firstResponder === right else {
         return finish(error: "first click on an unfocused window did not focus the clicked pane")
       }
+      schedule(.rightClickHeader)
+
+    case .rightClickHeader:
+      guard let window = controller.window, let right, let presentation = controller.panePresentation(for: right) else {
+        return finish(error: "missing pane for header right-click")
+      }
+      // A right-click on the header goes through the window like a user's,
+      // so whatever sits over the header would swallow it here too.
+      let local = NSPoint(x: presentation.bounds.midX, y: TerminalPanePresentationView.headerHeight / 2)
+      let point = presentation.convert(local, to: nil)
+      let hit = window.contentView?.superview?.hitTest(point) ?? window.contentView?.hitTest(point)
+      for (type, number) in [(NSEvent.EventType.rightMouseDown, 9_003), (.rightMouseUp, 9_004)] {
+        guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, eventNumber: number, clickCount: 1, pressure: type == .rightMouseDown ? 1 : 0)
+        else { return finish(error: "could not synthesize header right-click") }
+        window.sendEvent(event)
+      }
+      let hitName = hit.map { String(describing: type(of: $0)) } ?? "nil"
+      waitFor(.verifyColorPopover, failure: "right-click on a pane header did not open the color popover (hit \(hitName))") {
+        presentation.isChoosingColor
+      }
+
+    case .verifyColorPopover:
+      guard let right, let presentation = controller.panePresentation(for: right) else {
+        return finish(error: "missing pane after header right-click")
+      }
+      presentation.dismissColorPopover()
       schedule(.nest)
 
     case .nest:
@@ -532,11 +560,11 @@ import TerminalUI
     pane.session.rawInput(Data("\u{1B}]2;\(title)\u{07}".utf8))
   }
 
-  private func waitFor(_ step: Step, attempts: Int = 0, _ condition: @escaping () -> Bool) {
+  private func waitFor(_ step: Step, attempts: Int = 0, failure: String? = nil, _ condition: @escaping () -> Bool) {
     if condition() { return schedule(step) }
-    guard attempts < 100 else { return finish(error: "timed out waiting for \(step.rawValue)") }
+    guard attempts < 100 else { return finish(error: failure ?? "timed out waiting for \(step.rawValue)") }
     DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(20)) { [weak self] in
-      self?.waitFor(step, attempts: attempts + 1, condition)
+      self?.waitFor(step, attempts: attempts + 1, failure: failure, condition)
     }
   }
 
