@@ -139,9 +139,6 @@ import Testing
     #expect(group.accessibilityRole() == .radioGroup && group.accessibilityLabel() == "Pane color")
   }
 
-  /// Opening the popover moves focus from the hex field, which holds the
-  /// current color, to the grid. Leaving the field must not pick that color:
-  /// the pick closed the popover the moment it opened.
   @Test func leavingTheHexFieldDoesNotPick() throws {
     let host = Host()
     host.palette.selected = PaneColorChoice.palette[3].color

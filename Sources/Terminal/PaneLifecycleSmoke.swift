@@ -193,8 +193,6 @@ import TerminalUI
       guard let window = controller.window, let right, let presentation = controller.panePresentation(for: right) else {
         return finish(error: "missing pane for header right-click")
       }
-      // A right-click on the header goes through the window like a user's,
-      // so whatever sits over the header would swallow it here too.
       let local = NSPoint(x: presentation.bounds.midX, y: TerminalPanePresentationView.headerHeight / 2)
       let point = presentation.convert(local, to: nil)
       let hit = window.contentView?.superview?.hitTest(point) ?? window.contentView?.hitTest(point)

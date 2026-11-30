@@ -49,7 +49,6 @@ final class TerminalPanePresentationView: NSView {
   var onClose: (() -> Void)?
   var onColorChanged: (() -> Void)?
   var savedColor: String? { chosenColor?.hex }
-  /// The color popover is open.
   var isChoosingColor: Bool { colorPopover.isShown }
   func dismissColorPopover() { colorPopover.dismiss() }
 
