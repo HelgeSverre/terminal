@@ -15,6 +15,12 @@ package struct ViewportPresentation {
 
   package var fraction: CGFloat { position - CGFloat(anchor) }
 
+  /// The fraction the rows on screen were last drawn with. A requested scroll
+  /// moves `fraction` at once, but the rows only when its snapshot arrives;
+  /// until then they stay where they were instead of returning to the row edge.
+  package var presentedFraction: CGFloat { pending == nil ? fraction : heldFraction }
+  private var heldFraction: CGFloat = 0
+
   /// Call after `scroll` returned lines that were sent to the session.
   package mutating func awaitScroll(now: TimeInterval) { pending = anchor; pendingSince = now }
 
@@ -37,9 +43,11 @@ package struct ViewportPresentation {
 
   package mutating func scroll(delta: CGFloat, lineHeight: CGFloat, maximum: Int) -> Int {
     guard delta.isFinite, lineHeight.isFinite, lineHeight > 0 else { return 0 }
+    let presented = presentedFraction
     position = min(CGFloat(max(0, maximum)), max(0, position + delta / lineHeight))
     let previous = anchor
     anchor = Int(ceil(position))
+    if anchor != previous { heldFraction = presented }
     return anchor - previous
   }
 

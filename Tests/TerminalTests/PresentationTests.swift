@@ -109,6 +109,26 @@ import TerminalInterop
     #expect(viewport.pending == nil && viewport.anchor == 0)
   }
 
+  @Test static func rowCrossingHoldsThePresentedFractionUntilItsSnapshot() {
+    var viewport = ViewportPresentation()
+    viewport.reset(offset: 5)
+    #expect(viewport.scroll(delta: -12, lineHeight: 16, maximum: 100) == 0)
+    #expect(viewport.presentedFraction == -0.75)
+    // Crossing the row: the rows on screen are still the old ones.
+    #expect(viewport.scroll(delta: -6, lineHeight: 16, maximum: 100) == -1)
+    viewport.awaitScroll(now: 0)
+    #expect(viewport.fraction == -0.125)
+    #expect(viewport.presentedFraction == -0.75, "the old rows do not jump back to the row edge")
+    // More movement, and a second crossing, before the snapshot arrives.
+    #expect(viewport.scroll(delta: -2, lineHeight: 16, maximum: 100) == 0)
+    #expect(viewport.scroll(delta: -16, lineHeight: 16, maximum: 100) == -1)
+    viewport.awaitScroll(now: 0.001)
+    #expect(viewport.presentedFraction == -0.75)
+    viewport.publish(offset: 3, pinnedGrowth: 0, now: 0.01)
+    #expect(viewport.pending == nil && viewport.fraction == -0.25)
+    #expect(viewport.presentedFraction == -0.25)
+  }
+
   @Test static func fractionalScrollAndGeometryAreInverse() {
     var viewport = ViewportPresentation()
     #expect(viewport.scroll(delta: 5, lineHeight: 20, maximum: 10) == 1)

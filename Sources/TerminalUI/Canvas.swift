@@ -54,8 +54,8 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   private var blinkingText: (revision: UInt64, value: Bool)?
   nonisolated(unsafe) private var visibilityObservers: [NSObjectProtocol] = []
   var presentationOffsetPixels: CGFloat {
-    guard viewportPresentation.pending == nil, snapshot?.presentationOverscan != nil else { return 0 }
-    return viewportPresentation.fraction * CGFloat(cellHeight)
+    guard snapshot?.presentationOverscan != nil else { return 0 }
+    return viewportPresentation.presentedFraction * CGFloat(cellHeight)
   }
   var presentationGeometry: ViewportGeometry {
     ViewportGeometry(inset: CGFloat(insetPixels), cellWidth: CGFloat(cellWidth),
