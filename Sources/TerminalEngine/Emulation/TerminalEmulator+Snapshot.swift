@@ -168,15 +168,19 @@ extension TerminalEmulator {
           foreground.count == 3, background.count == 3 else {
       return (nil, "Invalid snapshot dimensions or palette")
     }
-    // At most one adjacent row is projected for smooth viewport presentation.
-    // Keep it separate from rows and the advertised geometry.
+    // The rows that follow a scrolled viewport are projected for smooth
+    // presentation: one covers a sub-row translation, a second the part of
+    // the view below the last whole row. Keep them separate from rows and the
+    // advertised geometry.
     var presentationRows = selected.rows
-    if !usingAlternate, selected.offset > 0,
-      TerminalSnapshot.geometryError(columns: columns, rows: selected.rows.count + 1) == nil {
-      let next = history.count + primary.rows.count - selected.offset
-      if next < history.count { presentationRows.append(history[next]) }
-      else if primary.rows.indices.contains(next - history.count) {
-        presentationRows.append(primary.rows[next - history.count])
+    if !usingAlternate, selected.offset > 0 {
+      let first = history.count + primary.rows.count - selected.offset
+      for next in first..<first + TerminalPresentationOverscan.maximumRows {
+        guard TerminalSnapshot.geometryError(columns: columns, rows: presentationRows.count + 1) == nil else { break }
+        if next < history.count { presentationRows.append(history[next]) }
+        else if primary.rows.indices.contains(next - history.count) {
+          presentationRows.append(primary.rows[next - history.count])
+        } else { break }
       }
     }
     var rows: [RowSnapshot] = []
@@ -246,10 +250,11 @@ extension TerminalEmulator {
         columns: columns, rows: selected.rows.map { .init(id: $0.id, revision: $0.revision, softWrapped: $0.softWrapped) }),
       selection: selection.snapshot(screen: selectionScreen, rows: selected.rows),
       search_matches: highlights.others)
-    if rows.count > selected.rows.count, let guardRow = rows.last {
+    if rows.count > selected.rows.count {
+      let guardRows = Array(rows.dropFirst(selected.rows.count))
       let expandedHighlights = visibleSearchHighlights(in: presentationRows, offset: selected.offset)
-      snapshot.presentationOverscan = TerminalPresentationOverscan(row: guardRow,
-        images: visibleImages(offset: selected.offset, height: rowCount + 1).map(image),
+      snapshot.presentationOverscan = TerminalPresentationOverscan(rows: guardRows,
+        images: visibleImages(offset: selected.offset, height: rowCount + guardRows.count).map(image),
         selection: selection.snapshot(screen: selectionScreen, rows: presentationRows),
         search: expandedHighlights.current, searchMatches: expandedHighlights.others)
     }

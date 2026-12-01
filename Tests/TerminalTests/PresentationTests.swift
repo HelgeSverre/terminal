@@ -182,6 +182,15 @@ import TerminalInterop
     #expect(expanded.includingPresentationOverscan().rows.count == 3, "guard expansion is idempotent")
     let tail = try #require(SnapshotBridge.read(core, scroll: 0, now: 0).snapshot)
     #expect(tail.presentationOverscan == nil)
+    // Further back, a second row covers the view below its last whole row.
+    let deeper = try #require(SnapshotBridge.read(core, scroll: 2, now: 0).snapshot)
+    let both = deeper.includingPresentationOverscan()
+    #expect(deeper.rows.count == 2 && deeper.presentationOverscan?.rows.count == 2)
+    #expect(both.rows.map { $0.cells.prefix(6).map(\.text).joined().trimmingCharacters(in: .whitespaces) }
+      == ["first", "second", "third", "fourth"])
+    #expect(both.selectionPresentation?.rows.count == 4)
+    let last = try #require(both.selectionHit(row: 3, boundary: 1))
+    #expect(last.rowID == both.rows[3].id && last.rowRevision == both.rows[3].revision)
   }
 
 }
@@ -241,6 +250,25 @@ import TerminalInterop
     #expect(pixel(0) == [0, 0, 255] && pixel(14) == [0, 0, 255])
     #expect(pixel(15) == [0, 255, 0] && pixel(34) == [0, 255, 0])
     #expect(pixel(35) == [255, 0, 0] && pixel(39) == [255, 0, 0])
+    // A view taller than its rows shows the rows that follow in the remainder,
+    // at rest and while translated, and nothing beyond the granted pixels.
+    let tall = try #require(helge_terminal_create(2, 1))
+    defer { helge_terminal_destroy(tall) }
+    SnapshotBridgeTests.feed(tall,
+      "\u{1b}]11;#000000\u{7}\u{1b}[48;2;255;0;0m  \r\n\u{1b}[48;2;0;255;0m  \r\n\u{1b}[48;2;0;0;255m  ")
+    let scrolled = try #require(SnapshotBridge.read(tall, scroll: 2, now: 0).snapshot)
+    for (offset, greenStart, blueStart) in [(0, 20, 40), (-15, 5, 25)] {
+      let remainder = RenderRequest(snapshot: scrolled.includingPresentationOverscan(), width: 20, height: 40,
+        inset: 0, cellWidth: 10, cellHeight: 20, fontSize: 14, focused: true,
+        marked: "", linkUnderline: [], cursorVisible: false, scrollOffsetPixels: Float(offset), viewportRows: 1,
+        viewportOverscanPixels: 12)
+      let pixels = try #require(await render(remainder, using: rendering))
+      func color(_ y: Int) -> [UInt8] { Array(pixels[(y * 20 * 4)..<(y * 20 * 4 + 3)]) }
+      for y in 0..<40 {
+        let expected: [UInt8] = y >= 32 ? [0, 0, 0] : y >= blueStart ? [255, 0, 0] : y >= greenStart ? [0, 255, 0] : [0, 0, 255]
+        #expect(color(y) == expected, "offset \(offset), row \(y)")
+      }
+    }
     SnapshotBridgeTests.feed(core, "\u{1b}[0m\u{1b}[2J\u{1b}[H\u{1b}[5;38;2;255;0;0m█")
     let blinking = try #require(SnapshotBridge.read(core, scroll: 0, now: 0).snapshot)
     let hidden = RenderRequest(snapshot: blinking, width: 20, height: 40, inset: 0,

@@ -29,6 +29,8 @@ struct RenderRequest {
   var cursorShape: Int? = nil
   var scrollOffsetPixels: Float = 0
   var viewportRows: Int? = nil
+  /// Pixels below the viewport's rows that the rows following it may fill.
+  var viewportOverscanPixels = 0
   var preedit: PreeditPresentation? = nil
 }
 private struct Quad {
@@ -1115,7 +1117,7 @@ public final class TerminalRendering: @unchecked Sendable {
       return .staleDrawable
     }
     let clipWidth = min(drawableWidth - request.inset, snap.cols * request.cellWidth)
-    let clipHeight = min(drawableHeight - request.inset, (request.viewportRows ?? snap.rows.count) * request.cellHeight)
+    let clipHeight = min(drawableHeight - request.inset, (request.viewportRows ?? snap.rows.count) * request.cellHeight + max(0, request.viewportOverscanPixels))
     guard request.inset >= 0, clipWidth > 0, clipHeight > 0 else { return .failed }
     command.label = "Terminal frame \(submissions) revision \(snap.revision)"
     let descriptor = MTLRenderPassDescriptor()
@@ -1184,7 +1186,7 @@ public final class TerminalRendering: @unchecked Sendable {
     }
     func drawImages(_ accepts: (Int) -> Bool) {
       let clipWidth = min(drawableWidth - request.inset, snap.cols * request.cellWidth)
-      let clipHeight = min(drawableHeight - request.inset, (request.viewportRows ?? snap.rows.count) * request.cellHeight)
+      let clipHeight = min(drawableHeight - request.inset, (request.viewportRows ?? snap.rows.count) * request.cellHeight + max(0, request.viewportOverscanPixels))
       guard clipWidth > 0, clipHeight > 0 else { return }
       encoder.setScissorRect(
         MTLScissorRect(x: request.inset, y: request.inset, width: clipWidth, height: clipHeight))

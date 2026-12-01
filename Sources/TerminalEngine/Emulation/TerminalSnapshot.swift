@@ -295,7 +295,7 @@ package struct TerminalSnapshot: Decodable {
   package var selection: TerminalSelectionSnapshot = .none
   /// Visible matches other than the navigated one, which stays in `search`.
   package var search_matches: [SearchHighlight] = []
-  /// One immutable row beyond the advertised viewport, for fractional UI
+  /// Immutable rows beyond the advertised viewport, for fractional UI
   /// translation. Never changes the core snapshot's terminal dimensions.
   package var presentationOverscan: TerminalPresentationOverscan? = nil
 
@@ -305,7 +305,11 @@ package struct TerminalSnapshot: Decodable {
 }
 
 package struct TerminalPresentationOverscan {
-  package let row: RowSnapshot
+  /// A sub-row translation uncovers less than one row, and the view holds
+  /// less than one row below its last whole one.
+  package static let maximumRows = 2
+  /// The rows that follow the viewport, nearest first. Never empty.
+  package let rows: [RowSnapshot]
   package let images: [ImagePlacementSnapshot]
   package let selection: TerminalSelectionSnapshot
   package let search: [SearchHighlight]
@@ -313,18 +317,19 @@ package struct TerminalPresentationOverscan {
 }
 
 extension TerminalSnapshot {
-  /// A UI-local projection. The guard row carries the same generation and
+  /// A UI-local projection. The guard rows carry the same generation and
   /// exact row proofs as the advertised rows; validation remains unchanged.
   package func includingPresentationOverscan() -> TerminalSnapshot {
     guard let overscan = presentationOverscan, let proof = selectionPresentation,
-      Self.geometryError(columns: cols, rows: rows.count + 1) == nil else { return self }
+      Self.geometryError(columns: cols, rows: rows.count + overscan.rows.count) == nil else { return self }
     var value = self
-    value.rows.append(overscan.row)
+    value.rows.append(contentsOf: overscan.rows)
     value.images = overscan.images
     value.selectionPresentation = TerminalSelectionPresentation(snapshotID: proof.snapshotID,
       documentGeneration: proof.documentGeneration, screen: proof.screen, geometryEpoch: proof.geometryEpoch,
-      columns: proof.columns, rows: proof.rows + [.init(id: overscan.row.id,
-        revision: overscan.row.revision, softWrapped: overscan.row.soft_wrapped)])
+      columns: proof.columns, rows: proof.rows + overscan.rows.map {
+        .init(id: $0.id, revision: $0.revision, softWrapped: $0.soft_wrapped)
+      })
     value.selection = overscan.selection
     value.search = overscan.search
     value.search_matches = overscan.searchMatches

@@ -61,9 +61,16 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     ViewportGeometry(inset: CGFloat(insetPixels), cellWidth: CGFloat(cellWidth),
       cellHeight: CGFloat(cellHeight), offset: presentationOffsetPixels)
   }
+  /// Pixels between the last whole row and the bottom inset. Scrolled into
+  /// history, the rows that follow the viewport continue into them.
+  private var presentationOverscanPixels: Int {
+    guard let snapshot, snapshot.presentationOverscan != nil else { return 0 }
+    return max(0, Int(bounds.height * scale) - 2 * insetPixels - snapshot.rows.count * cellHeight)
+  }
   private var presentationSnapshot: TerminalSnapshot? {
     guard let snapshot else { return nil }
-    return presentationOffsetPixels == 0 ? snapshot : snapshot.includingPresentationOverscan()
+    return presentationOffsetPixels == 0 && presentationOverscanPixels == 0
+      ? snapshot : snapshot.includingPresentationOverscan()
   }
   private var fontPoints: CGFloat = 14
   private var focused = false
@@ -444,7 +451,9 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     let point = convert(locationInWindow, from: nil)
     let geometry = presentationGeometry
     let viewportY = point.y * scale - geometry.inset
-    guard viewportY >= 0, viewportY < CGFloat(snapshot.rows.count) * geometry.cellHeight else { return nil }
+    guard viewportY >= 0,
+      viewportY < CGFloat(snapshot.rows.count) * geometry.cellHeight + CGFloat(presentationOverscanPixels)
+    else { return nil }
     let column = geometry.column(at: point.x * scale)
     let row = geometry.row(at: point.y * scale)
     guard column >= 0, column < snapshot.cols,
@@ -683,6 +692,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
         backingScale: max(1, Int(scale.rounded())), cursorVisible: blink.cursorVisible,
         textVisible: blink.textVisible, cursorShape: shape,
         scrollOffsetPixels: Float(presentationOffsetPixels), viewportRows: snapshot?.rows.count,
+        viewportOverscanPixels: presentationOverscanPixels,
         preedit: preeditPresentation))
     }
   }
