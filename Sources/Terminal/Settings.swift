@@ -27,13 +27,22 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
   private let inactivePaneDim = SettingsSegmentedControl(
     labels: PaneInactiveDim.allCases.map(\.label), trackingMode: .selectOne, target: nil, action: nil)
   private let defaultPaneColor = PaneColorPaletteView(padding: 0)
+  private let fullDiskAccessStatus = NSTextField(labelWithString: "")
   private let error = NSTextField(wrappingLabelWithString: "")
   private let apply = SettingsActionButton(title: "Apply", primary: true, target: nil, action: nil)
   private let cancel = SettingsActionButton(title: "Cancel", target: nil, action: nil)
   /// The last validation message read out, so each new one is announced once.
   private var announcedError = ""
   private let onApply: (TerminalPreferences) -> Void
-  init(onApply: @escaping (TerminalPreferences) -> Void) {
+  private let isFullDiskAccessGranted: () -> Bool
+  private let openFullDiskAccess: @MainActor () -> Void
+  init(
+    isFullDiskAccessGranted: @escaping () -> Bool = { FullDiskAccess.isGranted },
+    openFullDiskAccess: @escaping @MainActor () -> Void = { FullDiskAccess.openSystemSettings() },
+    onApply: @escaping (TerminalPreferences) -> Void
+  ) {
+    self.isFullDiskAccessGranted = isFullDiskAccessGranted
+    self.openFullDiskAccess = openFullDiskAccess
     self.onApply = onApply
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 760, height: 460),
@@ -200,6 +209,7 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
     case popup(String, String?, NSPopUpButton, Presentation)
     case palette(String, String?, PaneColorPaletteView, Presentation)
     case action(String, Selector)
+    case statusAction(String, String?, NSTextField, String, Selector, Presentation)
     case note(String)
   }
   private var navigation: [SettingsNavigationButton] = []
@@ -214,6 +224,10 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
           hint: "Blank uses your home directory. Existing shells keep their current directory.", width: 150), chooseDirectory: true),
       .note("Leave blank to use your home directory. Existing shells keep their current directory."),
       .action("Profiles, Shortcuts & Theme…", #selector(editDesktop(_:))),
+      .statusAction("Full Disk Access", "Avoids repeated macOS permission prompts", fullDiskAccessStatus,
+        "Open System Settings…", #selector(openFullDiskAccessSettings(_:)),
+        Presentation(id: "full-disk-access", accessibilityLabel: "Open Full Disk Access in System Settings",
+          hint: "Opens Privacy & Security → Full Disk Access in System Settings. Restart the app after changing it.")),
     ]),
     Section(id: "text", icon: "textformat", title: "Text", subtitle: "Font and word selection.", fields: [
       .popup("Font", "Featured fonts come with the app", fontFamily,
@@ -281,6 +295,16 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
       let button = SettingsActionButton(title: name, target: self, action: action)
       button.setAccessibilityIdentifier("no.helgesverre.terminal.settings.desktop-editor")
       control = button
+      renderedKeyViews.append(button)
+    case let .statusAction(name, hint, status, buttonTitle, action, presentation):
+      title = name; helper = hint
+      status.font = .systemFont(ofSize: 13)
+      status.setAccessibilityIdentifier("no.helgesverre.terminal.settings.\(presentation.id)-status")
+      let button = SettingsActionButton(title: buttonTitle, target: self, action: action)
+      presentation.apply(to: button)
+      let group = NSStackView(views: [status, button])
+      group.spacing = 12
+      control = group
       renderedKeyViews.append(button)
     case let .text(name, hint, input, presentation, choose):
       title = name; helper = hint
@@ -426,7 +450,16 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
     defaultPaneColor.selected = prefs.defaultPaneColor
     startingDirectory.stringValue = prefs.startingDirectoryText
     wordCharacters.stringValue = prefs.selectionWordProfile.punctuation
+    refreshPermissions()
     validate()
+  }
+  private func refreshPermissions() {
+    let granted = isFullDiskAccessGranted()
+    fullDiskAccessStatus.stringValue = granted ? "Granted" : "Not granted"
+    fullDiskAccessStatus.textColor = TerminalTheme.color(granted ? TerminalTheme.Settings.text : TerminalTheme.Settings.muted)
+  }
+  @objc private func openFullDiskAccessSettings(_ sender: Any?) {
+    openFullDiskAccess()
   }
   func present() {
     if window?.isVisible != true { reload() }

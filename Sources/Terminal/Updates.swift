@@ -92,7 +92,7 @@ import Sparkle
 
   /// Whether the running code carries a real signature, as a release does,
   /// and not the ad hoc one of a local build.
-  private static var isSignedForRelease: Bool {
+  static var isSignedForRelease: Bool {
     var code: SecCode?
     guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return false }
     var staticCode: SecStaticCode?

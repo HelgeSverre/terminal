@@ -164,7 +164,8 @@ import Testing
       (0..<count).map { _ in tab(backward: backward); return focused() }
     }
     let orders: [String: [String]] = [
-      "general": ["settings.starting-directory", "settings.choose-directory", "settings.desktop-editor"],
+      "general": ["settings.starting-directory", "settings.choose-directory", "settings.desktop-editor",
+        "settings.full-disk-access"],
       "text": ["settings.font-family", "settings.font-size", "settings.ligatures", "settings.join-emoji",
         "settings.word-characters"],
       "scrollback": ["settings.scrollback-rows", "settings.follow-tail-on-input"],
@@ -214,5 +215,40 @@ import Testing
     #expect(dim.selectedSegment == 0, "Left stops at the first level")
     // Hints are exposed to VoiceOver as help, not only as tooltips.
     #expect(view("settings.font-size").accessibilityHelp() == "8–40 pt. Use Up and Down to adjust by one point.")
+  }
+
+  @Test func fullDiskAccessSettingsRowReflectsStatusAndOpensSettings() throws {
+    _ = NSApplication.shared
+    var granted = false
+    var opened = 0
+    let settings = TerminalSettingsWindow(
+      isFullDiskAccessGranted: { granted },
+      openFullDiskAccess: { opened += 1 },
+      onApply: { _ in }
+    )
+    settings.present()
+    defer { settings.close() }
+    let content = try #require(settings.window?.contentView)
+    content.layoutSubtreeIfNeeded()
+    func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+    let views = descendants(content)
+    let status = try #require(views.first {
+      $0.accessibilityIdentifier() == "no.helgesverre.terminal.settings.full-disk-access-status"
+    } as? NSTextField)
+    let button = try #require(views.first {
+      $0.accessibilityIdentifier() == "no.helgesverre.terminal.settings.full-disk-access"
+    } as? NSButton)
+
+    #expect(status.stringValue == "Not granted")
+    let buttonFrame = content.convert(button.bounds, from: button)
+    #expect(!button.isHiddenOrHasHiddenAncestor && content.bounds.contains(buttonFrame),
+      "Full Disk Access button clipped or hidden: \(buttonFrame) in \(content.bounds)")
+
+    button.performClick(nil)
+    #expect(opened == 1)
+
+    granted = true
+    settings.reload()
+    #expect(status.stringValue == "Granted")
   }
 }

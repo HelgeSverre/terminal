@@ -175,6 +175,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     MainActor.assumeIsolated { HandoffSmoke.startIfRequested(self, adopted: adopted) }
     #endif
     MainActor.assumeIsolated { Updates.shared.checkAtLaunch() }
+    DispatchQueue.main.async { [weak self] in
+      FullDiskAccess.promptOnLaunchIfNeeded(window: self?.windows.first?.window)
+    }
     if recovery != nil {
       recoveryObservers.append(NotificationCenter.default.addObserver(
         forName: NSSplitView.didResizeSubviewsNotification, object: nil, queue: .main
