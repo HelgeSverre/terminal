@@ -66,10 +66,10 @@ final class SixelDecoder {
       switch byte {
       case 0x21, 0x22, 0x23:                   // ! repeat, " raster, # color
         command = byte; parameters.removeAll(keepingCapacity: true)
-      case 0x24: x = 0                         // $ carriage return
-      case 0x2d: x = 0; y = min(Self.maximumDimension, y + 6) // - new line of sixels
+      case 0x24: cancelPendingRepeat(); x = 0                         // $ carriage return
+      case 0x2d: cancelPendingRepeat(); x = 0; y = min(Self.maximumDimension, y + 6) // - new line of sixels
       case 0x3f...0x7e: draw(byte - 0x3f, count: 1)
-      default: break
+      default: cancelPendingRepeat()
       }
     }
   }
@@ -78,6 +78,14 @@ final class SixelDecoder {
     // Color definitions have the most parameters: index, space and three
     // components. Ignore excess fields without retaining an unbounded list.
     if parameters.count < 5 { parameters.append(value) }
+  }
+
+  /// A repeat applies only to the Sixel data byte immediately after it.
+  /// Any intervening control cancels it, as xterm does.
+  private func cancelPendingRepeat() {
+    guard command == 0x21 else { return }
+    command = 0
+    parameters.removeAll(keepingCapacity: true)
   }
 
   /// Applies a command once its parameters are complete. A repeat is

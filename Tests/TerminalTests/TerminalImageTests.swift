@@ -92,6 +92,18 @@ import UniformTypeIdentifiers
     }
   }
 
+  @Test func sixelRepeatDoesNotLeakAcrossBandControls() throws {
+    // xterm cancels a pending repeat when a non-sixel control intervenes.
+    // The '-' moves to the next band, where '@' paints one pixel, not five.
+    let terminal = try #require(HeadlessTerminal(columns: 20, rows: 5))
+    terminal.feed(esc + "P7;1q#0;2;100;0;0!5-@" + esc + "\\")
+    let image = try #require(terminal.screen()?.images.first)
+    #expect(image.pixelWidth == 1 && image.pixelHeight == 12)
+    let pixels = try #require(terminal.pixels(of: image))
+    #expect(pixel(pixels, 6) == [255, 0, 0, 255])
+    #expect(pixels.prefix(6 * 4).allSatisfy { $0 == 0 }, "the first band stays transparent")
+  }
+
   @Test func aPictureTallerThanTheScreenScrollsItIntoView() throws {
     let terminal = try #require(HeadlessTerminal(columns: 20, rows: 4))
     terminal.feed("top\r\n")
