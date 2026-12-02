@@ -5,7 +5,8 @@ import Foundation
 ///
 /// The picture grows as data is drawn, within fixed limits; a picture that
 /// would pass them is cut off there, never grown without bound. Pixels no
-/// sixel touched stay transparent, so the terminal's background shows.
+/// sixel touched stay transparent when P2 is 1; P2 0 or 2 fills them with
+/// the background color captured when the picture began.
 final class SixelDecoder {
   static let maximumDimension = 4096
   static let maximumBytes = 16 * 1024 * 1024

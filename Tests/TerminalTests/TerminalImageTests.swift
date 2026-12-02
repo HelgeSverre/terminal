@@ -135,6 +135,22 @@ import UniformTypeIdentifiers
     #expect(pixel(try #require(terminal.pixels(of: sharedAgain)), 0) == [255, 0, 0, 255])
   }
 
+  @Test func sixelMacroAspectsAndOpaqueBackgroundSelector() throws {
+    for (macro, height) in [(0, 12), (1, 12), (2, 30), (3, 18), (4, 18), (5, 12), (6, 12), (7, 6), (8, 6), (9, 6)] {
+      let terminal = try #require(HeadlessTerminal(columns: 20, rows: 5))
+      terminal.feed(esc + "P" + String(macro) + ";1q#0~" + esc + "\\")
+      let image = try #require(terminal.screen()?.images.first)
+      #expect(image.pixelWidth == 1 && image.pixelHeight == height, "P1=\(macro)")
+    }
+    let terminal = try #require(HeadlessTerminal(columns: 20, rows: 5))
+    terminal.feed(esc + "]11;#102030" + esc + "\\")
+    terminal.feed(esc + "P7;2q\"1;1;2;6#1;2;100;0;0#1@" + esc + "\\")
+    let image = try #require(terminal.screen()?.images.first)
+    let pixels = try #require(terminal.pixels(of: image))
+    #expect(pixel(pixels, 0) == [255, 0, 0, 255])
+    #expect(pixel(pixels, 1) == [16, 32, 48, 255], "P2=2 is opaque like P2=0")
+  }
+
   @Test func aPictureTallerThanTheScreenScrollsItIntoView() throws {
     let terminal = try #require(HeadlessTerminal(columns: 20, rows: 4))
     terminal.feed("top\r\n")

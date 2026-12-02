@@ -126,8 +126,13 @@ final class TerminalEmulator {
   @exclusivity(unchecked) var pendingClipboardRequests = Set<UInt64>()
   @exclusivity(unchecked) var palette = TerminalPalette()
   private var sixelPalette: [UInt32]?
+  // xterm's DECSDM convention: set = fixed at the top-left, reset = scroll
+  // from the text cursor. The VT330/340 manual numbers the setup feature
+  // the other way; VT382 and modern xterm use this polarity.
   var sixelDisplayMode = false
+  // xterm mode 8452: leave the text cursor to the right of the picture.
   var sixelCursorRight = false
+  // xterm mode 1070: set = private registers per picture, reset = shared.
   var sixelPrivateColorRegisters = false
   var multipartImage: InlineImageDecoder?
   let downloads = TerminalDownloads()
