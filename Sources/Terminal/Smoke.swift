@@ -24,9 +24,27 @@ import TerminalUI
             windowNumber: number, context: nil, characters: "q", charactersIgnoringModifiers: "q",
             isARepeat: false, keyCode: 12) {
           NSApp.sendEvent(event)
+          confirmQuitWhenAsked()
         } else { window.window?.performClose(nil) }
       }
     }
+  }
+
+  /// Command-Q asks first. Answer the alert so the smoke can measure shutdown.
+  private static func confirmQuitWhenAsked(attempts: Int = 50) {
+    guard let alertWindow = NSApp.windows.first(where: {
+      $0.accessibilityIdentifier() == QuitConfirmation.accessibilityIdentifier
+    }) else {
+      guard attempts > 0 else { return }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+        confirmQuitWhenAsked(attempts: attempts - 1)
+      }
+      return
+    }
+    func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+    guard let content = alertWindow.contentView else { return }
+    let buttons = descendants(content).compactMap { $0 as? NSButton }
+    buttons.first { $0.title == "Quit" }?.performClick(nil)
   }
 }
 

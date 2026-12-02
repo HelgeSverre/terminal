@@ -31,6 +31,8 @@ just dev --working-directory /tmp
 ```
 
 Closing the last window quits the app and shuts down its terminal sessions.
+⌘Q asks for confirmation first, so a stray keystroke cannot end every running
+program. Turn this off with **Settings → General → Confirm before quitting**.
 
 ## Pane titles and focus
 

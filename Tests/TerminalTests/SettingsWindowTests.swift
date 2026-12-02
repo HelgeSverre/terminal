@@ -41,6 +41,8 @@ import Testing
     }
     let apply = find("apply", as: NSButton.self)
     let directory = find("starting-directory", as: NSTextField.self)
+    let confirmQuit = find("confirm-before-quit", as: NSButton.self)
+    #expect(confirmQuit.state == .on)
     let font = find("font-size", as: NSTextField.self)
     let history = find("scrollback-rows", as: NSTextField.self)
     _ = edit(directory, "")
@@ -109,8 +111,11 @@ import Testing
     } as! NSButton
     graphite.performClick(nil)
     #expect(palette.selected?.hex == "#26272B" && apply.isEnabled)
+    confirmQuit.performClick(nil)
+    #expect(confirmQuit.state == .off)
     apply.performClick(nil)
     #expect(applied.count == 1 && applied[0].fontSize == 18 && applied[0].historyRows == 0)
+    #expect(!applied[0].confirmBeforeQuit)
     #expect(applied[0].defaultPaneColor.hex == "#26272B")
     #expect(applied[0].fontFamily == "JetBrains Mono" && applied[0].ligatures)
     #expect(!applied[0].graphemeClustering && !applied[0].view.session.graphemeClustering)
@@ -124,6 +129,7 @@ import Testing
     find("cancel", as: NSButton.self).performClick(nil)
     settings.present()
     #expect(font.stringValue == "14" && history.stringValue == "50000" && apply.isEnabled)
+    #expect(confirmQuit.state == .on, "Cancel must discard the unsaved quit confirmation choice")
     #expect(palette.selected == .standard, "Cancel must discard the unsaved default color")
     settings.close()
   }
@@ -164,8 +170,8 @@ import Testing
       (0..<count).map { _ in tab(backward: backward); return focused() }
     }
     let orders: [String: [String]] = [
-      "general": ["settings.starting-directory", "settings.choose-directory", "settings.desktop-editor",
-        "settings.full-disk-access"],
+      "general": ["settings.starting-directory", "settings.choose-directory", "settings.confirm-before-quit",
+        "settings.desktop-editor", "settings.full-disk-access"],
       "text": ["settings.font-family", "settings.font-size", "settings.ligatures", "settings.join-emoji",
         "settings.word-characters"],
       "scrollback": ["settings.scrollback-rows", "settings.follow-tail-on-input"],

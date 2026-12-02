@@ -38,7 +38,7 @@ enum MainMenu {
       item(app, "Relaunch Keeping Sessions", #selector(AppDelegate.relaunchKeepingSessions(_:)), "", target: delegate)
     }
     app.addItem(.separator())
-    item(app, "Quit Helge Terminal", #selector(NSApplication.terminate(_:)), "q")
+    item(app, "Quit Helge Terminal", #selector(AppDelegate.quit(_:)), "q", target: delegate)
 
     let shell = submenu("Shell")
     remappable(shell, .newWindow, target: delegate)

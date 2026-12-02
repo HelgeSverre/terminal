@@ -22,6 +22,8 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
   private var desktopEditor: DesktopSettingsEditor?
   private let followTail = SettingsCheckbox(
     checkboxWithTitle: "Scroll to bottom when typing", target: nil, action: nil)
+  private let confirmBeforeQuit = SettingsCheckbox(
+    checkboxWithTitle: "Confirm before quitting", target: nil, action: nil)
   private let showPaneTitles = SettingsCheckbox(
     checkboxWithTitle: "Show pane titles when split", target: nil, action: nil)
   private let inactivePaneDim = SettingsSegmentedControl(
@@ -223,6 +225,9 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
         Presentation(id: "starting-directory", accessibilityLabel: "Starting directory",
           hint: "Blank uses your home directory. Existing shells keep their current directory.", width: 150), chooseDirectory: true),
       .note("Leave blank to use your home directory. Existing shells keep their current directory."),
+      .check("Confirm before quitting", confirmBeforeQuit,
+        Presentation(id: "confirm-before-quit", accessibilityLabel: "Confirm before quitting",
+          hint: "On: Command-Q asks before quitting. Off: Command-Q quits immediately.")),
       .action("Profiles, Shortcuts & Theme…", #selector(editDesktop(_:))),
       .statusAction("Full Disk Access", "Avoids repeated macOS permission prompts", fullDiskAccessStatus,
         "Open System Settings…", #selector(openFullDiskAccessSettings(_:)),
@@ -445,6 +450,7 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
     cursorStyle.selectItem(at: Int(desktop.cursorStyle ?? 0))
     visualBell.state = desktop.visualBell ? .on : .off
     followTail.state = prefs.followTailOnInput ? .on : .off
+    confirmBeforeQuit.state = prefs.confirmBeforeQuit ? .on : .off
     showPaneTitles.state = prefs.showPaneTitles ? .on : .off
     inactivePaneDim.selectedSegment = PaneInactiveDim.allCases.firstIndex(of: prefs.inactivePaneDim) ?? 1
     defaultPaneColor.selected = prefs.defaultPaneColor
@@ -484,7 +490,8 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
       showPaneTitles: showPaneTitles.state == .on,
       inactivePaneDim: dim, defaultPaneColor: defaultPaneColor.selected ?? .standard,
       fontFamily: .some(fontFamily.selectedItem?.representedObject as? String),
-      ligatures: ligatures.state == .on, graphemeClustering: joinEmoji.state == .on, desktop: desktop)
+      ligatures: ligatures.state == .on, graphemeClustering: joinEmoji.state == .on,
+      confirmBeforeQuit: confirmBeforeQuit.state == .on, desktop: desktop)
   }
   @objc private func editDesktop(_ sender: Any?) {
     guard let draft = try? value() else { validate(); return }

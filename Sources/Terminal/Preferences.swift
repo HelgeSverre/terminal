@@ -113,6 +113,9 @@ struct TerminalPreferences {
   var fontFamily: String?
   /// Whether runs of punctuation are joined when the font has ligatures.
   var ligatures = false
+  /// Whether Command-Q asks before quitting. On by default: a terminal is
+  /// usually full of running programs, and Command-Q is easy to hit by accident.
+  var confirmBeforeQuit = true
   var desktop = DesktopConfiguration.standard
   enum ValidationError: LocalizedError {
     case font, history, directory, wordCharacters
@@ -186,6 +189,7 @@ struct TerminalPreferences {
                      defaultPaneColor: PaneChromeColor,
                      fontFamily: String?? = nil, ligatures: Bool? = nil,
                      graphemeClustering: Bool? = nil,
+                     confirmBeforeQuit: Bool? = nil,
                      desktop: DesktopConfiguration? = nil) throws -> Self {
     guard let font = Double(fontSize), font.isFinite, (8...40).contains(font) else { throw ValidationError.font }
     guard let rows = Int(historyRows), (0...50_000).contains(rows) else { throw ValidationError.history }
@@ -199,6 +203,8 @@ struct TerminalPreferences {
     // An edit that does not name these keeps what is stored.
     value.graphemeClustering = graphemeClustering
       ?? ((UserDefaults.standard.object(forKey: "graphemeClustering") as? Bool) != false)
+    value.confirmBeforeQuit = confirmBeforeQuit
+      ?? ((UserDefaults.standard.object(forKey: "confirmBeforeQuit") as? Bool) != false)
     value.fontFamily = fontFamily ?? UserDefaults.standard.string(forKey: "fontFamily")
     value.ligatures = ligatures ?? UserDefaults.standard.bool(forKey: "ligatures")
     value.desktop = desktop ?? loadDesktop(from: .standard)
@@ -275,6 +281,7 @@ struct TerminalPreferences {
       defaultPaneColor: defaults.string(forKey: "defaultPaneColor")
         .flatMap { PaneChromeColor(hex: $0) } ?? .standard)
     loaded.graphemeClustering = (defaults.object(forKey: "graphemeClustering") as? Bool) != false
+    loaded.confirmBeforeQuit = (defaults.object(forKey: "confirmBeforeQuit") as? Bool) != false
     loaded.fontFamily = (defaults.object(forKey: "fontFamily") as? String).flatMap { $0.isEmpty ? nil : $0 }
     loaded.ligatures = (defaults.object(forKey: "ligatures") as? Bool) == true
     loaded.desktop = loadDesktop(from: defaults)
@@ -306,6 +313,9 @@ struct TerminalPreferences {
     // Written only when chosen, so the default can still change.
     if !graphemeClustering || d.object(forKey: "graphemeClustering") != nil {
       d.set(graphemeClustering, forKey: "graphemeClustering")
+    }
+    if !confirmBeforeQuit || d.object(forKey: "confirmBeforeQuit") != nil {
+      d.set(confirmBeforeQuit, forKey: "confirmBeforeQuit")
     }
   }
 }
