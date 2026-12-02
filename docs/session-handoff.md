@@ -18,7 +18,7 @@ same processes behind them.
 | Installed app | On by default. Turn it off with `defaults write no.helgesverre.terminal KeepSessionsAcrossRelaunch -bool false`, then restart it once |
 | Development build | Pass `--handoff-directory DIRECTORY` |
 
-When enabled, the app menu has **Relaunch Keeping Sessions**, and an update
+When enabled, the app menu has **Relaunch**, and an update
 installed through Sparkle hands the sessions to the new version. An ordinary
 Quit is unchanged: it ends the programs.
 

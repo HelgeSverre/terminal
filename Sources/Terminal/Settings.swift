@@ -23,7 +23,7 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
   private let followTail = SettingsCheckbox(
     checkboxWithTitle: "Scroll to bottom when typing", target: nil, action: nil)
   private let confirmBeforeQuit = SettingsCheckbox(
-    checkboxWithTitle: "Confirm before quitting", target: nil, action: nil)
+    checkboxWithTitle: "Confirm before quitting a window", target: nil, action: nil)
   private let showPaneTitles = SettingsCheckbox(
     checkboxWithTitle: "Show pane titles when split", target: nil, action: nil)
   private let inactivePaneDim = SettingsSegmentedControl(
@@ -225,9 +225,9 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
         Presentation(id: "starting-directory", accessibilityLabel: "Starting directory",
           hint: "Blank uses your home directory. Existing shells keep their current directory.", width: 150), chooseDirectory: true),
       .note("Leave blank to use your home directory. Existing shells keep their current directory."),
-      .check("Confirm before quitting", confirmBeforeQuit,
-        Presentation(id: "confirm-before-quit", accessibilityLabel: "Confirm before quitting",
-          hint: "On: Command-Q asks before quitting. Off: Command-Q quits immediately.")),
+      .check("Confirm before quitting a window", confirmBeforeQuit,
+        Presentation(id: "confirm-before-quit", accessibilityLabel: "Confirm before quitting a window",
+          hint: "Command-Q closes the current terminal window. Turn this off to close it immediately.")),
       .action("Profiles, Shortcuts & Theme…", #selector(editDesktop(_:))),
       .statusAction("Full Disk Access", "Avoids repeated macOS permission prompts", fullDiskAccessStatus,
         "Open System Settings…", #selector(openFullDiskAccessSettings(_:)),

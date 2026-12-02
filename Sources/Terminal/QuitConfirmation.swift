@@ -1,54 +1,33 @@
 import AppKit
 
-/// The guard between Command-Q and `NSApplication.terminate(_:)`.
-///
-/// Command-Q is the quit path a hand can take by accident, so the menu item
-/// asks here first. Other termination paths (closing the last window, session
-/// handoff, updates and Apple events) are unchanged.
+/// Confirms Command-Q against the terminal window that received it.
 @MainActor enum QuitConfirmation {
   static let accessibilityIdentifier = "no.helgesverre.terminal.quit-confirmation"
 
   static func makeAlert() -> NSAlert {
     let alert = NSAlert()
     alert.alertStyle = .warning
-    alert.messageText = "Quit Helge Terminal?"
-    alert.informativeText =
-      "Quitting closes all windows and ends the programs running in them."
-    alert.addButton(withTitle: "Quit")
+    alert.messageText = "Quit this terminal window?"
+    alert.informativeText = "Closing this window ends the programs running in it."
+    alert.addButton(withTitle: "Quit Window")
     alert.addButton(withTitle: "Cancel")
     alert.window.setAccessibilityIdentifier(accessibilityIdentifier)
     return alert
   }
 
-  /// Calls `completion` with whether the app should quit. With the preference
-  /// off there is nothing to confirm, so the answer is immediately yes.
-  static func confirm(
-    window: NSWindow?,
+  static func close(
+    window: NSWindow,
     confirmBeforeQuit: Bool,
-    present:
-      @MainActor (NSAlert, NSWindow?, @escaping (NSApplication.ModalResponse) -> Void) -> Void =
-      presentAlert,
-    completion: @MainActor @escaping (Bool) -> Void
+    present: @MainActor (NSAlert, NSWindow, @escaping (NSApplication.ModalResponse) -> Void) -> Void =
+      { alert, window, completion in alert.beginSheetModal(for: window, completionHandler: completion) }
   ) {
+    guard window.attachedSheet == nil else { return }
     guard confirmBeforeQuit else {
-      completion(true)
+      window.performClose(nil)
       return
     }
-    let alert = makeAlert()
-    present(alert, window) { response in
-      completion(response == .alertFirstButtonReturn)
-    }
-  }
-
-  private static func presentAlert(
-    _ alert: NSAlert,
-    _ window: NSWindow?,
-    completion: @escaping (NSApplication.ModalResponse) -> Void
-  ) {
-    if let window {
-      alert.beginSheetModal(for: window, completionHandler: completion)
-    } else {
-      completion(alert.runModal())
+    present(makeAlert(), window) { [weak window] response in
+      if response == .alertFirstButtonReturn { window?.performClose(nil) }
     }
   }
 }

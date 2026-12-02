@@ -56,7 +56,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private weak var lastFocusedPane: TerminalCanvasView?
   private var terminationRequested = false
   private var terminationReply: TerminationReply?
-  private var quitConfirmationInProgress = false
   private var finishedLaunching = false
   private var pendingFileLaunches: [LaunchSpec] = []
   private let startupFiles = StartupTerminalFileFilter(arguments: CommandLine.arguments,
@@ -254,19 +253,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   @objc func relaunchKeepingSessions(_ sender: Any?) {
     MainActor.assumeIsolated { handOffSessions(relaunch: true) }
   }
-  /// Command-Q and the app menu's Quit item arrive here. The confirmation is
-  /// the guard against a stray Command-Q ending every running program.
   @objc func quit(_ sender: Any?) {
-    guard !terminationRequested, !quitConfirmationInProgress else { return }
-    quitConfirmationInProgress = true
+    guard !terminationRequested, !handingOff else { return }
     let keyWindow = NSApp.keyWindow
-    QuitConfirmation.confirm(
-      window: keyWindow?.sheetParent ?? keyWindow ?? NSApp.mainWindow,
-      confirmBeforeQuit: TerminalPreferences.current.confirmBeforeQuit
-    ) { [weak self] confirmed in
-      self?.quitConfirmationInProgress = false
-      if confirmed { NSApp.terminate(nil) }
-    }
+    let candidates = [keyWindow?.sheetParent ?? keyWindow, NSApp.mainWindow]
+    guard let window = candidates.compactMap({ $0 }).first(where: { candidate in
+      windows.contains { $0.window === candidate }
+    }) else { return }
+    QuitConfirmation.close(window: window, confirmBeforeQuit: TerminalPreferences.current.confirmBeforeQuit)
   }
 
   private func makeRecoveryCoordinator() -> RecoveryCoordinator? {

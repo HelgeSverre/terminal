@@ -35,10 +35,10 @@ enum MainMenu {
     item(app, "Check for Updates…", #selector(AppDelegate.checkForUpdates(_:)), "", target: delegate)
     item(app, "Settings…", #selector(AppDelegate.settings(_:)), ",", target: delegate)
     if delegate?.handoffDirectory != nil {
-      item(app, "Relaunch Keeping Sessions", #selector(AppDelegate.relaunchKeepingSessions(_:)), "", target: delegate)
+      item(app, "Relaunch", #selector(AppDelegate.relaunchKeepingSessions(_:)), "", target: delegate)
     }
     app.addItem(.separator())
-    item(app, "Quit Helge Terminal", #selector(AppDelegate.quit(_:)), "q", target: delegate)
+    item(app, "Quit Window", #selector(AppDelegate.quit(_:)), "q", target: delegate)
 
     let shell = submenu("Shell")
     remappable(shell, .newWindow, target: delegate)

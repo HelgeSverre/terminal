@@ -44,7 +44,7 @@ import TerminalUI
     func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
     guard let content = alertWindow.contentView else { return }
     let buttons = descendants(content).compactMap { $0 as? NSButton }
-    buttons.first { $0.title == "Quit" }?.performClick(nil)
+    buttons.first { $0.title == "Quit Window" }?.performClick(nil)
   }
 }
 
