@@ -636,6 +636,7 @@ extension TerminalEmulator {
       case 69: enabled = leftRightMargins
       case 80: enabled = sixelDisplayMode
       case 8452: enabled = sixelCursorRight
+      case 1070: enabled = sixelPrivateColorRegisters
       case 9, 1000, 1002, 1003: enabled = mouseMode == mode
       case 1004: enabled = focusReporting
       case 1005, 1006, 1015, 1016: enabled = mouseEncoding == mode
@@ -702,6 +703,7 @@ extension TerminalEmulator {
       case 1004: focusReporting = enabled
       case 80: sixelDisplayMode = enabled
       case 8452: sixelCursorRight = enabled
+      case 1070: sixelPrivateColorRegisters = enabled
       case 9, 1000, 1002, 1003:
         if enabled { mouseMode = mode } else if mouseMode == mode { mouseMode = 0 }
       case 1005, 1006, 1015, 1016:

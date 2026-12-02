@@ -104,6 +104,37 @@ import UniformTypeIdentifiers
     #expect(pixels.prefix(6 * 4).allSatisfy { $0 == 0 }, "the first band stays transparent")
   }
 
+  @Test func sixelColorRegisterPrivacyFollowsMode1070() throws {
+    let terminal = try #require(HeadlessTerminal(columns: 20, rows: 5))
+    func feedImage(_ payload: String) {
+      terminal.feed(esc + "P7;1q" + payload + esc + "\\")
+    }
+    func nextImage(after payload: String, existing: [HeadlessTerminal.Image]) throws -> HeadlessTerminal.Image {
+      feedImage(payload)
+      return try #require(terminal.screen()?.images.first { !existing.contains($0) })
+    }
+
+    // Reset shares color registers, as the VT340 did.
+    terminal.feed(esc + "[?1070l")
+    var existing = try #require(terminal.screen()).images
+    _ = try nextImage(after: "#1;2;100;0;0#1@", existing: existing)
+    existing = try #require(terminal.screen()).images
+    let shared = try nextImage(after: "#1@", existing: existing)
+    #expect(pixel(try #require(terminal.pixels(of: shared)), 0) == [255, 0, 0, 255])
+
+    // Set gives each picture fresh registers. The shared palette is retained
+    // for when the mode is reset again.
+    terminal.feed(esc + "[?1070h")
+    existing = try #require(terminal.screen()).images
+    let privateImage = try nextImage(after: "#1@", existing: existing)
+    #expect(pixel(try #require(terminal.pixels(of: privateImage)), 0) == [51, 51, 204, 255])
+
+    terminal.feed(esc + "[?1070l")
+    existing = try #require(terminal.screen()).images
+    let sharedAgain = try nextImage(after: "#1@", existing: existing)
+    #expect(pixel(try #require(terminal.pixels(of: sharedAgain)), 0) == [255, 0, 0, 255])
+  }
+
   @Test func aPictureTallerThanTheScreenScrollsItIntoView() throws {
     let terminal = try #require(HeadlessTerminal(columns: 20, rows: 4))
     terminal.feed("top\r\n")

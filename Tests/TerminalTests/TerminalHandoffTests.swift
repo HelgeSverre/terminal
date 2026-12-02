@@ -64,7 +64,7 @@ import TerminalInterop
   /// One mode at a time, so that a mode carried under another's name, or
   /// not at all, cannot hide behind the rest.
   @Test func eachModeSurvivesByItself() throws {
-    let modes = [1, 5, 6, 7, 45, 66, 69, 1000, 1004, 1006, 2004, 2027, 2031].map { "?\($0)" } + ["4", "20"]
+    let modes = [1, 5, 6, 7, 45, 66, 69, 80, 1000, 1004, 1006, 1070, 2004, 2027, 2031, 8452].map { "?\($0)" } + ["4", "20"]
     for mode in modes {
       let question = "\u{1b}[\(mode)$p"
       let usual = ask(try terminal(), question)

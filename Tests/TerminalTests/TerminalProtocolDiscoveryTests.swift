@@ -65,6 +65,13 @@ import TerminalInterop
       == "\u{1b}[?41;1$y\u{1b}[?45;1$y\u{1b}[?1045;1$y\u{1b}[?80;1$y\u{1b}[?8452;1$y")
   }
 
+  @Test func sixelPrivateColorRegisterModeIsReported() throws {
+    let core = try terminal()
+    let esc = "\u{1b}"
+    #expect(ask(core, esc + "[?1070h" + esc + "[?1070$p") == esc + "[?1070;1$y")
+    #expect(ask(core, esc + "[?1070l" + esc + "[?1070$p") == esc + "[?1070;2$y")
+  }
+
   @Test func capabilitiesAreBoundedAndDoNotOverclaim() throws {
     let core = try terminal()
     func hex(_ text: String) -> String { text.utf8.map { String(format: "%02x", $0) }.joined() }

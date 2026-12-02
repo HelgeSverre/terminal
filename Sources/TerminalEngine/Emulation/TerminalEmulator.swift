@@ -128,6 +128,7 @@ final class TerminalEmulator {
   private var sixelPalette: [UInt32]?
   var sixelDisplayMode = false
   var sixelCursorRight = false
+  var sixelPrivateColorRegisters = false
   var multipartImage: InlineImageDecoder?
   let downloads = TerminalDownloads()
   @exclusivity(unchecked) var title = ""
@@ -699,7 +700,8 @@ final class TerminalEmulator {
           let header = String(decoding: sequenceBytes, as: UTF8.self)
             .split(separator: ";", omittingEmptySubsequences: false).map { Int($0) ?? 0 }
           sequenceBytes.removeAll(keepingCapacity: true)
-          parser = .sixel(SixelDecoder(header: header, palette: sixelPalette, background: palette.snapshotDefaultBackground), escaped: false)
+          let savedPalette = sixelPrivateColorRegisters ? nil : sixelPalette
+          parser = .sixel(SixelDecoder(header: header, palette: savedPalette, background: palette.snapshotDefaultBackground), escaped: false)
         }
         else if sequenceBytes.count < 64, (0x20...0x3f).contains(byte) {
           sequenceBytes.append(byte)
@@ -719,7 +721,7 @@ final class TerminalEmulator {
         else if escaped && byte == 0x5c {
           parser = .ground
           let picture = decoder.finish()
-          sixelPalette = decoder.palette
+          if !sixelPrivateColorRegisters { sixelPalette = decoder.palette }
           if let picture {
             showSixel(width: picture.width, height: picture.height, rgba: picture.rgba)
           }
@@ -1039,7 +1041,7 @@ final class TerminalEmulator {
     colorSchemeReports = false; titleStack.removeAll(keepingCapacity: true)
     multipartImage = nil
     downloads.clear()
-    sixelPalette = nil; sixelDisplayMode = false; sixelCursorRight = false
+    sixelPalette = nil; sixelDisplayMode = false; sixelCursorRight = false; sixelPrivateColorRegisters = false
     applyGraphemeClustering(hostGraphemeClustering)
     charsetSpecial = [false, false]; charsetSlot = 0
     forgetLastPrinted()
@@ -1698,6 +1700,7 @@ extension TerminalEmulator {
     ("reverseVideo", \.reverseVideo), ("colorSchemeReports", \.colorSchemeReports),
     ("graphemeClustering", \.graphemeClustering),
     ("sixelDisplay", \.sixelDisplayMode), ("sixelCursorRight", \.sixelCursorRight),
+    ("sixelPrivateColorRegisters", \.sixelPrivateColorRegisters),
   ]
   /// The same for settings with a number, and the numbers each may have.
   nonisolated(unsafe) private static let handoffNumbers: [(name: String, value: ReferenceWritableKeyPath<TerminalEmulator, Int>, allowed: Set<Int>)] = [

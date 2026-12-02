@@ -45,7 +45,7 @@ enum TerminalFuzzer {
 
   private static let finals: [UInt8] = Array("@ABCDEFGHIJKLMPSTXZ`abcdefghilmnpqrstuxyz{|}~".utf8)
   private static let privateModes = [1, 3, 5, 6, 7, 12, 25, 45, 47, 66, 67, 69, 80, 1000, 1002, 1003, 1004, 1005, 1006,
-                                     1015, 1016, 1047, 1048, 1049, 2004, 2026, 2027, 2031, 8452]
+                                     1015, 1016, 1047, 1048, 1049, 1070, 2004, 2026, 2027, 2031, 8452]
   private static let words = ["hello", "ls -la", "❯", "猫", "👩🏽‍💻", "🇳🇴", "e\u{301}", "\u{200D}", "\u{FE0F}", "क्ष",
                               "\u{10EEEE}\u{305}\u{30D}", "\t", "      ", "──┼──", "▀▄█", "\u{0}", "\u{7F}"]
 
