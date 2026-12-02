@@ -116,13 +116,23 @@ struct TerminalPreferences {
   /// Whether Command-Q asks before quitting. On by default: a terminal is
   /// usually full of running programs, and Command-Q is easy to hit by accident.
   var confirmBeforeQuit = true
+  static let quitRetentionRange = 0...1440
+  static let defaultQuitRetentionMinutes = 10
+  var quitRetentionMinutes = defaultQuitRetentionMinutes
+
+  private static func quitRetention(from defaults: UserDefaults) -> Int {
+    guard let value = defaults.object(forKey: "quitRetentionMinutes") as? Int,
+      quitRetentionRange.contains(value) else { return defaultQuitRetentionMinutes }
+    return value
+  }
   var desktop = DesktopConfiguration.standard
   enum ValidationError: LocalizedError {
-    case font, history, directory, wordCharacters
+    case font, history, directory, wordCharacters, quitRetention
     var errorDescription: String? {
       switch self {
       case .font: return "Enter a font size from 8–40 pt."
       case .history: return "Enter a scrollback limit from 0–50,000 rows."
+      case .quitRetention: return "Enter Off or a duration from 1–1,440 minutes."
       case .directory: return "Choose an existing starting directory."
       case .wordCharacters: return "Enter up to 64 word characters without spaces or control characters."
       }
@@ -189,7 +199,7 @@ struct TerminalPreferences {
                      defaultPaneColor: PaneChromeColor,
                      fontFamily: String?? = nil, ligatures: Bool? = nil,
                      graphemeClustering: Bool? = nil,
-                     confirmBeforeQuit: Bool? = nil,
+                     confirmBeforeQuit: Bool? = nil, quitRetentionMinutes: Int? = nil,
                      desktop: DesktopConfiguration? = nil) throws -> Self {
     guard let font = Double(fontSize), font.isFinite, (8...40).contains(font) else { throw ValidationError.font }
     guard let rows = Int(historyRows), (0...50_000).contains(rows) else { throw ValidationError.history }
@@ -205,6 +215,8 @@ struct TerminalPreferences {
       ?? ((UserDefaults.standard.object(forKey: "graphemeClustering") as? Bool) != false)
     value.confirmBeforeQuit = confirmBeforeQuit
       ?? ((UserDefaults.standard.object(forKey: "confirmBeforeQuit") as? Bool) != false)
+    value.quitRetentionMinutes = quitRetentionMinutes ?? quitRetention(from: .standard)
+    guard quitRetentionRange.contains(value.quitRetentionMinutes) else { throw ValidationError.quitRetention }
     value.fontFamily = fontFamily ?? UserDefaults.standard.string(forKey: "fontFamily")
     value.ligatures = ligatures ?? UserDefaults.standard.bool(forKey: "ligatures")
     value.desktop = desktop ?? loadDesktop(from: .standard)
@@ -282,6 +294,7 @@ struct TerminalPreferences {
         .flatMap { PaneChromeColor(hex: $0) } ?? .standard)
     loaded.graphemeClustering = (defaults.object(forKey: "graphemeClustering") as? Bool) != false
     loaded.confirmBeforeQuit = (defaults.object(forKey: "confirmBeforeQuit") as? Bool) != false
+    loaded.quitRetentionMinutes = quitRetention(from: defaults)
     loaded.fontFamily = (defaults.object(forKey: "fontFamily") as? String).flatMap { $0.isEmpty ? nil : $0 }
     loaded.ligatures = (defaults.object(forKey: "ligatures") as? Bool) == true
     loaded.desktop = loadDesktop(from: defaults)
@@ -313,6 +326,9 @@ struct TerminalPreferences {
     // Written only when chosen, so the default can still change.
     if !graphemeClustering || d.object(forKey: "graphemeClustering") != nil {
       d.set(graphemeClustering, forKey: "graphemeClustering")
+    }
+    if quitRetentionMinutes != Self.defaultQuitRetentionMinutes || d.object(forKey: "quitRetentionMinutes") != nil {
+      d.set(quitRetentionMinutes, forKey: "quitRetentionMinutes")
     }
     if !confirmBeforeQuit || d.object(forKey: "confirmBeforeQuit") != nil {
       d.set(confirmBeforeQuit, forKey: "confirmBeforeQuit")

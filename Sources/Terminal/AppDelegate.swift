@@ -79,10 +79,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var claimedLayout: SessionLayout?
   private var adoptions: [PaneID: SessionHandoffCoordinator.Adoption]
   private var handingOff = false
+  private var confirmingAppQuit = false
+  private let quitDirectory: URL?
+  private let promptForQuitHandoff: Bool
+  private var resumeQuitAlert: NSAlert?
   init(rendering setup: RenderingSetup, recovery: SessionStateStore? = nil, paneID: PaneID? = nil,
-       handoffDirectory: URL? = nil, handoff: SessionHandoffCoordinator.Claimed? = nil) {
+       handoffDirectory: URL? = nil, handoff: SessionHandoffCoordinator.Claimed? = nil,
+       quitDirectory: URL? = nil, promptForQuitHandoff: Bool = false) {
     self.recovery = recovery
     self.handoffDirectory = handoffDirectory
+    self.quitDirectory = quitDirectory
+    self.promptForQuitHandoff = promptForQuitHandoff
     claimedLayout = handoff?.layout
     adoptions = handoff?.adoptions ?? [:]
     initialPaneID = handoff == nil ? paneID : nil
@@ -134,6 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     if let renderingError { NSLog("Metal initialization failed: %@", renderingError) }
     NSApp.setActivationPolicy(.regular)
     menu()
+    let startFresh = resolveQuitHandoff()
     finishedLaunching = true
     // Saved windows come back even when a file launched the app; skipping
     // them would let the next save discard their state.
@@ -151,12 +159,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windows.forEach { $0.window?.layoutIfNeeded() }
         windows.flatMap(\.panes).forEach { $0.session.finishAdoption() }
       }
-    } else if let layout = recovery?.restored { restoreWindows(layout) }
+    } else if !startFresh, let layout = recovery?.restored { restoreWindows(layout) }
     if !pendingFileLaunches.isEmpty {
       let launches = pendingFileLaunches
       pendingFileLaunches.removeAll()
       launches.forEach { openTerminalWindow(launch: $0) }
-    } else if recovery?.restored == nil, !adopted {
+    } else if startFresh || (recovery?.restored == nil && !adopted) {
       #if TERMINAL_DIAGNOSTICS
       if !openDiagnosticWindow() { newWindow(nil) }
       #else
@@ -187,6 +195,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       ) { [weak self] _ in MainActor.assumeIsolated { self?.checkpointBeforeSleep() } })
       recoveryChanged()
     }
+  }
+
+  private func resolveQuitHandoff() -> Bool {
+    guard promptForQuitHandoff, pendingFileLaunches.isEmpty, let quitDirectory,
+      let socket = QuitHandoff.discover(directory: quitDirectory) else { return false }
+    NSApp.activate(ignoringOtherApps: true)
+    let alert = QuitConfirmation.resumeAlert()
+    resumeQuitAlert = alert
+    defer { resumeQuitAlert = nil }
+    while pendingFileLaunches.isEmpty {
+      let response = alert.runModal()
+      guard pendingFileLaunches.isEmpty else { return false }
+      if response == .alertFirstButtonReturn {
+        if let claimed = QuitHandoff.claim(directory: quitDirectory, socket: socket) {
+          claimedLayout = claimed.layout
+          adoptions = claimed.adoptions
+          initialPaneID = nil
+        }
+        return false
+      }
+      guard response == .alertSecondButtonReturn else { return false }
+      if QuitHandoff.discard(directory: quitDirectory, socket: socket) { return true }
+      let error = NSAlert()
+      error.messageText = "Could not end the retained sessions"
+      error.informativeText = "Another copy of Helge Terminal may be opening them. Try again."
+      error.runModal()
+    }
+    return false
   }
 
   private func restoreWindows(_ layout: SessionLayout) {
@@ -229,7 +265,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// passes `terminates: false`. `completion` hears whether the programs
   /// were handed off.
   @MainActor func handOffSessions(relaunch: Bool, terminates: Bool = true, completion: (@MainActor (Bool) -> Void)? = nil) {
-    guard let handoffDirectory, !handingOff, !terminationRequested else { completion?(false); return }
+    guard let handoffDirectory, !handingOff, !confirmingAppQuit, !terminationRequested else { completion?(false); return }
     handingOff = true
     SessionHandoffCoordinator.handOff(windows: windows, directory: handoffDirectory) { [weak self] outcome in
       guard let self else { return }
@@ -254,13 +290,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     MainActor.assumeIsolated { handOffSessions(relaunch: true) }
   }
   @objc func quit(_ sender: Any?) {
-    guard !terminationRequested, !handingOff else { return }
+    guard !terminationRequested, !handingOff, !confirmingAppQuit else { return }
     let keyWindow = NSApp.keyWindow
     let candidates = [keyWindow?.sheetParent ?? keyWindow, NSApp.mainWindow]
     guard let window = candidates.compactMap({ $0 }).first(where: { candidate in
       windows.contains { $0.window === candidate }
     }) else { return }
     QuitConfirmation.close(window: window, confirmBeforeQuit: TerminalPreferences.current.confirmBeforeQuit)
+  }
+
+  @objc func quitApplication(_ sender: Any?) {
+    guard finishedLaunching, !terminationRequested, !handingOff, !confirmingAppQuit else { return }
+    let window = NSApp.keyWindow?.sheetParent ?? NSApp.keyWindow ?? NSApp.mainWindow
+    guard window?.attachedSheet == nil else { return }
+    let preferences = TerminalPreferences.current
+    let minutes = quitDirectory == nil ? 0 : preferences.quitRetentionMinutes
+    guard preferences.confirmBeforeQuit else {
+      finishAppQuit(minutes: minutes)
+      return
+    }
+    confirmingAppQuit = true
+    QuitConfirmation.present(QuitConfirmation.applicationAlert(minutes: minutes), on: window) { [weak self] response in
+      guard let self else { return }
+      confirmingAppQuit = false
+      if response == .alertFirstButtonReturn { finishAppQuit(minutes: minutes) }
+    }
+  }
+
+  private func finishAppQuit(minutes: Int) {
+    guard !terminationRequested, !handingOff else { return }
+    guard minutes > 0, let quitDirectory, !windows.isEmpty else {
+      NSApp.terminate(nil)
+      return
+    }
+    handingOff = true
+    QuitHandoff.handOff(windows: windows, directory: quitDirectory, seconds: minutes * 60) { [weak self] outcome in
+      guard let self else { return }
+      handingOff = false
+      guard !terminationRequested else { return }
+      switch outcome {
+      case .handedOff:
+        NSApp.terminate(nil)
+      case .unchanged:
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Could not keep your terminal sessions"
+        alert.informativeText = "Cancel to keep your windows open. Quitting now ends the programs running in them."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Quit and End Sessions")
+        confirmingAppQuit = true
+        QuitConfirmation.present(alert, on: NSApp.mainWindow) { [weak self] response in
+          self?.confirmingAppQuit = false
+          if response == .alertSecondButtonReturn { NSApp.terminate(nil) }
+        }
+      case .lost:
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "Could not keep your terminal sessions"
+        alert.informativeText = "The session transfer failed and the retained programs were ended."
+        alert.addButton(withTitle: "Quit")
+        confirmingAppQuit = true
+        QuitConfirmation.present(alert, on: NSApp.mainWindow) { [weak self] _ in
+          self?.confirmingAppQuit = false
+          NSApp.terminate(nil)
+        }
+      }
+    }
   }
 
   private func makeRecoveryCoordinator() -> RecoveryCoordinator? {
@@ -487,7 +582,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         try OpenTerminalFile.launch(path: $0, launcher: LaunchSpec.bundledLauncher)
       }
       if finishedLaunching { launches.forEach { openTerminalWindow(launch: $0) } }
-      else { pendingFileLaunches.append(contentsOf: launches) }
+      else {
+        pendingFileLaunches.append(contentsOf: launches)
+        if let resumeQuitAlert, NSApp.modalWindow === resumeQuitAlert.window { NSApp.abortModal() }
+      }
       return true
     } catch {
       NSApp.presentError(error)
@@ -556,7 +654,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // screen and counted as visible. Opening another then gives two windows,
     // so the test is whether any window exists. AppKit brings a minimised
     // one back itself.
-    if windows.isEmpty { newWindow(nil) }
+    if finishedLaunching, windows.isEmpty { newWindow(nil) }
     return true
   }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

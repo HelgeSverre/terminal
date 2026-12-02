@@ -77,14 +77,23 @@ enum SessionHandoffCoordinator {
   }
   /// How long a keeper waits for the next app before it lets the programs go.
   static let keeperSeconds = 900
-  private static let manifestName = "manifest.json"
+  static let manifestName = "manifest.json"
   private static let maximumBytes = 64 * 1024 * 1024
+
+  static func manifest(in directory: URL) -> HandoffManifest? {
+    guard let data = read(directory.appendingPathComponent(manifestName)),
+      let manifest = try? JSONDecoder().decode(HandoffManifest.self, from: data),
+      manifest.version == 1, manifest.layout.isValid, (1...1024).contains(manifest.descriptorCount)
+    else { return nil }
+    return manifest
+  }
 
   /// Takes what a previous app left, if anything. Whatever happens, the
   /// directory is emptied: a handoff is claimed once.
-  static func claim(directory: URL?) -> Claimed? {
-    guard let directory, let data = read(directory.appendingPathComponent(manifestName)) else { return nil }
-    defer { try? FileManager.default.removeItem(at: directory) }
+  static func claim(directory: URL?, preserveOnTransferFailure: Bool = false) -> Claimed? {
+    guard let directory, FileManager.default.fileExists(atPath: directory.appendingPathComponent(manifestName).path) else { return nil }
+    var consume = !preserveOnTransferFailure
+    defer { if consume { try? FileManager.default.removeItem(at: directory) } }
     #if TERMINAL_DIAGNOSTICS
     // A smoke run keeps what it claimed, to compare with what it shows.
     if CommandLine.arguments.contains(HandoffSmoke.flag) || UpdateRehearsal.current != nil {
@@ -92,10 +101,10 @@ enum SessionHandoffCoordinator {
       try? FileManager.default.copyItem(at: directory, to: kept)
     }
     #endif
-    guard let manifest = try? JSONDecoder().decode(HandoffManifest.self, from: data), manifest.version == 1,
-      manifest.layout.isValid, manifest.descriptorCount > 0,
+    guard let manifest = manifest(in: directory),
       let descriptors = SessionKeeper.claim(socketPath: manifest.socket, count: manifest.descriptorCount)
     else { return nil }
+    consume = true
     var unused = Set(descriptors.indices)
     var adoptions: [PaneID: Adoption] = [:]
     let known = Set(manifest.layout.windows.flatMap { $0.root.panes })
@@ -119,7 +128,10 @@ enum SessionHandoffCoordinator {
   /// Leaves every running program with a keeper and a manifest in
   /// `directory`. Once handed off, the windows show what they had and their
   /// programs belong to the keeper; the app should end.
-  @MainActor static func handOff(windows: [TerminalWindow], directory: URL, completion: @escaping @MainActor (Outcome) -> Void) {
+  @MainActor static func handOff(
+    windows: [TerminalWindow], directory: URL, quitSeconds: Int? = nil,
+    completion: @escaping @MainActor (Outcome) -> Void
+  ) {
     let saved = windows.compactMap { $0.layout() }
     let key = (NSApp.keyWindow?.windowController as? TerminalWindow).flatMap { UUID(uuidString: $0.automationID) }
     let layout = SessionLayout(appBuild: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
@@ -144,23 +156,29 @@ enum SessionHandoffCoordinator {
         guard pending == 0 else { return }
         defer { copies.forEach { Darwin.close($0.descriptor) } }
         guard !copies.isEmpty, let keeper = SessionKeeper.start(executable: executable, socketPath: socket,
-          seconds: keeperSeconds, descriptors: copies.map(\.descriptor)) else { return completion(.unchanged) }
+          seconds: quitSeconds ?? keeperSeconds, descriptors: copies.map(\.descriptor),
+          quitDirectory: quitSeconds == nil ? nil : directory) else {
+          try? FileManager.default.removeItem(at: directory)
+          return completion(.unchanged)
+        }
         detach(copies.map(\.pane), keeper: keeper, layout: layout, socket: socket, directory: directory,
-               completion: completion)
+               requireAllSnapshots: quitSeconds != nil, completion: completion)
       }
     }
   }
 
   @MainActor private static func detach(
     _ panes: [TerminalCanvasView], keeper: pid_t, layout: SessionLayout, socket: String, directory: URL,
-    completion: @escaping @MainActor (Outcome) -> Void
+    requireAllSnapshots: Bool, completion: @escaping @MainActor (Outcome) -> Void
   ) {
+    var detached: [(pid: Int32, started: UInt64)] = []
     var records: [HandoffManifest.Pane] = []
     var pending = panes.count
     for (index, pane) in panes.enumerated() {
       let launch = pane.session.launch
       pane.session.detachForHandoff { handoff in
         if let handoff {
+          detached.append((handoff.processIdentifier, handoff.processStart))
           // The keeper has its own copy of this PTY.
           Darwin.close(handoff.descriptor)
           if let launch, let id = UUID(uuidString: pane.automationID).map(PaneID.init),
@@ -177,13 +195,18 @@ enum SessionHandoffCoordinator {
         guard pending == 0 else { return }
         let manifest = HandoffManifest(
           appBuild: layout.appBuild, socket: socket, descriptorCount: panes.count, layout: layout, panes: records)
-        guard !records.isEmpty, let data = try? JSONEncoder().encode(manifest),
+        guard !records.isEmpty, !requireAllSnapshots || records.count == detached.count, let data = try? JSONEncoder().encode(manifest),
           write(data, to: directory.appendingPathComponent(manifestName)) else {
           // Nothing will ask the keeper for what it holds. Ending it now
           // hangs the programs up at once, not when its wait runs out.
           kill(keeper, SIGTERM)
           try? FileManager.default.removeItem(at: directory)
-          return completion(.lost)
+          if requireAllSnapshots {
+            for program in detached where ProcessIdentity.holds(program.pid, startedAt: program.started) {
+              kill(program.pid, SIGKILL)
+            }
+          }
+          return completion(requireAllSnapshots && detached.isEmpty ? .unchanged : .lost)
         }
         completion(.handedOff)
       }

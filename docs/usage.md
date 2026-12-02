@@ -33,7 +33,14 @@ just dev --working-directory /tmp
 Closing the last window quits the app and shuts down its terminal sessions.
 ⌘Q asks for confirmation before closing the current terminal window. Its panes
 and their programs close together. Turn this off with **Settings → General →
-Confirm before quitting a window**.
+Confirm before quitting**.
+
+Use **Helge Terminal → Quit Helge Terminal…** to close the entire app and keep
+its sessions available. The default is 10 minutes. Set a custom duration in
+**Settings → General → Keep sessions after quitting**, or enter **Off** to end
+the programs at quit. On the next interactive launch, choose **Resume Sessions**
+to restore the previous windows, tabs and panes, or **Start Fresh** to end the
+retained programs and open a new terminal.
 
 ## Pane titles and focus
 

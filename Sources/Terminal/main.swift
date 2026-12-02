@@ -26,17 +26,21 @@ SmokeStream.runIfRequested()
 #endif
 // Children are told which version of this terminal they run in.
 helge_terminal_set_program_version(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
-let recoveryState = SessionStateStore.open(directory: StateLocation.directory(
-  arguments: CommandLine.arguments, bundle: Bundle.main.bundleURL, home: FileManager.default.homeDirectoryForCurrentUser))
+let stateDirectory = StateLocation.directory(
+  arguments: CommandLine.arguments, bundle: Bundle.main.bundleURL, home: FileManager.default.homeDirectoryForCurrentUser)
+let recoveryState = SessionStateStore.open(directory: stateDirectory)
 // Programs a replaced app left running come before anything saved or new.
 let handoffDirectory = SessionHandoffLocation.directory(
   arguments: CommandLine.arguments, bundle: Bundle.main.bundleURL, home: FileManager.default.homeDirectoryForCurrentUser)
 let claimedHandoff = SessionHandoffCoordinator.claim(directory: handoffDirectory)
-let restoredFirstPane = claimedHandoff != nil ? nil : recoveryState?.restored?.windows.first.flatMap { window in
+let quitDirectory = QuitHandoff.directory(state: stateDirectory, update: handoffDirectory)
+let promptForQuitHandoff = claimedHandoff == nil && QuitHandoff.allowsPrompt(arguments: CommandLine.arguments)
+  && (quitDirectory.map { FileManager.default.fileExists(atPath: $0.path) } ?? false)
+let restoredFirstPane = claimedHandoff != nil || promptForQuitHandoff ? nil : recoveryState?.restored?.windows.first.flatMap { window in
   window.panes.first { $0.id == window.root.panes.first }
 }
 let firstPaneID = restoredFirstPane?.id ?? (recoveryState != nil ? PaneID() : nil)
-if claimedHandoff == nil, let baseLaunch = restoredFirstPane.map({ LaunchSpec.recoveryShell(inheriting: URL(fileURLWithPath: $0.directory).absoluteString) })
+if claimedHandoff == nil, !promptForQuitHandoff, let baseLaunch = restoredFirstPane.map({ LaunchSpec.recoveryShell(inheriting: URL(fileURLWithPath: $0.directory).absoluteString) })
   ?? AppDelegate.firstLaunch() {
   let launch = baseLaunch.withResumeFile(firstPaneID.flatMap { recoveryState?.resumeFile($0) })
   let columns = TerminalPreferences.launchInteger("--columns", within: 10...4096)
@@ -72,6 +76,7 @@ let application = NSApplication.shared
 // leaves the first window unable to become key when the app is launched
 // without coming to the front, and its first click is then spent on focus.
 let delegate = AppDelegate(rendering: RenderingSetup(), recovery: recoveryState, paneID: firstPaneID,
-                           handoffDirectory: handoffDirectory, handoff: claimedHandoff)
+                           handoffDirectory: handoffDirectory, handoff: claimedHandoff,
+                           quitDirectory: quitDirectory, promptForQuitHandoff: promptForQuitHandoff)
 application.delegate = delegate
 application.run()

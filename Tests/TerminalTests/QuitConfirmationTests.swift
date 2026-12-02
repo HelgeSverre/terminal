@@ -30,7 +30,7 @@ import Testing
     #expect(window.closeRequests == 1)
   }
 
-  @Test func confirmationClosesOnlyTheWindowThatPrompted() throws {
+  @Test func confirmationClosesOnlyTheWindowThatPrompted() async throws {
     _ = NSApplication.shared
     let otherWindow = CloseTrackingWindow()
     let target = CloseTrackingWindow()
@@ -52,7 +52,7 @@ import Testing
     QuitConfirmation.close(window: target, confirmBeforeQuit: true, present: present)
     let confirm = try #require(handler)
     confirm(.alertFirstButtonReturn)
-    #expect(target.closeRequests == 1)
+    #expect(await TestEnvironment.wait { target.closeRequests == 1 })
     #expect(otherWindow.closeRequests == 0)
   }
 
@@ -70,6 +70,39 @@ import Testing
     #expect(fresh.object(forKey: "confirmBeforeQuit") == nil)
   }
 
+  @Test func appQuitAlertsExplainRetentionAndStartFresh() {
+    _ = NSApplication.shared
+    let retained = QuitConfirmation.applicationAlert(minutes: 10)
+    #expect(retained.informativeText.contains("10 minutes"))
+    let off = QuitConfirmation.applicationAlert(minutes: 0)
+    #expect(off.informativeText.contains("ends the programs"))
+    let resume = QuitConfirmation.resumeAlert()
+    #expect(resume.buttons.map(\.title) == ["Resume Sessions", "Start Fresh"])
+    #expect(resume.informativeText.contains("end those sessions"))
+  }
+
+  @Test func quitRetentionIsIndependentOfConfirmation() {
+    let defaults = MemoryDefaults()
+    var preferences = TerminalPreferences.load(from: defaults)
+    #expect(preferences.quitRetentionMinutes == 10)
+    preferences.confirmBeforeQuit = false
+    preferences.quitRetentionMinutes = 23
+    preferences.save(to: defaults)
+    #expect(TerminalPreferences.load(from: defaults).quitRetentionMinutes == 23)
+    preferences.quitRetentionMinutes = 0
+    preferences.save(to: defaults)
+    #expect(TerminalPreferences.load(from: defaults).quitRetentionMinutes == 0)
+    #expect(!TerminalPreferences.load(from: defaults).confirmBeforeQuit)
+  }
+
+  @Test func onlyInteractiveLaunchesOfferRetainedSessions() {
+    #expect(QuitHandoff.allowsPrompt(arguments: ["Terminal"]))
+    #expect(QuitHandoff.allowsPrompt(arguments: ["Terminal", "--state-directory", "/private/state"]))
+    #expect(!QuitHandoff.allowsPrompt(arguments: ["Terminal", "--execute", "/bin/sh"]))
+    #expect(!QuitHandoff.allowsPrompt(arguments: ["Terminal", "--background"]))
+    #expect(!QuitHandoff.allowsPrompt(arguments: ["Terminal", "/tmp/file.terminal"]))
+  }
+
   @Test func quitMenuItemUsesTheGuard() {
     _ = NSApplication.shared
     let bar = MainMenu.build(
@@ -83,5 +116,7 @@ import Testing
     }
     #expect(quit?.title == "Quit Window")
     #expect(quit?.action == #selector(AppDelegate.quit(_:)))
+    let appQuit = items(bar).first { $0.action == #selector(AppDelegate.quitApplication(_:)) }
+    #expect(appQuit?.keyEquivalent == "")
   }
 }

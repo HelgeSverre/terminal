@@ -19,8 +19,21 @@ same processes behind them.
 | Development build | Pass `--handoff-directory DIRECTORY` |
 
 When enabled, the app menu has **Relaunch**, and an update
-installed through Sparkle hands the sessions to the new version. An ordinary
-Quit is unchanged: it ends the programs.
+installed through Sparkle hands the sessions to the new version. Both resume
+automatically and use a 15-minute timeout.
+
+**Quit Helge Terminal…** keeps sessions for the duration in **Settings →
+General → Keep sessions after quitting**. It defaults to 10 minutes of elapsed
+time, including sleep. **Off** ends programs when the app quits. Command-Q
+closes the current window and ends its programs.
+
+The next interactive launch offers **Resume Sessions** or **Start Fresh**.
+Start Fresh ends the retained programs. The keeper also ends them when the
+duration expires, even if the app stays closed. If the prompt was left open
+past the deadline, Resume Sessions falls back to normal startup. Quit records
+are stored separately from update and relaunch records, which take priority
+at launch. Launching with a document or an explicit command leaves retained
+quit sessions available for a later interactive launch.
 
 A development build never uses the installed app's handoff directory, so it
 cannot take over the installed app's panes.

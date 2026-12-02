@@ -170,7 +170,7 @@ import Testing
       (0..<count).map { _ in tab(backward: backward); return focused() }
     }
     let orders: [String: [String]] = [
-      "general": ["settings.starting-directory", "settings.choose-directory", "settings.confirm-before-quit",
+      "general": ["settings.starting-directory", "settings.choose-directory", "settings.confirm-before-quit", "settings.quit-retention",
         "settings.desktop-editor", "settings.full-disk-access"],
       "text": ["settings.font-family", "settings.font-size", "settings.ligatures", "settings.join-emoji",
         "settings.word-characters"],

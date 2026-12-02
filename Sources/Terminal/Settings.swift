@@ -22,8 +22,9 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
   private var desktopEditor: DesktopSettingsEditor?
   private let followTail = SettingsCheckbox(
     checkboxWithTitle: "Scroll to bottom when typing", target: nil, action: nil)
+  private let quitRetention = NSTextField()
   private let confirmBeforeQuit = SettingsCheckbox(
-    checkboxWithTitle: "Confirm before quitting a window", target: nil, action: nil)
+    checkboxWithTitle: "Confirm before quitting", target: nil, action: nil)
   private let showPaneTitles = SettingsCheckbox(
     checkboxWithTitle: "Show pane titles when split", target: nil, action: nil)
   private let inactivePaneDim = SettingsSegmentedControl(
@@ -225,9 +226,12 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
         Presentation(id: "starting-directory", accessibilityLabel: "Starting directory",
           hint: "Blank uses your home directory. Existing shells keep their current directory.", width: 150), chooseDirectory: true),
       .note("Leave blank to use your home directory. Existing shells keep their current directory."),
-      .check("Confirm before quitting a window", confirmBeforeQuit,
-        Presentation(id: "confirm-before-quit", accessibilityLabel: "Confirm before quitting a window",
-          hint: "Command-Q closes the current terminal window. Turn this off to close it immediately.")),
+      .check("Confirm before quitting", confirmBeforeQuit,
+        Presentation(id: "confirm-before-quit", accessibilityLabel: "Confirm before quitting",
+          hint: "Ask before closing a terminal window with Command-Q or quitting the app.")),
+      .text("Keep sessions after quitting", "For Quit Helge Terminal only. Enter minutes or Off.",
+        quitRetention, Presentation(id: "quit-retention", accessibilityLabel: "Keep sessions after quitting",
+          hint: "Enter minutes from 1 to 1,440, or Off to end the sessions.", width: 90), chooseDirectory: false),
       .action("Profiles, Shortcuts & Theme…", #selector(editDesktop(_:))),
       .statusAction("Full Disk Access", "Avoids repeated macOS permission prompts", fullDiskAccessStatus,
         "Open System Settings…", #selector(openFullDiskAccessSettings(_:)),
@@ -451,6 +455,7 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
     visualBell.state = desktop.visualBell ? .on : .off
     followTail.state = prefs.followTailOnInput ? .on : .off
     confirmBeforeQuit.state = prefs.confirmBeforeQuit ? .on : .off
+    quitRetention.stringValue = prefs.quitRetentionMinutes == 0 ? "Off" : String(prefs.quitRetentionMinutes)
     showPaneTitles.state = prefs.showPaneTitles ? .on : .off
     inactivePaneDim.selectedSegment = PaneInactiveDim.allCases.firstIndex(of: prefs.inactivePaneDim) ?? 1
     defaultPaneColor.selected = prefs.defaultPaneColor
@@ -482,6 +487,10 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
     let dimIndex = inactivePaneDim.selectedSegment
     let dim = PaneInactiveDim.allCases.indices.contains(dimIndex)
       ? PaneInactiveDim.allCases[dimIndex] : .five
+    let retention = quitRetention.stringValue.trimmingCharacters(in: .whitespaces)
+    guard let minutes = retention.lowercased() == "off" ? 0 : Int(retention) else {
+      throw TerminalPreferences.ValidationError.quitRetention
+    }
     return try TerminalPreferences.edited(
       fontSize: fontSize.stringValue, historyRows: historyRows.stringValue,
       optionSendsEscape: option.state == .on, followTailOnInput: followTail.state == .on,
@@ -491,7 +500,7 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
       inactivePaneDim: dim, defaultPaneColor: defaultPaneColor.selected ?? .standard,
       fontFamily: .some(fontFamily.selectedItem?.representedObject as? String),
       ligatures: ligatures.state == .on, graphemeClustering: joinEmoji.state == .on,
-      confirmBeforeQuit: confirmBeforeQuit.state == .on, desktop: desktop)
+      confirmBeforeQuit: confirmBeforeQuit.state == .on, quitRetentionMinutes: minutes, desktop: desktop)
   }
   @objc private func editDesktop(_ sender: Any?) {
     guard let draft = try? value() else { validate(); return }

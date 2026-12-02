@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import Testing
 @testable import TerminalApp
+import TerminalHost
 
 /// The keeper holds descriptors for an app that is being replaced, and the
 /// app's own rules decide where a handoff may be left and claimed.
@@ -74,6 +75,54 @@ import Testing
     #expect(read(ends.read, &byte, 1) == 0)
     var status: Int32 = 0
     #expect(waitpid(keeper, &status, 0) == keeper)
+  }
+
+  @Test(arguments: [true, false])
+  func quitKeeperDiscardsOrExpiresWithoutTransferringDescriptors(discard: Bool) throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("quit-\(UUID().uuidString)")
+    defer {
+      try? FileManager.default.removeItem(at: directory)
+      try? FileManager.default.removeItem(at: directory.appendingPathExtension("lock"))
+    }
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    // This child ignores SIGHUP, so the keeper must finish closing it.
+    let child = Process()
+    child.executableURL = URL(fileURLWithPath: "/bin/sh")
+    child.arguments = ["-c", "trap '' HUP; printf ready; exec /bin/sleep 30"]
+    let output = Pipe()
+    child.standardOutput = output
+    try child.run()
+    defer {
+      if child.isRunning { kill(child.processIdentifier, SIGKILL) }
+      child.waitUntilExit()
+    }
+    let ready = try output.fileHandleForReading.read(upToCount: 5)
+    #expect(ready == Data("ready".utf8))
+    let started = try #require(ProcessIdentity.start(of: child.processIdentifier))
+    let ends = try pipeEnds()
+    defer { close(ends.read) }
+    let path = socketPath()
+    let keeper = SessionKeeper.start(executable: Self.app, socketPath: path,
+      seconds: discard ? 15 : 2, descriptors: [ends.write], quitDirectory: directory)
+    close(ends.write)
+    let pid = try #require(keeper)
+    defer { var status: Int32 = 0; waitpid(pid, &status, 0) }
+    let id = PaneID()
+    let layout = SessionLayout(appBuild: "1", windows: [WindowLayout(
+      id: UUID(), frame: CGRect(x: 0, y: 0, width: 800, height: 600), root: .pane(id), activePane: id,
+      panes: [PaneState(id: id, directory: "/tmp", title: "")], tabGroup: UUID(), tabIndex: 0,
+      selectedTab: true, zoomed: false, fullScreen: false)], keyWindow: nil)
+    let pane = HandoffManifest.Pane(id: id, index: 0, pid: child.processIdentifier, started: started,
+      columns: 80, rows: 24, executable: "/bin/sleep", arguments: [], cwd: "/tmp", environment: [:])
+    let manifest = HandoffManifest(appBuild: "1", socket: path, descriptorCount: 1, layout: layout, panes: [pane])
+    try JSONEncoder().encode(manifest).write(to: directory.appendingPathComponent("manifest.json"))
+    #expect(QuitHandoff.discover(directory: directory) == path)
+    #expect(!readable(ends.read, within: 100), "discovery leaves the descriptor with the keeper")
+    if discard { #expect(QuitHandoff.discard(directory: directory, socket: path)) }
+    #expect(readable(ends.read, within: 5_000))
+    child.waitUntilExit()
+    #expect(!FileManager.default.fileExists(atPath: directory.path))
+    #expect(QuitHandoff.claim(directory: directory, socket: path) == nil)
   }
 
   @Test func aKeeperNeedsAUsableSocketPathAndSomethingToHold() throws {

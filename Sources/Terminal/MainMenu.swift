@@ -39,6 +39,7 @@ enum MainMenu {
     }
     app.addItem(.separator())
     item(app, "Quit Window", #selector(AppDelegate.quit(_:)), "q", target: delegate)
+    item(app, "Quit Helge Terminal…", #selector(AppDelegate.quitApplication(_:)), "", target: delegate)
 
     let shell = submenu("Shell")
     remappable(shell, .newWindow, target: delegate)
