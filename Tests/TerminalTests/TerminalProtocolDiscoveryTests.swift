@@ -68,6 +68,7 @@ import TerminalInterop
   @Test func sixelPrivateColorRegisterModeIsReported() throws {
     let core = try terminal()
     let esc = "\u{1b}"
+    #expect(ask(core, esc + "[?1070$p") == esc + "[?1070;2$y", "shared registers are the default")
     #expect(ask(core, esc + "[?1070h" + esc + "[?1070$p") == esc + "[?1070;1$y")
     #expect(ask(core, esc + "[?1070l" + esc + "[?1070$p") == esc + "[?1070;2$y")
   }

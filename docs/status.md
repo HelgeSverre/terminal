@@ -24,7 +24,7 @@ Historical 0.2.x/0.3.x milestones, Rust-to-Swift cutover measurements, and the
 - **Graphics**: Kitty graphics (RGB/RGBA/PNG, zlib, chunking, file/shared-memory
   transport, indexed palettes, placements, cropping, Unicode placeholders,
   relative placements, reflow/rectangular-scroll mapping, animation), SIXEL
-  (background, aspect, palette, display modes), and iTerm2 inline images
+  (background, aspect, shared/private palette registers, display modes), and iTerm2 inline images
   (multipart, animation, cell-size/capability reporting) sharing the image store
   and Metal textures. OSC 1337 file transfers require explicit Save/Dismiss
   confirmation.

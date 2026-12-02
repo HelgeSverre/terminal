@@ -176,7 +176,7 @@ Three image protocols are shown, all within one 64 MiB budget and up to
   playback that stops, waits on the last frame or loops a set number of
   times. Up to 1,000 frames an image, within the same budget.
 - Sixel, which the terminal reports in its device attributes, with background,
-  aspect ratio, palette registers and display modes.
+  aspect ratio, shared/private palette registers (mode 1070) and display modes.
 - iTerm2 inline images (`OSC 1337 ; File=…;inline=1`) in any format macOS
   decodes, sized in cells, pixels or percent. Animated GIFs play and multipart
   transfers are accepted. A file sent without `inline=1` is offered in the
