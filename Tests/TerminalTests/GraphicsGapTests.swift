@@ -198,10 +198,10 @@ import TerminalInterop
 
   @Test func sixelBackgroundAspectPaletteAndDisplayModes() throws {
     let terminal = try #require(HeadlessTerminal(columns: 8, rows: 4))
-    terminal.feed("\(esc)]11;#102030\(esc)\\\(esc)P7;0q\"1;1;2;6#5;2;100;0;0#5@\(esc)\\")
+    terminal.feed("\(esc)]11;#102030\(esc)\\\(esc)P7;0q\"1;1;2;6#0;2;0;0;100#5;2;100;0;0#5@\(esc)\\")
     var image = try #require(terminal.screen()?.images.first)
     var pixels = try #require(terminal.pixels(of: image))
-    #expect(pixels.prefix(8) == Data([255, 0, 0, 255, 16, 32, 48, 255]))
+    #expect(pixels.prefix(8) == Data([255, 0, 0, 255, 0, 0, 255, 255]))
     var before = try #require(terminal.screen()).images
     terminal.feed("\(esc)P7;1q\"2;1;2;6#5@\(esc)\\")
     image = try #require(terminal.screen()?.images.first { !before.contains($0) })

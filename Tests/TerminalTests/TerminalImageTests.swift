@@ -144,11 +144,12 @@ import UniformTypeIdentifiers
     }
     let terminal = try #require(HeadlessTerminal(columns: 20, rows: 5))
     terminal.feed(esc + "]11;#102030" + esc + "\\")
-    terminal.feed(esc + "P7;2q\"1;1;2;6#1;2;100;0;0#1@" + esc + "\\")
+    // P2=0/2 fills from sixel color register 0, not the OSC 11 background.
+    terminal.feed(esc + "P7;2q\"1;1;2;6#0;2;100;0;0#1;2;0;100;0#1@" + esc + "\\")
     let image = try #require(terminal.screen()?.images.first)
     let pixels = try #require(terminal.pixels(of: image))
-    #expect(pixel(pixels, 0) == [255, 0, 0, 255])
-    #expect(pixel(pixels, 1) == [16, 32, 48, 255], "P2=2 is opaque like P2=0")
+    #expect(pixel(pixels, 0) == [0, 255, 0, 255])
+    #expect(pixel(pixels, 1) == [255, 0, 0, 255], "P2=2 is opaque like P2=0")
   }
 
   @Test func aPictureTallerThanTheScreenScrollsItIntoView() throws {

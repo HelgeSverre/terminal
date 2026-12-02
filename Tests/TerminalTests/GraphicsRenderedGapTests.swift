@@ -155,9 +155,9 @@ import TerminalInterop
     Oracle.feed(core, "\(esc)[1;1H\(esc)P7;1q\"1;1;24;6#1;2;100;0;0#2;2;0;100;0#1!8~!8?#2!8~\(esc)\\")
 
     // Image 2 (cols 3..<5, rows 0..<2, pixels x=24..<40, y=0..<12):
-    // P2=0 fills unset sixel pixels with the terminal's OSC 11 background (yellow),
+    // P2=0 fills unset sixel pixels with sixel color register 0 (yellow),
     // raster "2;1;16;6 doubles the 6px height to 12px, and #1 reuses the persisted red register.
-    Oracle.feed(core, "\(esc)]11;#ffff00\(esc)\\\(esc)[1;4H\(esc)P7;0q\"2;1;16;6#1!8~!8?\(esc)\\")
+    Oracle.feed(core, "\(esc)]11;#ffff00\(esc)\\\(esc)[1;4H\(esc)P7;0q\"2;1;16;6#0;2;100;100;0#1!8~!8?\(esc)\\")
 
     let renderer = try TerminalRendering()
     let (snapshot, pixels) = try await render(core, with: renderer, width: 48, height: 24)

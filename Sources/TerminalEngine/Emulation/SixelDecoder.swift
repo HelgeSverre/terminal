@@ -6,7 +6,7 @@ import Foundation
 /// The picture grows as data is drawn, within fixed limits; a picture that
 /// would pass them is cut off there, never grown without bound. Pixels no
 /// sixel touched stay transparent when P2 is 1; P2 0 or 2 fills them with
-/// the background color captured when the picture began.
+/// color register 0.
 final class SixelDecoder {
   static let maximumDimension = 4096
   static let maximumBytes = 16 * 1024 * 1024
@@ -17,7 +17,10 @@ final class SixelDecoder {
   ]
 
   private(set) var palette = [UInt32](repeating: 0, count: 256)
-  private let background: UInt32
+  /// P2 0/2 fills untouched pixels with color register 0. The register is
+  /// resolved when the picture finishes, so a `#0;...` definition applies to
+  /// the whole background, as it does in xterm.
+  private let fillsWithPaletteZero: Bool
   private var aspect = (vertical: 2, horizontal: 1)
   private var pixels: [UInt32] = []   // 0xAABBGGRR, row-major, `stride` wide
   private var stride = 0
@@ -32,12 +35,12 @@ final class SixelDecoder {
   private var parameters: [Int] = []
   private var number: Int?
 
-  init(header: [Int] = [], palette saved: [UInt32]? = nil, background: [Int] = [0, 0, 0]) {
+  init(header: [Int] = [], palette saved: [UInt32]? = nil) {
     for (index, value) in Self.defaultPalette.enumerated() { palette[index] = Self.pixel(value) }
     for index in 16..<256 { palette[index] = Self.pixel(Self.defaultPalette[index % 16]) }
     if let saved, saved.count == 256 { palette = saved }
     let p2 = header.count > 1 ? header[1] : 0
-    self.background = p2 == 1 ? 0 : Self.pixel(UInt32(background[0] << 16 | background[1] << 8 | background[2]))
+    self.fillsWithPaletteZero = p2 != 1
     switch header.first ?? 0 {
     case 2: aspect = (5, 1)
     case 3, 4: aspect = (3, 1)
@@ -184,7 +187,7 @@ final class SixelDecoder {
   }
   private func resize(stride newStride: Int, rows newRows: Int) {
     guard newStride != stride || newRows != rows else { return }
-    var grown = [UInt32](repeating: background, count: newStride * newRows)
+    var grown = [UInt32](repeating: 0, count: newStride * newRows)
     if stride > 0 {
       for row in 0..<rows {
         grown.replaceSubrange((row * newStride)..<(row * newStride + stride),
@@ -210,7 +213,8 @@ final class SixelDecoder {
       let out = raw.bindMemory(to: UInt32.self)
       for row in 0..<outputHeight {
         for column in 0..<outputWidth {
-          out[row * outputWidth + column] = pixels[(row * height / outputHeight) * stride + column * width / outputWidth].littleEndian
+          let pixel = pixels[(row * height / outputHeight) * stride + column * width / outputWidth]
+          out[row * outputWidth + column] = (fillsWithPaletteZero && pixel == 0 ? palette[0] : pixel).littleEndian
         }
       }
     }

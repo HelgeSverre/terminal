@@ -706,7 +706,7 @@ final class TerminalEmulator {
             .split(separator: ";", omittingEmptySubsequences: false).map { Int($0) ?? 0 }
           sequenceBytes.removeAll(keepingCapacity: true)
           let savedPalette = sixelPrivateColorRegisters ? nil : sixelPalette
-          parser = .sixel(SixelDecoder(header: header, palette: savedPalette, background: palette.snapshotDefaultBackground), escaped: false)
+          parser = .sixel(SixelDecoder(header: header, palette: savedPalette), escaped: false)
         }
         else if sequenceBytes.count < 64, (0x20...0x3f).contains(byte) {
           sequenceBytes.append(byte)
