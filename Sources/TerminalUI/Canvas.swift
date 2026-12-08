@@ -461,7 +461,17 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
       redraw()
     }
   }
+  /// False where an ancestor takes the press instead, such as the grab area
+  /// of a split divider that reaches into this view. The cursor there is the
+  /// ancestor's to choose.
+  private func ownsPointer(locationInWindow: NSPoint) -> Bool {
+    guard let window, let root = window.contentView?.superview ?? window.contentView else { return false }
+    let point = root.superview.map { $0.convert(locationInWindow, from: nil) } ?? locationInWindow
+    guard let hit = root.hitTest(point) else { return false }
+    return hit === self || hit.isDescendant(of: self)
+  }
   public override func cursorUpdate(with event: NSEvent) {
+    guard ownsPointer(locationInWindow: event.locationInWindow) else { return }
     // Cursor invalidation must not turn into a synthetic pointer/key transition.
     // Mouse, modifier and snapshot events maintain the current hover target.
     (hoveredLink == nil ? NSCursor.iBeam : NSCursor.pointingHand).set()
@@ -508,6 +518,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   private func updateLinkHover(locationInWindow: NSPoint, modifiers: NSEvent.ModifierFlags) {
     let point = convert(locationInWindow, from: nil)
     let active = window?.isKeyWindow == true && bounds.contains(point)
+      && ownsPointer(locationInWindow: locationInWindow)
     let value = active && modifiers.contains(.command)
       ? linkOccurrence(locationInWindow: locationInWindow) : nil
     if hoveredLink != value { hoveredLink = value; redraw() }

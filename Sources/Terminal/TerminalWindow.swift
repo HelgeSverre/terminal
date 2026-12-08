@@ -590,7 +590,61 @@ final class TerminalSplitView: NSSplitView, NSSplitViewDelegate {
     dividerStyle = .thin
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
+  /// Where a press starts a resize, one rectangle per divider.
+  var dividerGrabRects: [NSRect] {
+    arrangedSubviews.dropLast().enumerated().map { index, pane in
+      let drawn = isVertical
+        ? NSRect(x: pane.frame.maxX, y: 0, width: dividerThickness, height: bounds.height)
+        : NSRect(x: 0, y: pane.frame.maxY, width: bounds.width, height: dividerThickness)
+      return splitView(self, effectiveRect: drawn, forDrawnRect: drawn, ofDividerAt: index)
+    }
+  }
+  // The grab area reaches into the panes, which set their own cursor there.
+  // AppKit's divider cursor rectangle lies beneath them, so the split view
+  // shows the resize cursor itself.
+  private var grabTracking: NSTrackingArea?
+  private var pointerInGrabArea = false
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let grabTracking { removeTrackingArea(grabTracking) }
+    let area = NSTrackingArea(
+      rect: .zero,
+      options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+      owner: self
+    )
+    addTrackingArea(area)
+    grabTracking = area
+  }
+  override func mouseMoved(with event: NSEvent) {
+    super.mouseMoved(with: event)
+    updateGrabCursor(locationInWindow: event.locationInWindow)
+  }
+  override func mouseExited(with event: NSEvent) {
+    super.mouseExited(with: event)
+    pointerInGrabArea = false
+  }
+  private func updateGrabCursor(locationInWindow: NSPoint) {
+    let point = convert(locationInWindow, from: nil)
+    let inside = dividerGrabRects.contains { $0.contains(point) }
+    if inside {
+      (isVertical ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).set()
+    } else if pointerInGrabArea {
+      NSCursor.arrow.set()
+    }
+    pointerInGrabArea = inside
+  }
   func splitView(_ splitView: NSSplitView, canCollapseSubview subview: NSView) -> Bool { false }
+  /// Points on each side of the drawn divider that also start a resize. The
+  /// divider is drawn one point thin; that alone is hard to hit.
+  static let dividerGrabMargin: CGFloat = 4
+  func splitView(
+    _ splitView: NSSplitView, effectiveRect proposedEffectiveRect: NSRect, forDrawnRect drawnRect: NSRect,
+    ofDividerAt dividerIndex: Int
+  ) -> NSRect {
+    isVertical
+      ? drawnRect.insetBy(dx: -Self.dividerGrabMargin, dy: 0)
+      : drawnRect.insetBy(dx: 0, dy: -Self.dividerGrabMargin)
+  }
   func splitView(
     _ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat,
     ofSubviewAt dividerIndex: Int
