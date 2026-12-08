@@ -12,14 +12,36 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   private var configuration: TerminalViewConfiguration
   private var surface: TerminalRendering.SurfaceLease?
   private var snapshot: TerminalSnapshot?
-  private var accessible: AccessibilityProjection?
+  /// Built on demand. Output publishes many snapshots a second and almost none
+  /// of them is ever read by an assistive client or a Command-hover, so a new
+  /// snapshot only drops the cache.
+  private var accessibleCache: AccessibilityProjection?
+  package private(set) var accessibilityProjectionBuilds = 0
+  private var accessible: AccessibilityProjection? {
+    if let accessibleCache { return accessibleCache }
+    guard let value = presentationSnapshot else { return nil }
+    let built = AccessibilityProjection(snapshot: value)
+    accessibleCache = built
+    accessibilityProjectionBuilds += 1
+    return built
+  }
   private var accessibleHistory: AccessibleHistory?
   private var hoveredLink: VisibleLinkProjection.Occurrence?
   private var linkTargetPreview: LinkTargetPreview?
   nonisolated(unsafe) private var linkModifierMonitor: Any?
   private var localLinkPress = false
   private var selectionNotice: NSTextField?
-  private var lastAccessibleSelection: [NSRange] = []
+  /// What the accessible selection or caret is derived from. Comparing this
+  /// instead of the projected ranges keeps a redraw from projecting the grid.
+  private struct AccessibleSelectionKey: Equatable {
+    let selection: TerminalSelectionSnapshot
+    let cursorRow: Int
+    let cursorColumn: Int
+    let followingTail: Bool
+    /// Text offsets of a live selection move with the content around it.
+    let content: UInt64
+  }
+  private var lastAccessibleSelection: AccessibleSelectionKey?
   private var accessibilityNotificationScheduled = false
   private var accessibilityValueChanged = false
   private var accessibilitySelectionChanged = false
@@ -224,7 +246,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
       cursorBlinkEpoch = CACurrentMediaTime()
     }
     snapshot = value
-    accessible = AccessibilityProjection(snapshot: presentationSnapshot ?? value)
+    accessibleCache = nil
     if hasMarkedText() { inputContext?.invalidateCharacterCoordinates() }
     if previousSelectionRevision != value.selection.revision,
       let failure = value.selection.issue {
@@ -232,7 +254,6 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     }
     updateLinkHoverForCurrentPointer(modifiers: NSEvent.modifierFlags)
     onTitle?(value.title)
-    setAccessibilityValue(accessible?.text ?? "")
     accessibilityChanged(value: true)
     redraw()
   }
@@ -256,6 +277,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
       }
     }
   }
+  public override func accessibilityValue() -> Any? { accessible?.text ?? "" }
   public override func accessibilityNumberOfCharacters() -> Int { accessible?.length ?? 0 }
   public override func accessibilityVisibleCharacterRange() -> NSRange {
     NSRange(location: 0, length: accessible?.length ?? 0)
@@ -659,7 +681,15 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     redraw()
   }
   private func redraw() {
-    let selected = accessibilitySelectedTextRanges()?.map(\.rangeValue) ?? []
+    let selected = snapshot.map {
+      AccessibleSelectionKey(
+        selection: $0.selection,
+        cursorRow: $0.cursor.row,
+        cursorColumn: $0.cursor.col,
+        followingTail: $0.following_tail,
+        content: $0.selection.phase == .none ? 0 : $0.revision
+      )
+    }
     if selected != lastAccessibleSelection {
       lastAccessibleSelection = selected
       accessibilityChanged(selection: true)
@@ -1037,7 +1067,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
         session.scroll(lines)
       } else if viewportPresentation.position != before {
         // A scroll held at either end changes nothing to present.
-        accessible = AccessibilityProjection(snapshot: presentationSnapshot ?? value)
+        accessibleCache = nil
         updateLinkHoverForCurrentPointer(modifiers: event.modifierFlags)
         redraw()
       }
@@ -1046,7 +1076,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     // Line scrolling drops a fractional position; without one there is nothing to redo.
     if viewportPresentation.fraction != 0 || viewportPresentation.pending != nil {
       viewportPresentation.reset(offset: value.scroll_offset)
-      accessible = AccessibilityProjection(snapshot: value)
+      accessibleCache = nil
       redraw()
     }
     let lines = scrollAccumulator.lines(for: event, lineHeight: CGFloat(cellHeight) / scale)
