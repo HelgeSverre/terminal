@@ -40,8 +40,9 @@ just open
 Quit the installed app before replacing it. `just reinstall` builds and replaces
 it; `just uninstall` removes the app and preserves preferences.
 
-Terminal is under active development. [Implementation status](docs/status.md)
-tracks the remaining work and known limits.
+Terminal is under active development. [Protocol coverage](docs/protocol-coverage.md)
+and [qualification](docs/qualification.md) track supported protocols, known limits,
+and open validation gates.
 
 ## Everyday use
 
@@ -162,7 +163,7 @@ GUI diagnostics open disposable windows and clean up their child processes.
 The real-workload stress commands need Accessibility, Screen Recording, and
 brief exclusive keyboard/mouse access. [Recorded results](reports/real-tui-pane-stress/README.md)
 state what those checks verify. Hosted CI uses the headless suite and the
-[documented virtual-GPU policy](docs/status.md).
+[documented virtual-GPU policy](docs/qualification.md).
 
 Run `just` for the full command list. Packaging requires Developer ID identities
 and notarization credentials; see [release setup and recovery](docs/releasing.md).
@@ -176,7 +177,7 @@ The bundle identifier is `no.helgesverre.terminal`.
 | [Automation](docs/automation.md) | Accessibility and AppleScript commands |
 | [Architecture](docs/architecture.md) | Runtime ownership, presentation, and resize flow |
 | [Embedding](docs/embedding.md) | Using the terminal view in another app through the Swift package |
-| [Specification](docs/spec.md) · [status](docs/status.md) | Requirements, current capabilities, and open validation gates |
+| [Specification](docs/spec.md) | Behavioral requirements and state-machine invariants |
 | [Benchmarks](docs/benchmarking.md) | Ghostty/Kitty comparisons, SQL output, resize stress, and measurement limits |
 | [Terminal compatibility](docs/terminfo.md) | Bundled capabilities and parser coverage |
 | [Protocol coverage](docs/protocol-coverage.md) · [conformance](docs/conformance.md) | Image, input and query protocols, their tests and limits; esctest and fuzzing |

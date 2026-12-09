@@ -1,8 +1,8 @@
 # Known bugs
 
-Current source status is tracked in [docs/status.md](docs/status.md); hardware
-and external qualification gates are tracked in
-[docs/qualification.md](docs/qualification.md). Historical gap audits and
+Hardware and external qualification gates are tracked in
+[docs/qualification.md](docs/qualification.md), and protocol limits in
+[docs/protocol-coverage.md](docs/protocol-coverage.md). Historical gap audits and
 plans live in [docs/archive/](docs/archive/README.md)
 ([gap inventory](docs/archive/gap-inventory.md),
 [gap implementation status](docs/archive/gap-implementation-status.md),
