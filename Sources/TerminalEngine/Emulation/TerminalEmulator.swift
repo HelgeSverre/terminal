@@ -47,7 +47,7 @@ private func decSpecialGraphics(_ scalar: Unicode.Scalar) -> Unicode.Scalar {
 
 enum VTParserState { case ground, escape, charset(Int), escapeIntermediate(UInt8), csi, osc, osc52(OSC52Decoder, escaped: Bool), apc, discardString(escaped: Bool, osc: Bool), inlineImage(InlineImageDecoder, escaped: Bool), dcsHeader, dcsQuery(escaped: Bool), sixel(SixelDecoder, escaped: Bool) }
 
-final class TerminalEmulator {
+package final class TerminalEmulator {
   private enum DisplayClearAction: UInt32 {
     case ignoredAlternate = 0, cleared = 1, redrawPrompt = 2
   }
@@ -159,7 +159,7 @@ final class TerminalEmulator {
   @exclusivity(unchecked) private var hostGraphemeClustering = true
   /// BEL characters since the host last asked.
   @exclusivity(unchecked) private var bells: UInt32 = 0
-  func takeBells() -> UInt32 { defer { bells = 0 }; return bells }
+  package func takeBells() -> UInt32 { defer { bells = 0 }; return bells }
   @exclusivity(unchecked) var geometryEpoch: UInt64 = 1
   // TerminalDocument deliberately restarts row IDs after a hard reset. Keep a
   // monotonic identity generation so a pending search cannot mistake a fresh
@@ -228,7 +228,7 @@ final class TerminalEmulator {
   // Preserve the old scalar-backed String limit: bytes >= 0x80 took two UTF-8 bytes.
   @exclusivity(unchecked) private var csiUTF8Count = 0
 
-  init(columns: Int, rows: Int) {
+  package init(columns: Int, rows: Int) {
     self.columns = max(1, min(4096, columns))
     self.rowCount = max(1, min(4096, rows))
     document = TerminalDocument(columns: self.columns, rows: self.rowCount)
@@ -510,7 +510,7 @@ final class TerminalEmulator {
     captureRepeatAttributes()
     attributes = saved
   }
-  func feed(_ bytes: UnsafePointer<UInt8>?, count: Int, now: UInt64) -> Int {
+  package func feed(_ bytes: UnsafePointer<UInt8>?, count: Int, now: UInt64) -> Int {
     tick(now)
     if graphics.transportPending {
       guard let outcome = graphics.completeTransport() else { return 0 }
@@ -1056,7 +1056,7 @@ final class TerminalEmulator {
     changed(history: true)
   }
   var colorSchemeReply: String { "\u{1b}[?997;\(palette.schemeIsDark ? 1 : 2)n" }
-  func setIdentity(_ value: TerminalIdentity) { identity = value }
+  package func setIdentity(_ value: TerminalIdentity) { identity = value }
   var selectionScreen: TerminalSelectionScreen { usingAlternate ? .alternate : .primary }
   func validatedSelection() {
     if selection.hasPendingWork {
@@ -1075,7 +1075,7 @@ final class TerminalEmulator {
     if pendingResize?.revision == previous { pendingResize?.revision = revision }
     if pendingSelectionRevision == previous { pendingSelectionRevision = revision }
   }
-  func beginSelection(_ action: TerminalSelectionAction) -> TerminalSelectionProgress {
+  package func beginSelection(_ action: TerminalSelectionAction) -> TerminalSelectionProgress {
     guard pendingPresentedContent == nil else { return .rejected(.busy) }
     guard pendingResize == nil else { return selectionFailure(.busy) }
     if let error = selection.begin(action, in: &document, screen: selectionScreen,
@@ -1086,7 +1086,7 @@ final class TerminalEmulator {
     selectionViewChanged()
     return .completed(copiedText: nil)
   }
-  func advanceSelection() -> TerminalSelectionProgress {
+  package func advanceSelection() -> TerminalSelectionProgress {
     guard let expected = pendingSelectionRevision else { return selectionFailure(.noSelection) }
     guard expected == revision else { selection.cancel(in: &document, preservePrevious: false); pendingSelectionRevision = nil; return selectionFailure(.staleTarget) }
     guard let result = selection.advance(in: &document) else { return .pending }
@@ -1096,8 +1096,8 @@ final class TerminalEmulator {
     case .success(let text): selectionViewChanged(); return .completed(copiedText: text)
     }
   }
-  func cancelSelection() { selection.cancel(in: &document, preservePrevious: pendingSelectionRevision == revision); pendingSelectionRevision = nil }
-  func beginPresentedContent(_ content: TerminalPresentedContent) -> TerminalPresentedContentProgress {
+  package func cancelSelection() { selection.cancel(in: &document, preservePrevious: pendingSelectionRevision == revision); pendingSelectionRevision = nil }
+  package func beginPresentedContent(_ content: TerminalPresentedContent) -> TerminalPresentedContentProgress {
     guard pendingPresentedContent == nil, pendingResize == nil, !selection.hasPendingWork else { return .rejected(.busy) }
     let context = TerminalPresentationContext(documentGeneration: selectionDocumentGeneration,
       screen: selectionScreen, geometryEpoch: geometryEpoch, snapshotID: selectionSnapshotID, columns: columns)
@@ -1108,7 +1108,7 @@ final class TerminalEmulator {
       return .pending
     }
   }
-  func advancePresentedContent() -> TerminalPresentedContentProgress {
+  package func advancePresentedContent() -> TerminalPresentedContentProgress {
     guard let pending = pendingPresentedContent else { return .rejected(.cancelled) }
     guard pending.revision == revision, pending.historyEpoch == historyEpoch else {
       pendingPresentedContent = nil; return .rejected(.staleTarget)
@@ -1117,11 +1117,11 @@ final class TerminalEmulator {
     if case .pending = result {} else { pendingPresentedContent = nil }
     return result
   }
-  func cancelPresentedContent() { pendingPresentedContent = nil }
+  package func cancelPresentedContent() { pendingPresentedContent = nil }
   private var resizeGeometry: TerminalResizeGeometry {
     TerminalResizeGeometry(columns: columns, rows: rowCount, cellWidth: cellPixelWidth, cellHeight: cellPixelHeight)
   }
-  func beginResize(_ geometry: TerminalResizeGeometry) -> TerminalResizeProgress {
+  package func beginResize(_ geometry: TerminalResizeGeometry) -> TerminalResizeProgress {
     guard geometry.isValid else { return .rejected(.invalidGeometry, retained: resizeGeometry) }
     guard pendingResize == nil, !selection.hasPendingWork, pendingPresentedContent == nil else { return .rejected(.resizeInProgress, retained: resizeGeometry) }
     if geometry.columns == columns && geometry.rows == rowCount {
@@ -1141,7 +1141,7 @@ final class TerminalEmulator {
       primarySelection: selection.reflowInput(.primary), alternateSelection: selection.reflowInput(.alternate),
       graphicsAnchors: graphics.reflowAnchors, trackedRows: commandHistory.rowIDs)
   }
-  func advanceResize() -> TerminalResizeProgress {
+  package func advanceResize() -> TerminalResizeProgress {
     guard var pending = pendingResize else { return .rejected(.noOperation, retained: resizeGeometry) }
     guard pending.revision == revision else {
       pending.transaction.retire()
@@ -1204,18 +1204,18 @@ final class TerminalEmulator {
     pendingResize = nil
     return .committed(resizeGeometry)
   }
-  func cancelResize() { pendingResize?.transaction.retire(); pendingResize = nil }
-  func resize(columns nextColumns: Int, rows nextRows: Int) -> Bool {
+  package func cancelResize() { pendingResize?.transaction.retire(); pendingResize = nil }
+  package func resize(columns nextColumns: Int, rows nextRows: Int) -> Bool {
     resize(columns: nextColumns, rows: nextRows, cellWidth: cellPixelWidth, cellHeight: cellPixelHeight)
   }
-  func resize(columns nextColumns: Int, rows nextRows: Int, cellWidth: Int, cellHeight: Int) -> Bool {
+  package func resize(columns nextColumns: Int, rows nextRows: Int, cellWidth: Int, cellHeight: Int) -> Bool {
     var progress = beginResize(TerminalResizeGeometry(columns: nextColumns, rows: nextRows,
       cellWidth: cellWidth, cellHeight: cellHeight))
     while case .pending = progress { progress = advanceResize() }
     if case .committed = progress { return true }
     return false
   }
-  func scroll(_ amount: Int) {
+  package func scroll(_ amount: Int) {
     guard !usingAlternate, amount != 0 else { return }
     let current = resolveViewportAnchor(clamp: true)
     let offset: Int
@@ -1223,8 +1223,8 @@ final class TerminalEmulator {
     else { offset = amount == Int.min ? 0 : max(0, current + amount) }
     setViewOffset(offset); changed(document: false, screen: false)
   }
-  func commands() -> [TerminalCommandRecord] { commandHistory.records }
-  func navigateCommand(older: Bool) {
+  package func commands() -> [TerminalCommandRecord] { commandHistory.records }
+  package func navigateCommand(older: Bool) {
     guard !usingAlternate else { return }
     let top = history.count - resolveViewportAnchor(clamp: true)
     let positions = commandHistory.records.compactMap { record -> Int? in
@@ -1236,7 +1236,7 @@ final class TerminalEmulator {
       setViewOffset(max(0, history.count - target)); changed(document: false, screen: false)
     } else if !older { followTail() }
   }
-  func followTail() { guard !usingAlternate else { return }; viewAnchor = nil; viewOffset = 0; viewportWasClamped = false; changed(document: false, screen: false) }
+  package func followTail() { guard !usingAlternate else { return }; viewAnchor = nil; viewOffset = 0; viewportWasClamped = false; changed(document: false, screen: false) }
   private func setViewOffset(_ offset: Int) {
     let bounded = min(history.count, max(0, offset)); viewOffset = bounded
     viewAnchor = bounded > 0 ? history[history.count - bounded].id : nil; viewportWasClamped = false
@@ -1311,11 +1311,11 @@ final class TerminalEmulator {
     document.setGraphemeClustering(enabled)
   }
   /// The host's choice: the state the mode starts in and a reset returns to.
-  func setGraphemeClusteringDefault(_ enabled: Bool) {
+  package func setGraphemeClusteringDefault(_ enabled: Bool) {
     hostGraphemeClustering = enabled
     applyGraphemeClustering(enabled)
   }
-  func setColorScheme(_ value: TerminalColorScheme) {
+  package func setColorScheme(_ value: TerminalColorScheme) {
     let changed = palette.hostScheme != value
     palette.setScheme(value)
     refreshGraphicsPalette()
@@ -1329,9 +1329,9 @@ final class TerminalEmulator {
     graphicsPaletteStale = false
     graphics.setPalette(palette.snapshotGraphicsPalette)
   }
-  func setHistoryLimit(_ value: Int) { historyLimit = max(0, value); enforceHistoryLimits(); historyEpoch &+= 1; _ = resolveViewportAnchor(clamp: true) }
+  package func setHistoryLimit(_ value: Int) { historyLimit = max(0, value); enforceHistoryLimits(); historyEpoch &+= 1; _ = resolveViewportAnchor(clamp: true) }
   func setHistoryByteLimit(_ value: Int) { historyByteLimit = max(0, value); enforceHistoryLimits(); historyEpoch &+= 1; _ = resolveViewportAnchor(clamp: true) }
-  func clearDisplay() -> UInt32 {
+  package func clearDisplay() -> UInt32 {
     guard !usingAlternate else { return DisplayClearAction.ignoredAlternate.rawValue }
     var current = primary
     let action: DisplayClearAction = current.atPrompt ? .redrawPrompt : .cleared
@@ -1366,7 +1366,7 @@ final class TerminalEmulator {
     changed(history: true, document: false)
     return action.rawValue
   }
-  func input(_ text: String, key: UInt32, modifiers: UInt32, event: UInt32,
+  package func input(_ text: String, key: UInt32, modifiers: UInt32, event: UInt32,
              metadata: TerminalInputEncoder.KeyMetadata? = nil) -> Data? {
     let modes = TerminalInputEncoder.Modes(
       applicationCursor: applicationCursor, applicationKeypad: applicationKeypad, newline: newlineMode,
@@ -1404,19 +1404,19 @@ final class TerminalEmulator {
   }
   /// When the next animation frame on screen is due, in the emulator's
   /// milliseconds, or nil when nothing on screen is animating.
-  func nextFrameTime(now: UInt64) -> UInt64? {
+  package func nextFrameTime(now: UInt64) -> UInt64? {
     tick(now)
     return graphics.nextFrameTime(alternate: usingAlternate)
   }
-  func takeReplies() -> Data { defer { replies.removeAll(keepingCapacity: true) }; return replies }
-  func takeClipboardRequests() -> [(UInt64, Data)] {
+  package func takeReplies() -> Data { defer { replies.removeAll(keepingCapacity: true) }; return replies }
+  package func takeClipboardRequests() -> [(UInt64, Data)] {
     defer { clipboardRequests.removeAll(keepingCapacity: true) }
     return clipboardRequests
   }
-  func completeClipboardRequest(_ requestID: UInt64) -> Bool {
+  package func completeClipboardRequest(_ requestID: UInt64) -> Bool {
     pendingClipboardRequests.remove(requestID) != nil
   }
-  func finish() {
+  package func finish() {
     finishDecodedText()
     graphics.abort()
     multipartImage = nil
@@ -1424,12 +1424,12 @@ final class TerminalEmulator {
     // implicit successful terminator.
     parser = .ground
   }
-  var hasPendingWork: Bool { repeatRemaining > 0 || graphics.transportPending }
-  var pendingDownloads: [TerminalPendingDownload] { downloads.pending }
-  func resolveDownload(_ id: UInt64, take: Bool) -> TerminalDownload? { downloads.resolve(id, take: take) }
-  func takeDownloads() -> [TerminalDownload] { downloads.takeAll() }
-  func enableAsynchronousGraphics() { graphics.asynchronousTransport = true }
-  func whenGraphicsReady(_ callback: @escaping () -> Void) -> Bool {
+  package var hasPendingWork: Bool { repeatRemaining > 0 || graphics.transportPending }
+  package var pendingDownloads: [TerminalPendingDownload] { downloads.pending }
+  package func resolveDownload(_ id: UInt64, take: Bool) -> TerminalDownload? { downloads.resolve(id, take: take) }
+  package func takeDownloads() -> [TerminalDownload] { downloads.takeAll() }
+  package func enableAsynchronousGraphics() { graphics.asynchronousTransport = true }
+  package func whenGraphicsReady(_ callback: @escaping () -> Void) -> Bool {
     guard graphics.transportPending else { return false }
     graphics.whenTransportReady(callback); return true
   }
@@ -1437,8 +1437,8 @@ final class TerminalEmulator {
     document.hasValidInvariants(primary) && document.hasValidInvariants(alternate) &&
       history.allSatisfy { $0.cells.count == columns }
   }
-  func historyBytes() -> UInt64 { document.history.byteCount }
-  func imageRGBA(id: UInt32, generation: UInt64) -> Data? { graphics.imageRGBA(id: id, generation: generation) }
+  package func historyBytes() -> UInt64 { document.history.byteCount }
+  package func imageRGBA(id: UInt32, generation: UInt64) -> Data? { graphics.imageRGBA(id: id, generation: generation) }
   private func searchKind(_ kind: UInt8) -> TerminalSearchCellKind {
     switch kind {
     case 0: return .empty
@@ -1450,7 +1450,7 @@ final class TerminalEmulator {
   }
   /// At most 64 rows, 32,768 cells and 65,536 UTF-16 units per owner turn.
   /// Lookup uses the history row index; no full history array is constructed.
-  func accessibilityHistoryPage(_ request: TerminalHistoryPageRequest) -> TerminalHistoryPage? {
+  package func accessibilityHistoryPage(_ request: TerminalHistoryPageRequest) -> TerminalHistoryPage? {
     let historyCount = usingAlternate ? 0 : history.count
     let screenRows = usingAlternate ? alternate.rows : primary.rows
     let total = historyCount + screenRows.count
@@ -1561,7 +1561,7 @@ final class TerminalEmulator {
         return row.retainedStorageCost > UInt64(Int.max) ? Int.max : Int(row.retainedStorageCost)
       })
   }
-  func createSearch(_ query: String, options: TerminalSearchOptions = .init()) -> TerminalSearchToken? {
+  package func createSearch(_ query: String, options: TerminalSearchOptions = .init()) -> TerminalSearchToken? {
     searchHits = nil
     return try? TerminalSearchToken(TerminalSearchTask(query: query, source: searchSource(), options: options))
   }
@@ -1574,10 +1574,10 @@ final class TerminalEmulator {
     case .resourceLimit: return 4
     }
   }
-  func fillSearch(_ token: TerminalSearchToken) -> UInt32 {
+  package func fillSearch(_ token: TerminalSearchToken) -> UInt32 {
     searchStatus(token.task.fill(from: searchSource()))
   }
-  static func stepSearch(_ token: TerminalSearchToken) -> UInt32 {
+  package static func stepSearch(_ token: TerminalSearchToken) -> UInt32 {
     // No core/document access: Session explicitly migrates this token to its
     // utility worker before calling this function.
     switch token.task.step() {
@@ -1588,7 +1588,7 @@ final class TerminalEmulator {
     case .resourceLimit: return 4
     }
   }
-  func acceptSearch(_ token: TerminalSearchToken) -> UInt32 {
+  package func acceptSearch(_ token: TerminalSearchToken) -> UInt32 {
     let source = searchSource()
     switch token.task.accept(in: source) {
     case .found(let matches, let capped):
@@ -1636,13 +1636,13 @@ final class TerminalEmulator {
     return anchor
   }
   /// One-based position counted from the newest match, as a find bar shows it.
-  func searchPosition() -> (position: Int, total: Int, capped: Bool)? {
+  package func searchPosition() -> (position: Int, total: Int, capped: Bool)? {
     guard let hits = searchHits, hits.stamp == searchSource().stamp else { return nil }
     return (hits.matches.count - hits.current, hits.matches.count, hits.capped)
   }
   /// Moves to the adjacent live match and reveals it, wrapping at either end.
   /// Stale matches are skipped; nil means no retained match is still valid.
-  func navigateSearch(older: Bool) -> (position: Int, total: Int, capped: Bool)? {
+  package func navigateSearch(older: Bool) -> (position: Int, total: Int, capped: Bool)? {
     guard var hits = searchHits else { return nil }
     let source = searchSource()
     guard hits.stamp == source.stamp else { searchHits = nil; return nil }
@@ -1661,7 +1661,7 @@ final class TerminalEmulator {
     clearSearch()
     return nil
   }
-  func clearSearch() {
+  package func clearSearch() {
     guard searchHits != nil else { return }
     searchHits = nil
     changed(document: false, screen: false)
@@ -1669,10 +1669,10 @@ final class TerminalEmulator {
 }
 
 extension TerminalEmulator {
-  func recoveryCapture(maximumBytes: Int) -> TerminalRecoveryCapture {
+  package func recoveryCapture(maximumBytes: Int) -> TerminalRecoveryCapture {
     TerminalRecoveryCapture(history: history, primary: primary.rows, limit: historyLimit, maximumBytes: maximumBytes)
   }
-  func seedRecovery(_ text: String) {
+  package func seedRecovery(_ text: String) {
     let saved = attributes
     pen.flags |= 2
     // Literal Unicode only. ESC, C0/C1 and DEL cannot become parser actions,
@@ -1689,7 +1689,7 @@ extension TerminalEmulator {
   }
 }
 extension TerminalEmulator {
-  var handoffBoundary: Bool {
+  package var handoffBoundary: Bool {
     guard case .ground = parser else { return false }
     return utf8.isIdle && repeatRemaining == 0 && syncDeadline == nil
   }
@@ -1747,7 +1747,7 @@ extension TerminalEmulator {
       screen.leftMargin = state.left; screen.rightMargin = state.right
     }
   }
-  func captureHandoff() -> TerminalHandoff {
+  package func captureHandoff() -> TerminalHandoff {
     var content = TerminalHandoffContent()
     content.paint(history: history, screen: primary.rows)
     if usingAlternate {
@@ -1771,7 +1771,7 @@ extension TerminalEmulator {
     let encoded = (try? encoder.encode(state)) ?? Data()
     return TerminalHandoff(columns: columns, rows: rowCount, content: content.bytes, state: encoded)
   }
-  func restoreHandoff(_ handoff: TerminalHandoff, now: UInt64) -> Bool {
+  package func restoreHandoff(_ handoff: TerminalHandoff, now: UInt64) -> Bool {
     guard handoff.columns == columns, handoff.rows == rowCount else { return false }
     handoff.content.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
       guard let base = buffer.bindMemory(to: UInt8.self).baseAddress else { return }

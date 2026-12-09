@@ -11,7 +11,7 @@ import TerminalInterop
   }
   private func handedOff(_ source: HeadlessTerminal, columns: Int = 20, rows: Int = 6) throws -> HeadlessTerminal {
     let copy = try terminal(columns: columns, rows: rows)
-    #expect(TerminalHandoffBridge.restore(core: copy.core, TerminalHandoffBridge.capture(core: source.core), now: 0))
+    #expect(copy.core.restoreHandoff(source.core.captureHandoff(), now: 0))
     return copy
   }
   private func ask(_ terminal: HeadlessTerminal, _ query: String) -> String {
@@ -44,7 +44,7 @@ import TerminalInterop
     // What the program prints next lands the same way in both.
     for target in [source, copy] { target.feed(" and continues\r\n\ttab\u{1b}[2Dx") }
     #expect(picture(copy) == picture(source))
-    #expect(TerminalHandoffBridge.capture(core: copy.core) == TerminalHandoffBridge.capture(core: source.core))
+    #expect(copy.core.captureHandoff() == source.core.captureHandoff())
   }
 
   /// zsh marks a missing final newline by filling the line, wrapping, and
@@ -58,7 +58,7 @@ import TerminalInterop
     #expect(picture(copy) == picture(source))
     for offset in [2, 5] { #expect(picture(copy, scrolledBack: offset) == picture(source, scrolledBack: offset)) }
     #expect(copy.screen()?.rows == source.screen()?.rows)
-    #expect(TerminalHandoffBridge.capture(core: copy.core) == TerminalHandoffBridge.capture(core: source.core))
+    #expect(copy.core.captureHandoff() == source.core.captureHandoff())
   }
 
   /// One mode at a time, so that a mode carried under another's name, or
@@ -98,26 +98,26 @@ import TerminalInterop
 
   @Test func aSequenceReadInPartIsNotABoundary() throws {
     let source = try terminal()
-    #expect(TerminalHandoffBridge.isAtBoundary(core: source.core))
+    #expect(source.core.handoffBoundary)
     for partial in [Data("\u{1b}".utf8), Data("\u{1b}[3".utf8), Data("\u{1b}]2;ti".utf8), Data([0xe7, 0x8c])] {
       source.feed(partial)
-      #expect(!TerminalHandoffBridge.isAtBoundary(core: source.core), "\(Array(partial))")
+      #expect(!source.core.handoffBoundary, "\(Array(partial))")
       source.feed("\u{18}\u{1b}\\")
       source.feed("ok")
-      #expect(TerminalHandoffBridge.isAtBoundary(core: source.core))
+      #expect(source.core.handoffBoundary)
     }
   }
 
   @Test func rowsSurviveStateThisBuildCannotRead() throws {
     let source = try terminal()
     source.feed("kept\r\n\u{1b}[?1049halt")
-    var handoff = TerminalHandoffBridge.capture(core: source.core)
+    var handoff = source.core.captureHandoff()
     handoff.state = Data("{\"version\": 99}".utf8)
     let copy = try terminal()
-    #expect(!TerminalHandoffBridge.restore(core: copy.core, handoff, now: 0))
+    #expect(!copy.core.restoreHandoff(handoff, now: 0))
     #expect(copy.screen()?.rows.first == "kept" && copy.screen()?.isAlternateScreen == false)
     let other = try terminal(columns: 30, rows: 6)
-    #expect(!TerminalHandoffBridge.restore(core: other.core, TerminalHandoffBridge.capture(core: source.core), now: 0))
+    #expect(!other.core.restoreHandoff(source.core.captureHandoff(), now: 0))
     #expect(other.screen()?.rows.first == "")
   }
 }

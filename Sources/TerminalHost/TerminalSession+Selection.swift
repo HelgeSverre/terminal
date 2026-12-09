@@ -166,11 +166,11 @@ extension TerminalSession {
     linkDeliveries.removeAll { $0 === delivery }
   }
 
-  func clearSelectionForAcceptedInput(_ core: OpaquePointer) {
+  func clearSelectionForAcceptedInput(_ core: TerminalEmulator) {
     // Input has reached the core only after every earlier selection event has
     // settled. Clear is an immediate owner-side action; it must never begin a
     // second resumable operation without a matching FIFO event to advance it.
-    if case .completed = TerminalSelectionBridge.begin(core: core, action: .clear) {}
+    if case .completed = core.beginSelection(.clear) {}
   }
 
   /// Submits an immutable, presentation-proven selection gesture. The host

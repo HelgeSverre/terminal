@@ -2,8 +2,6 @@ import Foundation
 import TerminalEngine
 import TerminalInterop
 
-private final class ImageCapture { var data: Data? }
-
 /// The children every session has started and not yet reaped, including those
 /// of panes that are already closed. Quitting waits for this to empty, so a
 /// child that ignores the hang-up is still killed by its session first.
@@ -229,7 +227,7 @@ public final class TerminalSession: @unchecked Sendable {
   private var ownerScheduled = false
   private var graphicsTransportWaiting = false
   private var downloadRequests: [UInt64: TerminalDownloadRequest] = [:]
-  var core: OpaquePointer?
+  var core: TerminalEmulator?
   private var master: Int32 = -1
   private var pid: Int32 = -1
   private var reaped = false
@@ -376,7 +374,6 @@ public final class TerminalSession: @unchecked Sendable {
     writer?.cancel()
     statusReader?.cancel()
     process?.cancel()
-    if let core { helge_terminal_destroy(core) }
     if pid > 0, !reaped { Self.endAbandonedChild(pid, adoptedStart: adoptedStart) }
   }
   /// Hangs up a child whose session is gone, kills it after two seconds if
@@ -489,11 +486,9 @@ public final class TerminalSession: @unchecked Sendable {
     return accepting && !interactionClosed
   }
   private func start() {
-    guard helge_terminal_abi_version() == 1, let handle = helge_terminal_create(80, 24) else {
-      return fail(.engineUnavailable, "Core initialization failed")
-    }
-    core = handle
-    TerminalGraphicsTransportBridge.enable(core: handle)
+    let emulator = TerminalEmulator(columns: 80, rows: 24)
+    core = emulator
+    emulator.enableAsynchronousGraphics()
     guard launchSpec?.isValid != false else { return fail(.invalidArguments, "Invalid launch arguments") }
     guard awaitsGrid else { return launch(columns: 80, rows: 24, cellWidth: 0, cellHeight: 0) }
     awaitingGrid = true
@@ -514,16 +509,16 @@ public final class TerminalSession: @unchecked Sendable {
       // at the placeholder 80-column size can wrap twice as many physical
       // rows and evict the oldest half before a 160-column pane is resized.
       let value = initialRecoveryConfiguration ?? configuration
-      helge_terminal_set_history_limit(core, UInt32(value.historyRows))
-      helge_terminal_set_grapheme_clustering(core, value.graphemeClustering)
-      guard helge_terminal_resize_pixels(core, UInt32(columns), UInt32(rows), UInt32(max(0, cellWidth)), UInt32(max(0, cellHeight))) else {
+      core.setHistoryLimit(value.historyRows)
+      core.setGraphemeClusteringDefault(value.graphemeClustering)
+      guard core.resize(columns: columns, rows: rows, cellWidth: max(0, cellWidth), cellHeight: max(0, cellHeight)) else {
         return fail(.engineUnavailable, "Unable to prepare restored terminal grid")
       }
       self.columns = columns; rowCount = rows
       cellWidthPx = cellWidth; cellHeightPx = cellHeight
       recoverySeed = nil
       initialRecoveryConfiguration = nil
-      TerminalRecoveryBridge.seed(core: core, text: text)
+      core.seedRecovery(text)
       schedulePublish()
     }
     guard let spec = launchSpec else {
@@ -603,15 +598,15 @@ public final class TerminalSession: @unchecked Sendable {
     guard let core else { Darwin.close(handoff.descriptor); return }
     let value = initialRecoveryConfiguration ?? configuration
     initialRecoveryConfiguration = nil
-    helge_terminal_set_history_limit(core, UInt32(value.historyRows))
-    helge_terminal_set_grapheme_clustering(core, value.graphemeClustering)
+    core.setHistoryLimit(value.historyRows)
+    core.setGraphemeClusteringDefault(value.graphemeClustering)
     let terminal = handoff.terminal
-    guard helge_terminal_resize_pixels(core, UInt32(terminal.columns), UInt32(terminal.rows),
-                                       UInt32(max(0, cellWidth)), UInt32(max(0, cellHeight))) else {
+    guard core.resize(columns: terminal.columns, rows: terminal.rows,
+                      cellWidth: max(0, cellWidth), cellHeight: max(0, cellHeight)) else {
       Darwin.close(handoff.descriptor)
       return fail(.engineUnavailable, "Unable to prepare adopted terminal grid")
     }
-    if !TerminalHandoffBridge.restore(core: core, terminal, now: Self.now) {
+    if !core.restoreHandoff(terminal, now: Self.now) {
       report("Adopted terminal state was only partly readable")
     }
     columns = terminal.columns; rowCount = terminal.rows
@@ -696,12 +691,12 @@ public final class TerminalSession: @unchecked Sendable {
     let deadline = DispatchTime.now().uptimeNanoseconds + 250_000_000
     var buffer = [UInt8](repeating: 0, count: 4096)
     while DispatchTime.now().uptimeNanoseconds < deadline {
-      if helge_terminal_has_work(core) {
-        _ = helge_terminal_feed(core, nil, 0, Self.now)
+      if core.hasPendingWork {
+        _ = core.feed(nil, count: 0, now: Self.now)
         drainReplies()
         continue
       }
-      if TerminalHandoffBridge.isAtBoundary(core: core) { break }
+      if core.handoffBoundary { break }
       var waiting = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
       guard poll(&waiting, 1, 10) > 0 else { continue }
       let count = Darwin.read(descriptor, &buffer, buffer.count)
@@ -709,10 +704,10 @@ public final class TerminalSession: @unchecked Sendable {
       var offset = 0
       while offset < count {
         let used = buffer.withUnsafeBufferPointer {
-          helge_terminal_feed(core, $0.baseAddress! + offset, count - offset, Self.now)
+          core.feed($0.baseAddress! + offset, count: count - offset, now: Self.now)
         }
         drainReplies()
-        if used == 0 && !helge_terminal_has_work(core) { break }
+        if used == 0 && !core.hasPendingWork { break }
         offset += used
       }
     }
@@ -733,7 +728,7 @@ public final class TerminalSession: @unchecked Sendable {
     }
     let handoff = SessionHandoff(descriptor: descriptor, processIdentifier: pid,
                                  processStart: ProcessIdentity.start(of: pid) ?? 0,
-                                 terminal: TerminalHandoffBridge.capture(core: core))
+                                 terminal: core.captureHandoff())
     // The child is no longer this session's to end or to wait for.
     reaped = true
     LiveChildren.ended()
@@ -851,8 +846,7 @@ public final class TerminalSession: @unchecked Sendable {
       }
       let feedStarted = streamStatistics == nil ? 0 : DispatchTime.now().uptimeNanoseconds
       let used = bytes.withUnsafeBytes {
-        helge_terminal_feed(
-          core, $0.bindMemory(to: UInt8.self).baseAddress! + offset, bytes.count - offset, Self.now)
+        core?.feed($0.bindMemory(to: UInt8.self).baseAddress! + offset, count: bytes.count - offset, now: Self.now) ?? 0
       }
       if streamStatistics != nil {
         streamStatistics!.feedCalls += 1
@@ -869,15 +863,15 @@ public final class TerminalSession: @unchecked Sendable {
       drainReplies()
       drainClipboardWrites()
       drainDownloads()
-      if helge_terminal_take_bells(core) > 0 {
+      if (core?.takeBells() ?? 0) > 0 {
         DispatchQueue.main.async { [weak self] in self?.onBell?() }
       }
-      if offset + used < bytes.count || helge_terminal_has_work(core) {
+      if offset + used < bytes.count || core?.hasPendingWork == true {
         // The partially consumed output lease remains at the ingress head.
         complete = false
       }
       if let core {
-        graphicsTransportWaiting = TerminalGraphicsTransportBridge.whenReady(core: core) { [weak self] in
+        graphicsTransportWaiting = core.whenGraphicsReady { [weak self] in
           guard let self else { return }
           self.readBroker.submit { [weak self] in
             guard let self else { return }
@@ -896,19 +890,20 @@ public final class TerminalSession: @unchecked Sendable {
       guard writeBytes + text.utf8.count + 256 <= 3 * 1024 * 1024 else { return }
       collectingPaste = key == 1
       let writesBefore = writeID
-      let accepted = helge_terminal_input(
-        core, text, key, modifiers, event, Unmanaged.passUnretained(self).toOpaque(), Self.collect)
+      let encoded = core?.input(text, key: key, modifiers: modifiers, event: event)
+      if let encoded { enqueueWrite(encoded) }
+      let accepted = encoded != nil
       collectingPaste = false
       release(cost)
       if !accepted { report("Input rejected by encoding policy") }
-      // The C ABI returns true when an input request was understood even if no
+      // `input` returns non-nil when an input request was understood even if no
       // bytes were encoded (disabled focus reporting, a modifier, or an
       // unknown physical key). Only bytes accepted for PTY delivery are a
       // semantic edit that retires the owner-held selection.
       if accepted && writeID != writesBefore && key != 2 && event != 2, let core {
         clearSelectionForAcceptedInput(core)
       }
-      if accepted && key != 2 && event != 2 && configuration.followTailOnInput { helge_terminal_view_follow_tail(core) }
+      if accepted && key != 2 && event != 2 && configuration.followTailOnInput { core?.followTail() }
     case .keyInput(let input, let cost):
       if writeEnded {
         release(cost)
@@ -922,23 +917,27 @@ public final class TerminalSession: @unchecked Sendable {
       }
       guard writeBytes <= 3 * 1024 * 1024 - wireBytes else { return }
       let writesBefore = writeID
-      let accepted = helge_terminal_input_with_metadata(
-        core, input.adapterText, input.key, input.modifiers, input.event,
-        input.text, input.legacyText, input.shiftedScalar, input.baseLayoutScalar,
-        Unmanaged.passUnretained(self).toOpaque(), Self.collect)
+      let metadata = TerminalInputEncoder.KeyMetadata(
+        shifted: input.shiftedScalar != 0 ? UnicodeScalar(input.shiftedScalar).map(Character.init) : nil,
+        baseLayout: input.baseLayoutScalar != 0 ? UnicodeScalar(input.baseLayoutScalar).map(Character.init) : nil,
+        associatedText: input.text.isEmpty ? nil : input.text,
+        legacyText: input.legacyText.isEmpty ? nil : input.legacyText)
+      let encoded = core?.input(input.adapterText, key: input.key, modifiers: input.modifiers, event: input.event, metadata: metadata)
+      if let encoded { enqueueWrite(encoded) }
+      let accepted = encoded != nil
       release(cost)
       if !accepted { report("Input rejected by encoding policy") }
       if accepted && writeID != writesBefore && input.isKeyAction, let core {
         clearSelectionForAcceptedInput(core)
       }
       if accepted && input.isKeyAction && configuration.followTailOnInput {
-        helge_terminal_view_follow_tail(core)
+        core?.followTail()
       }
     case .clipboardDecision(let requestID, let allowed, let completion):
-      let accepted = acceptingClipboardRequests && helge_terminal_complete_clipboard_request(core, requestID)
+      let accepted = acceptingClipboardRequests && (core?.completeClipboardRequest(requestID) ?? false)
       DispatchQueue.main.async { completion(accepted && allowed) }
     case .downloadDecision(let requestID, let take, let completion):
-      let file = core.flatMap { TerminalDownloadBridge.resolve(core: $0, id: requestID, take: take) }
+      let file = core?.resolveDownload(requestID, take: take)
       downloadRequests.removeValue(forKey: requestID)
       DispatchQueue.main.async { [weak self] in
         completion(self?.downloadsAvailable == true ? file?.data : nil)
@@ -953,7 +952,7 @@ public final class TerminalSession: @unchecked Sendable {
       writeID += 1
       if !writeEnded { writes.append(WriteTransaction(id: writeID, data: bytes, kind: .ordinary)) }
       if !bytes.isEmpty, let core { clearSelectionForAcceptedInput(core) }
-      if configuration.followTailOnInput { helge_terminal_view_follow_tail(core) }
+      if configuration.followTailOnInput { core?.followTail() }
       release(cost)
     case .resize(let cols, let rows, let cw, let ch, let began):
       if !began && queuedResizeCount > 1 {
@@ -976,8 +975,8 @@ public final class TerminalSession: @unchecked Sendable {
         break
       }
       let progress = began
-        ? TerminalResizeBridge.advance(core: core)
-        : TerminalResizeBridge.begin(core: core, columns: cols, rows: rows, cellWidth: cw, cellHeight: ch)
+        ? core.advanceResize()
+        : core.beginResize(TerminalResizeGeometry(columns: cols, rows: rows, cellWidth: cw, cellHeight: ch))
       switch progress {
       case .pending:
         resizePending = true
@@ -1022,8 +1021,8 @@ public final class TerminalSession: @unchecked Sendable {
         break
       }
       let progress = began
-        ? TerminalSelectionBridge.advance(core: core)
-        : TerminalSelectionBridge.begin(core: core, action: action)
+        ? core.advanceSelection()
+        : core.beginSelection(action)
       switch progress {
       case .pending:
         selectionPending = true
@@ -1045,8 +1044,8 @@ public final class TerminalSession: @unchecked Sendable {
         break
       }
       let progress = began
-        ? TerminalPresentedContentBridge.advance(core: core)
-        : TerminalPresentedContentBridge.begin(core: core, content: content)
+        ? core.advancePresentedContent()
+        : core.beginPresentedContent(content)
       switch progress {
       case .pending:
         linkPending = true
@@ -1061,42 +1060,40 @@ public final class TerminalSession: @unchecked Sendable {
         finishLink(cost: cost, completion: completion, result: .failure(failure))
       }
     case .configure(let value):
-      if value.colors != configuration.colors { swiftTerminalSetColorScheme(core, colors: value.colors) }
-      if value.identity != configuration.identity { swiftTerminalSetIdentity(core, identity: value.identity) }
+      if value.colors != configuration.colors { core?.setColorScheme(value.colors) }
+      if value.identity != configuration.identity { core?.setIdentity(value.identity) }
       drainReplies()
       if value.graphemeClustering != configuration.graphemeClustering {
-        helge_terminal_set_grapheme_clustering(core, value.graphemeClustering)
+        core?.setGraphemeClusteringDefault(value.graphemeClustering)
       }
       configuration = value
-      helge_terminal_set_history_limit(core, UInt32(value.historyRows))
+      core?.setHistoryLimit(value.historyRows)
       // Configuration is semantic FIFO state: a later word gesture observes
       // this profile, while an already captured gesture keeps its own value.
       if let core {
-        _ = TerminalSelectionBridge.begin(core: core, action: .wordProfile(value.selectionWordProfile))
+        _ = core.beginSelection(.wordProfile(value.selectionWordProfile))
       }
-    case .scroll(let delta): helge_terminal_view_scroll(core, Int64(delta))
+    case .scroll(let delta): core?.scroll(delta)
     case .accessibilityHistory(let request, let completion):
       publishNeeded = false
-      finishHistoryPage(swiftTerminalHistoryPage(core, request: request), completion: completion)
+      finishHistoryPage(core?.accessibilityHistoryPage(request), completion: completion)
     case .find(let query, let options, let completion): historySearch.start(query, options: options, completion: completion)
-    case .commandNavigate(let older): swiftTerminalNavigateCommand(core, older: older)
+    case .commandNavigate(let older): core?.navigateCommand(older: older)
     case .commandHistory(let completion):
-      let commands = swiftTerminalCommands(core)
+      let commands = core?.commands() ?? []
       DispatchQueue.main.async { completion(commands) }
       publishNeeded = false
     case .searchAdvance: historySearch.advance()
     case .searchNavigate(let older, let completion):
-      var index: UInt32 = 0
-      var total: UInt32 = 0
-      var capped = false
-      let moved = helge_terminal_search_navigate(core, older, &index, &total, &capped)
-      let position = moved ? HistorySearchPosition(index: Int(index), total: Int(total), capped: capped) : nil
+      let position = core?.navigateSearch(older: older).map {
+        HistorySearchPosition(index: $0.position, total: $0.total, capped: $0.capped)
+      }
       DispatchQueue.main.async { completion(position) }
     case .searchClear:
       historySearch.cancel()
-      helge_terminal_search_clear(core)
+      core?.clearSearch()
     case .clearDisplay:
-      let action = helge_terminal_clear_display(core)
+      let action = core?.clearDisplay() ?? 0
       recoveryDidChange(at: DispatchTime.now().uptimeNanoseconds)
       if action != 0 { historySearch.cancel() }
       if action == 2 && !writeEnded {
@@ -1112,7 +1109,7 @@ public final class TerminalSession: @unchecked Sendable {
     case .recoveryRead(let maximumBytes, let completion):
       if let core, !recoveryCapturing {
         recoveryCapturing = true
-        advanceRecovery(TerminalRecoveryBridge.capture(core: core, maximumBytes: maximumBytes)) { text, _, _ in completion(text) }
+        advanceRecovery(core.recoveryCapture(maximumBytes: maximumBytes)) { text, _, _ in completion(text) }
       } else { DispatchQueue.main.async { completion(nil) } }
       publishNeeded = false
     case .handoff(let completion):
@@ -1120,7 +1117,7 @@ public final class TerminalSession: @unchecked Sendable {
       publishNeeded = false
     case .eof:
       parserEnded = true
-      helge_terminal_finish(core)
+      core?.finish()
       if reaped { finish() } else { report("PTY ended; waiting for process exit") }
     case .idle: break
     }
@@ -1152,49 +1149,44 @@ public final class TerminalSession: @unchecked Sendable {
     writer?.cancel()
     writes.removeAll()
   }
-  private static let collect:
-    @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void = {
-      context, bytes, count in
-      guard let context, let bytes, count > 0 else { return }
-      let owner = Unmanaged<TerminalSession>.fromOpaque(context).takeUnretainedValue()
-      guard !owner.writeEnded else { return }
-      owner.writeID += 1
-      let data = Data(bytes: bytes, count: count)
-      owner.writes.append(
-        WriteTransaction(
-          id: owner.writeID, data: data,
-          kind: owner.collectingPaste
-            ? .paste(bracketed: data.starts(with: Data("\u{1b}[200~".utf8))) : .ordinary))
-    }
+  private func enqueueWrite(_ data: Data) {
+    guard !data.isEmpty, !writeEnded else { return }
+    writeID += 1
+    writes.append(
+      WriteTransaction(
+        id: writeID, data: data,
+        kind: collectingPaste
+          ? .paste(bracketed: data.starts(with: Data("\u{1b}[200~".utf8))) : .ordinary))
+  }
   private func drainReplies() {
-    helge_terminal_replies(core, Unmanaged.passUnretained(self).toOpaque(), Self.collect)
+    guard let data = core?.takeReplies(), !data.isEmpty else { return }
+    enqueueWrite(data)
   }
-  private static let collectClipboard: ClipboardCallback = { context, requestID, bytes, count in
-    guard let context, let bytes, count >= 0 else { return }
-    let owner = Unmanaged<TerminalSession>.fromOpaque(context).takeUnretainedValue()
-    let request = ClipboardWriteRequest(
-      sessionID: owner.clipboardSessionID, data: Data(bytes: bytes, count: count),
-      live: { [weak owner] in owner?.acceptingClipboardRequests == true },
-      completion: { [weak owner] allowed, completion in
-        guard let owner else { DispatchQueue.main.async { completion(false) }; return }
-        owner.readBroker.submit {
-          guard !owner.closed else { DispatchQueue.main.async { completion(false) }; return }
-          owner.enqueue(.clipboardDecision(requestID, allowed, completion))
-        }
-      })
-    DispatchQueue.main.async { [weak owner, request] in
-      guard let owner, owner.acceptingClipboardRequests else { request.resolve(false) { _ in }; return }
-      if let handler = owner.onClipboardWrite { handler(request) }
-      else { request.resolve(false) { _ in } }
+  private func drainClipboardWrites() {
+    for (requestID, data) in core?.takeClipboardRequests() ?? [] {
+      let request = ClipboardWriteRequest(
+        sessionID: clipboardSessionID, data: data,
+        live: { [weak self] in self?.acceptingClipboardRequests == true },
+        completion: { [weak self] allowed, completion in
+          guard let self else { DispatchQueue.main.async { completion(false) }; return }
+          self.readBroker.submit {
+            guard !self.closed else { DispatchQueue.main.async { completion(false) }; return }
+            self.enqueue(.clipboardDecision(requestID, allowed, completion))
+          }
+        })
+      DispatchQueue.main.async { [weak self, request] in
+        guard let self, self.acceptingClipboardRequests else { request.resolve(false) { _ in }; return }
+        if let handler = self.onClipboardWrite { handler(request) }
+        else { request.resolve(false) { _ in } }
+      }
     }
   }
-  private func drainClipboardWrites() { helge_terminal_take_clipboard_requests(core, Unmanaged.passUnretained(self).toOpaque(), Self.collectClipboard) }
   private var downloadsAvailable: Bool {
     admission.lock(); defer { admission.unlock() }; return !interactionClosed
   }
   private func drainDownloads() {
     guard let core else { return }
-    let pending = TerminalDownloadBridge.pending(core: core)
+    let pending = core.pendingDownloads
     let retained = Set(pending.map(\.id))
     for id in Array(downloadRequests.keys) where !retained.contains(id) {
       downloadRequests.removeValue(forKey: id)?.invalidate()
@@ -1288,7 +1280,7 @@ public final class TerminalSession: @unchecked Sendable {
         ? Double(lastParseNs - firstReadNs) / 1_000_000_000 : 0
       var stats: [String: Any] = [
         "bytes_read": bytesRead, "bytes_parsed": bytesParsed, "queued_output_bytes": queuedOutput,
-        "history_bytes": helge_terminal_history_bytes(core), "stream_seconds": elapsed,
+        "history_bytes": core?.historyBytes() ?? 0, "stream_seconds": elapsed,
         "parsed_mib_per_second": elapsed > 0 ? Double(bytesParsed) / 1_048_576 / elapsed : 0,
         "child_reaped": reaped, "read_ended": readEnded, "parser_ended": parserEnded,
         "child_pid": pid,
@@ -1411,20 +1403,14 @@ public final class TerminalSession: @unchecked Sendable {
       publish()
     }
   }
-  private static let copyImage:
-    @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void = {
-      context, bytes, count in
-      guard let context, let bytes else { return }
-      Unmanaged<ImageCapture>.fromOpaque(context).takeUnretainedValue().data = Data(
-        bytes: bytes, count: count)
-    }
   /// An animated image on screen needs a frame published when its next
   /// frame is due, whether or not output arrives.
   private var animationPublishScheduled = false
   private func scheduleAnimationFrame() {
     guard !animationPublishScheduled, !closed, let core else { return }
-    let delay = helge_terminal_next_frame_delay(core, Self.now)
-    guard delay >= 0 else { return }
+    let now = Self.now
+    guard let due = core.nextFrameTime(now: now) else { return }
+    let delay = due > now ? due - now : 0
     animationPublishScheduled = true
     queue.asyncAfter(deadline: .now() + .milliseconds(Int(max(4, min(delay, 10_000))))) { [weak self] in
       guard let self else { return }
@@ -1448,11 +1434,9 @@ public final class TerminalSession: @unchecked Sendable {
     let visibleKeys = Set(presentationImages.map { $0.key })
     imageCache = imageCache.filter { visibleKeys.contains($0.key) }
     for image in presentationImages where imageCache[image.key] == nil {
-      let capture = ImageCapture()
-      let success = helge_terminal_image_rgba(
-        core, image.image, image.generation, Unmanaged.passUnretained(capture).toOpaque(),
-        Self.copyImage)
-      if success, let data = capture.data { imageCache[image.key] = ImagePixels(data) }
+      if let data = core?.imageRGBA(id: image.image, generation: image.generation) {
+        imageCache[image.key] = ImagePixels(data)
+      }
     }
     snapshot.imagePixels = imageCache
     publication.lock()
@@ -1503,15 +1487,15 @@ public final class TerminalSession: @unchecked Sendable {
       for delivery in selectionDeliveries { delivery.cancel() }
       for delivery in linkDeliveries { delivery.cancel() }
       if resizePending, let core {
-        TerminalResizeBridge.cancel(core: core)
+        core.cancelResize()
         resizePending = false
       }
       if selectionPending, let core {
-        TerminalSelectionBridge.cancel(core: core)
+        core.cancelSelection()
         selectionPending = false
       }
       if linkPending, let core {
-        TerminalPresentedContentBridge.cancel(core: core)
+        core.cancelPresentedContent()
         linkPending = false
       }
       for record in ingress.drain() {
@@ -1543,10 +1527,7 @@ public final class TerminalSession: @unchecked Sendable {
       readEndpoint?.close()
       endWrite()
       statusReader?.cancel()
-      if let core {
-        helge_terminal_destroy(core)
-        self.core = nil
-      }
+      self.core = nil
       reap()
       if !reaped && pid > 0 {
         kill(pid, SIGHUP)

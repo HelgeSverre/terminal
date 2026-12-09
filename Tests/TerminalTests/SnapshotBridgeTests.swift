@@ -64,7 +64,8 @@ import TerminalInterop
     defer { helge_terminal_destroy(core) }
     func feed(_ text: String) { Self.feed(core, text) }
     func check(scroll: Int = 0) throws -> TerminalSnapshot { try Self.check(core, scroll: scroll) }
-    #expect(SnapshotBridge.read(nil, scroll: 0, now: 0).snapshot == nil)
+    #expect(SnapshotBridge.read(nil as OpaquePointer?, scroll: 0, now: 0).snapshot == nil)
+    #expect(SnapshotBridge.read(nil as TerminalEmulator?, scroll: 0, now: 0).snapshot == nil)
     let borrowedBaseline = SnapshotABIDiagnostics.borrowedStringAllocations
     let jsonBaseline = SnapshotABIDiagnostics.jsonPublications
     for _ in 0..<100 {

@@ -150,7 +150,7 @@ extension TerminalEmulator {
     tick(now)
     return publicationGated ? nil : snapshotJSON(scroll: scroll)
   }
-  func snapshotValue(scroll: Int?, now: UInt64) -> (snapshot: TerminalSnapshot?, error: String?) {
+  package func snapshotValue(scroll: Int?, now: UInt64) -> (snapshot: TerminalSnapshot?, error: String?) {
     tick(now)
     guard !publicationGated else { return (nil, nil) }
     validatedSelection()

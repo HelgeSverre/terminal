@@ -1,5 +1,4 @@
 import Foundation
-import TerminalInterop
 
 /// A terminal with no window and no process: bytes go in, and the screen's
 /// text and the terminal's replies come out. It suits tests, recordings and
@@ -82,9 +81,9 @@ public final class HeadlessTerminal {
     public let linkID: String?
   }
 
-  let core: OpaquePointer
+  let core: TerminalEmulator
   var selectionPending = false
-  var searchHandle: OpaquePointer?
+  var searchToken: TerminalSearchToken?
   var searchResult: SearchResult = .cancelled
   public private(set) var columns: Int
   public private(set) var rows: Int
@@ -92,15 +91,12 @@ public final class HeadlessTerminal {
   /// Fails for a grid outside 1 to 4,096 columns and rows, or of more than
   /// 1,048,576 cells.
   public init?(columns: Int = 80, rows: Int = 24, identity: TerminalIdentity = .helgeTerminal) {
-    guard columns > 0, rows > 0, columns <= 4096, rows <= 4096,
-      let core = helge_terminal_create(UInt32(columns), UInt32(rows))
-    else { return nil }
-    self.core = core
-    swiftTerminalSetIdentity(core, identity: identity)
+    guard columns > 0, rows > 0, columns <= 4096, rows <= 4096, columns <= 1_048_576 / rows else { return nil }
+    self.core = TerminalEmulator(columns: columns, rows: rows)
+    self.core.setIdentity(identity)
     self.columns = columns
     self.rows = rows
   }
-  deinit { if let searchHandle { helge_terminal_search_destroy(searchHandle) }; helge_terminal_destroy(core) }
 
   /// Interprets bytes a program wrote to the terminal. Returns when all of
   /// them have taken effect.
@@ -112,9 +108,9 @@ public final class HeadlessTerminal {
       // The emulator works in bounded steps, so a long repeat is finished by
       // asking again with nothing new.
       while true {
-        let repeating = helge_terminal_has_work(core)
+        let repeating = core.hasPendingWork
         guard offset < raw.count || repeating else { break }
-        let consumed = helge_terminal_feed(core, base.map { $0 + offset }, raw.count - offset, Self.now)
+        let consumed = core.feed(base.map { $0 + offset }, count: raw.count - offset, now: Self.now)
         offset += consumed
         // A step that only advanced a repeat consumes nothing and is progress.
         if consumed == 0, !repeating { break }
@@ -127,22 +123,22 @@ public final class HeadlessTerminal {
   /// terminal never writes them to disk. Up to four files and 32 MiB total
   /// wait here; further files are discarded until the caller takes these.
   /// Reset discards pending files; EOF discards only an incomplete transfer.
-  public func takeDownloads() -> [TerminalDownload] { TerminalDownloadBridge.takeAll(core: core) }
+  public func takeDownloads() -> [TerminalDownload] { core.takeDownloads() }
 
   /// Changes the grid and reflows the text. Returns false for a size the
   /// terminal does not accept; the old size then stands.
   /// Sets the colors the terminal starts from and reports to programs
   /// that ask (OSC 4, 10 and 11).
   public func setColors(_ colors: TerminalColorScheme) {
-    swiftTerminalSetColorScheme(core, colors: colors)
+    core.setColorScheme(colors)
   }
   /// The state mode 2027 starts in: grapheme clusters (true, the default)
   /// or one cell run per code point with a width (false).
-  public func setGraphemeClustering(_ enabled: Bool) { helge_terminal_set_grapheme_clustering(core, enabled) }
+  public func setGraphemeClustering(_ enabled: Bool) { core.setGraphemeClusteringDefault(enabled) }
   @discardableResult public func resize(columns: Int, rows: Int) -> Bool {
     cancelPendingSelection()
     guard columns > 0, rows > 0, columns <= 4096, rows <= 4096,
-      helge_terminal_resize(core, UInt32(columns), UInt32(rows))
+      core.resize(columns: columns, rows: rows)
     else { return false }
     self.columns = columns
     self.rows = rows
@@ -152,21 +148,14 @@ public final class HeadlessTerminal {
   /// A picture's pixels: four bytes each, red, green, blue and alpha, row
   /// by row, alpha not premultiplied. Nil once the picture is gone.
   public func pixels(of image: Image) -> Data? {
-    final class Box { var data: Data? }
-    let box = Box()
-    let found = helge_terminal_image_rgba(core, image.id, image.generation, Unmanaged.passUnretained(box).toOpaque()) {
-      context, bytes, count in
-      guard let context, let bytes else { return }
-      Unmanaged<Box>.fromOpaque(context).takeUnretainedValue().data = Data(bytes: bytes, count: count)
-    }
-    return found ? box.data : nil
+    core.imageRGBA(id: image.id, generation: image.generation)
   }
 
   /// Tells the terminal how large a cell is drawn, in pixels. Pictures are
   /// laid out in cells from it; 8 by 16 is assumed until it is set.
   @discardableResult public func setCellSize(width: Int, height: Int) -> Bool {
     guard width > 0, height > 0, width <= 512, height <= 512 else { return false }
-    return helge_terminal_resize_pixels(core, UInt32(columns), UInt32(rows), UInt32(width), UInt32(height))
+    return core.resize(columns: columns, rows: rows, cellWidth: width, cellHeight: height)
   }
 
   /// The bytes `key` sends to the program in the terminal's current modes,
@@ -174,34 +163,22 @@ public final class HeadlessTerminal {
   /// does not know.
   public func encode(_ key: TerminalKey, modifiers: TerminalKeyModifiers = []) -> Data {
     guard let code = key.code else { return Data() }
-    final class Box { var data = Data() }
-    let box = Box()
     let character = key.character
     let shifted = modifiers.contains(.shift) ? character.uppercased() : ""
     let committed = modifiers.contains(.shift) ? shifted : character
-    _ = helge_terminal_input_with_metadata(
-      core, character, code, modifiers.rawValue, 0, committed, committed,
-      shifted.unicodeScalars.count == 1 ? shifted.unicodeScalars.first!.value : 0,
-      character.unicodeScalars.count == 1 ? character.unicodeScalars.first!.value : 0,
-      Unmanaged.passUnretained(box).toOpaque()
-    ) { context, bytes, count in
-      guard let context, let bytes, count > 0 else { return }
-      Unmanaged<Box>.fromOpaque(context).takeUnretainedValue().data.append(bytes, count: count)
-    }
-    return box.data
+    let metadata = TerminalInputEncoder.KeyMetadata(
+      shifted: shifted.unicodeScalars.count == 1 ? Character(shifted.unicodeScalars.first!) : nil,
+      baseLayout: character.unicodeScalars.count == 1 ? Character(character.unicodeScalars.first!) : nil,
+      associatedText: committed.isEmpty ? nil : committed,
+      legacyText: committed.isEmpty ? nil : committed)
+    return core.input(character, key: code, modifiers: modifiers.rawValue, event: 0, metadata: metadata) ?? Data()
   }
 
   /// What the terminal has to say back to the program since the last call:
   /// answers to status and attribute queries. A host with a transport writes
   /// these to it.
   public func takeReplies() -> Data {
-    final class Box { var data = Data() }
-    let box = Box()
-    helge_terminal_replies(core, Unmanaged.passUnretained(box).toOpaque()) { context, bytes, count in
-      guard let context, let bytes, count > 0 else { return }
-      Unmanaged<Box>.fromOpaque(context).takeUnretainedValue().data.append(bytes, count: count)
-    }
-    return box.data
+    core.takeReplies()
   }
 
   /// The screen as it stands, or nil while the program holds the display
@@ -215,7 +192,7 @@ public final class HeadlessTerminal {
   public func currentScreen() -> Screen? { makeScreen(scroll: nil) }
 
   private func makeScreen(scroll: Int?) -> Screen? {
-    guard let snapshot = swiftTerminalSnapshot(core, scroll: scroll, now: Self.now).snapshot
+    guard let snapshot = core.snapshotValue(scroll: scroll, now: Self.now).snapshot
     else { return nil }
     func rgb(_ color: TerminalColor, _ fallback: [Int]) -> UInt32 {
       switch color.packed >> 24 {

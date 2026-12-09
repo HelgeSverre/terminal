@@ -5,6 +5,12 @@ package struct TerminalResizeGeometry: Equatable {
   package let rows: Int
   package let cellWidth: Int
   package let cellHeight: Int
+  package init(columns: Int, rows: Int, cellWidth: Int, cellHeight: Int) {
+    self.columns = columns
+    self.rows = rows
+    self.cellWidth = cellWidth
+    self.cellHeight = cellHeight
+  }
   package var isValid: Bool {
     (1...4096).contains(columns) && (1...4096).contains(rows) && columns <= 1_048_576 / rows
       && (1...1024).contains(cellWidth) && (1...1024).contains(cellHeight)

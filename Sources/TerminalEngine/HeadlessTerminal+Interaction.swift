@@ -1,5 +1,4 @@
 import Foundation
-import TerminalInterop
 
 extension HeadlessTerminal {
   /// A position from a specific published screen. The terminal validates its
@@ -43,13 +42,13 @@ extension HeadlessTerminal {
   /// Feeding or resizing cancels pending selection work before changing cells.
   public func select(from start: SelectionPoint, to end: SelectionPoint, rectangular: Bool = false) -> SelectionProgress {
     guard !selectionPending else { return .rejected(.busy) }
-    return selectionResult(TerminalSelectionBridge.begin(core: core, action:
+    return selectionResult(core.beginSelection(
       .range(start: start.hit, end: end.hit, mode: rectangular ? .rectangular : .linear)))
   }
 
   public func advanceSelection() -> SelectionProgress {
     guard selectionPending else { return .rejected(.noSelection) }
-    return selectionResult(TerminalSelectionBridge.advance(core: core))
+    return selectionResult(core.advanceSelection())
   }
 
   /// Copies exactly the selection revision seen in `screen.selection`, using
@@ -57,16 +56,16 @@ extension HeadlessTerminal {
   /// a later selection. Repeat `advanceSelection` while pending.
   public func copySelection(_ selection: Selection) -> SelectionProgress {
     guard !selectionPending else { return .rejected(.busy) }
-    return selectionResult(TerminalSelectionBridge.begin(core: core, action: .copy(expectedSelectionRevision: selection.revision)))
+    return selectionResult(core.beginSelection(.copy(expectedSelectionRevision: selection.revision)))
   }
 
   public func clearSelection() {
     cancelPendingSelection()
-    _ = selectionResult(TerminalSelectionBridge.begin(core: core, action: .clear))
+    _ = selectionResult(core.beginSelection(.clear))
   }
 
   func cancelPendingSelection() {
-    if selectionPending { TerminalSelectionBridge.cancel(core: core); selectionPending = false }
+    if selectionPending { core.cancelSelection(); selectionPending = false }
   }
 
   private func selectionResult(_ progress: TerminalSelectionProgress) -> SelectionProgress {
@@ -103,24 +102,21 @@ extension HeadlessTerminal {
   /// supported regex syntax and explicit memory/match-length limits.
   public func beginSearch(_ query: String, options: TerminalSearchOptions = .init()) -> SearchResult {
     cancelSearch()
-    helge_terminal_search_clear(core)
-    let bytes = Array(query.utf8.prefix(4097))
-    guard !bytes.isEmpty, bytes.count <= 4096 else { searchResult = .invalidQuery; return searchResult }
-    searchHandle = bytes.withUnsafeBufferPointer {
-      helge_terminal_search_create_options(core, $0.baseAddress, $0.count, options.flags)
-    }
-    searchResult = searchHandle == nil ? .invalidQuery : .working
+    core.clearSearch()
+    guard !query.isEmpty, query.utf8.count <= 4096 else { searchResult = .invalidQuery; return searchResult }
+    searchToken = core.createSearch(query, options: options)
+    searchResult = searchToken == nil ? .invalidQuery : .working
     return searchResult
   }
 
   @discardableResult public func advanceSearch() -> SearchResult {
-    guard let handle = searchHandle else { return searchResult }
-    var status = helge_terminal_search_fill(core, handle)
-    if status == 0 { status = helge_terminal_search_step(handle) }
+    guard let token = searchToken else { return searchResult }
+    var status = core.fillSearch(token)
+    if status == 0 { status = TerminalEmulator.stepSearch(token) }
     switch status {
     case 0, 1: return .working
     case 2:
-      let accepted = helge_terminal_search_accept(core, handle)
+      let accepted = core.acceptSearch(token)
       switch accepted {
       case 5: searchResult = searchPosition.map(SearchResult.found) ?? .changed
       case 2: searchResult = .missing
@@ -130,27 +126,22 @@ extension HeadlessTerminal {
     case 4: searchResult = .resourceLimit
     default: searchResult = .changed
     }
-    helge_terminal_search_destroy(handle)
-    searchHandle = nil
+    searchToken = nil
     return searchResult
   }
 
   public func cancelSearch() {
-    if let handle = searchHandle { helge_terminal_search_destroy(handle); searchHandle = nil }
+    searchToken = nil
     searchResult = .cancelled
   }
-  public func clearSearch() { cancelSearch(); helge_terminal_search_clear(core) }
+  public func clearSearch() { cancelSearch(); core.clearSearch() }
 
   public var searchPosition: SearchPosition? {
-    var index: UInt32 = 0, total: UInt32 = 0
-    var capped = false
-    guard helge_terminal_search_position(core, &index, &total, &capped) else { return nil }
-    return SearchPosition(index: Int(index), total: Int(total), capped: capped)
+    guard let value = core.searchPosition() else { return nil }
+    return SearchPosition(index: value.position, total: value.total, capped: value.capped)
   }
   public func navigateSearch(older: Bool) -> SearchPosition? {
-    var index: UInt32 = 0, total: UInt32 = 0
-    var capped = false
-    guard helge_terminal_search_navigate(core, older, &index, &total, &capped) else { return nil }
-    return SearchPosition(index: Int(index), total: Int(total), capped: capped)
+    guard let value = core.navigateSearch(older: older) else { return nil }
+    return SearchPosition(index: value.position, total: value.total, capped: value.capped)
   }
 }

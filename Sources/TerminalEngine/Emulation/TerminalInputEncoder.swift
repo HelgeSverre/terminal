@@ -3,7 +3,7 @@ import Foundation
 /// The one place that turns an AppKit key event into bytes for a PTY.  Callers
 /// supply semantic key/mode data; they do not decide between legacy and Kitty
 /// encodings, filter a paste, or special-case keypad values themselves.
-enum TerminalInputEncoder {
+package enum TerminalInputEncoder {
   struct Modes: Equatable {
     var applicationCursor = false
     var applicationKeypad = false
@@ -49,12 +49,12 @@ enum TerminalInputEncoder {
     }
   }
 
-  struct KeyMetadata: Equatable {
-    var shifted: Character?
-    var baseLayout: Character?
-    var associatedText: String?
-    var legacyText: String?
-    init(shifted: Character? = nil, baseLayout: Character? = nil,
+  package struct KeyMetadata: Equatable {
+    package var shifted: Character?
+    package var baseLayout: Character?
+    package var associatedText: String?
+    package var legacyText: String?
+    package init(shifted: Character? = nil, baseLayout: Character? = nil,
          associatedText: String? = nil, legacyText: String? = nil) {
       self.shifted = shifted
       self.baseLayout = baseLayout

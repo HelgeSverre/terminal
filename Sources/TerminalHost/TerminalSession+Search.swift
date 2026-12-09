@@ -1,6 +1,5 @@
 import Foundation
 import TerminalEngine
-import TerminalInterop
 
 /// How a search of the screen and its history ended.
 public enum HistorySearchOutcome: Equatable, Sendable {
@@ -39,13 +38,12 @@ extension TerminalSession {
   final class HistorySearch: @unchecked Sendable {
     private static let worker = DispatchQueue(label: "no.helgesverre.terminal.search", qos: .utility)
     private final class Job: @unchecked Sendable {
-      let handle: OpaquePointer
+      let token: TerminalSearchToken
       let generation: UInt64
-      init(_ handle: OpaquePointer, generation: UInt64) {
-        self.handle = handle
+      init(_ token: TerminalSearchToken, generation: UInt64) {
+        self.token = token
         self.generation = generation
       }
-      deinit { helge_terminal_search_destroy(handle) }
     }
     private struct Request {
       let query: String
@@ -80,24 +78,20 @@ extension TerminalSession {
       scheduled = false
       guard !working, let request, let session, !session.closed, let core = session.core else { return }
       if job == nil {
-        guard !request.query.isEmpty, request.query.utf8.count <= 4096 else {
+        guard !request.query.isEmpty, request.query.utf8.count <= 4096,
+              let token = core.createSearch(request.query, options: request.options) else {
           finish(.invalidQuery)
           return
         }
-        let bytes = Array(request.query.utf8)
-        let handle = bytes.withUnsafeBufferPointer {
-          helge_terminal_search_create_options(core, $0.baseAddress, $0.count, request.options.flags)
-        }
-        guard let handle else { finish(.invalidQuery); return }
-        job = Job(handle, generation: generation)
+        job = Job(token, generation: generation)
       }
       guard let job else { return }
-      let status = helge_terminal_search_fill(core, job.handle)
+      let status = core.fillSearch(job.token)
       if status == 0 {
         working = true
         let owner = session.readBroker!
         Self.worker.async { [weak self, job] in
-          _ = helge_terminal_search_step(job.handle)
+          _ = TerminalEmulator.stepSearch(job.token)
           owner.submit { [weak self, job] in
             guard let self else { return }
             working = false
@@ -106,7 +100,7 @@ extension TerminalSession {
           }
         }
       } else if status == 2 {
-        let accepted = helge_terminal_search_accept(core, job.handle)
+        let accepted = core.acceptSearch(job.token)
         if accepted == 3 { retryOrFinish() }
         else { finish(accepted == 5 ? .found : .missing) }
       } else if status == 3 { retryOrFinish() }
@@ -130,11 +124,8 @@ extension TerminalSession {
   }
 
   private func searchPosition() -> HistorySearchPosition? {
-    var index: UInt32 = 0
-    var total: UInt32 = 0
-    var capped = false
-    guard let core, helge_terminal_search_position(core, &index, &total, &capped) else { return nil }
-    return HistorySearchPosition(index: Int(index), total: Int(total), capped: capped)
+    guard let value = core?.searchPosition() else { return nil }
+    return HistorySearchPosition(index: value.position, total: value.total, capped: value.capped)
   }
 
   package func find(_ query: String, completion: @escaping @MainActor (HistorySearchOutcome) -> Void) {

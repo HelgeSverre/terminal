@@ -42,7 +42,7 @@ extension TerminalSession {
     guard delay == 0 else { DispatchQueue.main.async { completion(nil, 0, delay) }; return }
     recoveryCapturing = true
     recoveryTiming.captured()
-    let capture = TerminalRecoveryBridge.capture(core: core)
+    let capture = core.recoveryCapture(maximumBytes: 16 * 1024 * 1024)
     advanceRecovery(capture, completion: completion)
   }
 
