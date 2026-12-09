@@ -144,8 +144,8 @@ after 2 seconds.
 | Descriptor passing | `Sources/TerminalInterop/Descriptors.c` |
 | Keeper | `Sources/Terminal/SessionKeeper.swift` |
 | Manifest, handing off and claiming | `Sources/Terminal/SessionHandoff.swift` |
-| Smoke harness (diagnostic builds) | `Sources/Terminal/HandoffSmoke.swift` |
-| Update rehearsal | `tools/Dev/UpdateRehearsal.swift`, `Sources/Terminal/UpdateRehearsal.swift` |
+| Smoke harness (diagnostic builds) | `Sources/Terminal/Diagnostics/HandoffSmoke.swift` |
+| Update rehearsal | `tools/Dev/UpdateRehearsal.swift`, `Sources/Terminal/Diagnostics/UpdateRehearsal.swift` |
 
 Tests: `TerminalHandoffTests` (round trips, including a second-generation
 capture being identical), `SessionHandoffTests` (a child surviving two
