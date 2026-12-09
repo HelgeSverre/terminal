@@ -42,7 +42,7 @@ private struct Quad {
 }
 // Transitional drawing record. Residency owns admission and texture lifetime;
 // frame assembly retains only this resolved lease shape.
-private struct GlyphKey: Hashable {
+struct GlyphKey: Hashable {
   let text: String
   let cells: Int
   let bold: Bool
@@ -53,7 +53,7 @@ private struct GlyphKey: Hashable {
   let fontIdentity: String
   var ligatures = false
 }
-private struct Glyph {
+struct Glyph {
   let uv: SIMD4<Float>
   let width: Int
   let atlasPage: Int?
@@ -180,14 +180,14 @@ public final class TerminalRendering: @unchecked Sendable {
         presentationTarget: update.targetPresentationTimestamp, surface: lease)
     }
   }
-  private let device: MTLDevice
+  let device: MTLDevice
   private let commands: MTLCommandQueue
   private let pipeline: MTLRenderPipelineState
   private let imagePipeline: MTLRenderPipelineState
   private var imageTextures: [SurfaceImageKey: MTLTexture] = [:]
   // All Metal encoding and all shared residency mutation happen here. A
   // demand-paused CAMetalDisplayLink provides already-available drawables.
-  private let executor = DispatchQueue(label: "no.helgesverre.terminal.render", qos: .userInteractive)
+  let executor = DispatchQueue(label: "no.helgesverre.terminal.render", qos: .userInteractive)
   private let surfacesLock = NSLock()
   private var surfaces: [UUID: SurfaceState] = [:]
   // Ready drawables are admitted FIFO. A nonresponsive/off-display surface has
@@ -196,33 +196,33 @@ public final class TerminalRendering: @unchecked Sendable {
   private var readySet: Set<UUID> = []
   private var drainScheduled = false
   private var gpuBusy = false
-  private let glyphResidency: GlyphResidency
-  private var atlases: [MTLTexture] = []
-  private var atlasHeaps: [MTLHeap] = []
-  private var glyphs: [GlyphKey: Glyph] = [:]
-  private var atlasX: [Int] = []
-  private var atlasY: [Int] = []
-  private var shelves: [Int] = []
-  private var frameAtlasPages: Set<Int> = []
-  private var directGlyphBytes = 0
-  private var directGlyphCount = 0
-  private var directGlyphExhausted = false
-  private var replacementGlyph: Glyph?
-  private let atlasSize: Int
-  private let atlasPages: Int
-  private let directGlyphBudget: Int
-  private let directGlyphLimit: Int
-  private var metrics = SIMD2<Int>(0, 0)
-  private var fontSize: CGFloat = 0
-  private var fontFamily: String?
-  private var font: CTFont
-  private var boldFont: CTFont
-  private var italicFont: CTFont
-  private var boldItalicFont: CTFont
-  private var fontIdentity: String
-  private var boldFontIdentity: String
-  private var italicFontIdentity: String
-  private var boldItalicFontIdentity: String
+  let glyphResidency: GlyphResidency
+  var atlases: [MTLTexture] = []
+  var atlasHeaps: [MTLHeap] = []
+  var glyphs: [GlyphKey: Glyph] = [:]
+  var atlasX: [Int] = []
+  var atlasY: [Int] = []
+  var shelves: [Int] = []
+  var frameAtlasPages: Set<Int> = []
+  var directGlyphBytes = 0
+  var directGlyphCount = 0
+  var directGlyphExhausted = false
+  var replacementGlyph: Glyph?
+  let atlasSize: Int
+  let atlasPages: Int
+  let directGlyphBudget: Int
+  let directGlyphLimit: Int
+  var metrics = SIMD2<Int>(0, 0)
+  var fontSize: CGFloat = 0
+  var fontFamily: String?
+  var font: CTFont
+  var boldFont: CTFont
+  var italicFont: CTFont
+  var boldItalicFont: CTFont
+  var fontIdentity: String
+  var boldFontIdentity: String
+  var italicFontIdentity: String
+  var boldItalicFontIdentity: String
   private struct PaletteCacheKey: Equatable {
     let palette: [[Int]]
     let defaultFg: [Int]
@@ -451,7 +451,7 @@ public final class TerminalRendering: @unchecked Sendable {
   // Raster completion has no surface-local ownership.  It wakes the same
   // fair scheduler that accepts display-link drawables; a newer snapshot will
   // therefore present the resident glyph without a worker-side UI call.
-  private func redisplayAfterGlyphReady() {
+  func redisplayAfterGlyphReady() {
     var displayLinks: [SurfaceDisplayLink] = []
     surfacesLock.lock()
     for id in surfaces.keys {
@@ -560,148 +560,8 @@ public final class TerminalRendering: @unchecked Sendable {
     displayLinks.forEach { $0.requestFrame() }
     submit(submission)
   }
-  private func resetAtlas() {
-    glyphs.removeAll(keepingCapacity: true)
-    atlasX = Array(repeating: 4, count: atlases.count)
-    atlasY = Array(repeating: 0, count: atlases.count)
-    shelves = Array(repeating: 0, count: atlases.count)
-    replacementGlyph = nil
-    var white: [UInt8] = [255, 255, 255, 255]
-    for atlas in atlases { white.withUnsafeMutableBytes {
-      atlas.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 4)
-    }}
-  }
-  private func appendAtlasPage() -> Int? {
-    guard atlases.count < atlasPages else { return nil }
-    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: atlasSize, height: atlasSize, mipmapped: false)
-    descriptor.storageMode = TextureStorage.mode(for: device); descriptor.usage = .shaderRead
-    guard let allocation = glyphResidency.makeLegacyTexture(descriptor) else { return nil }
-    let atlas = allocation.texture
-    atlases.append(atlas); atlasX.append(4); atlasY.append(0); shelves.append(0)
-    if let heap = allocation.heap { atlasHeaps.append(heap) }
-    var white: [UInt8] = [255, 255, 255, 255]
-    white.withUnsafeMutableBytes { atlas.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 4) }
-    RendererMetrics.recordAtlasPages(atlases.count)
-    return atlases.count - 1
-  }
-  private func resetAtlasPage(_ page: Int) {
-    glyphs = glyphs.filter { $0.value.atlasPage != page }
-    atlasX[page] = 4; atlasY[page] = 0; shelves[page] = 0
-    var white: [UInt8] = [255, 255, 255, 255]
-    white.withUnsafeMutableBytes {
-      atlases[page].replace(
-        region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: $0.baseAddress!,
-        bytesPerRow: 4)
-    }
-  }
-  private func reserve(_ width: Int, _ height: Int, in page: Int) -> (x: Int, y: Int)? {
-    guard width > 0, height > 0, width + 1 < atlasSize, height + 1 < atlasSize else { return nil }
-    if atlasX[page] + width + 1 > atlasSize { atlasX[page] = 0; atlasY[page] += shelves[page] + 1; shelves[page] = 0 }
-    guard atlasY[page] + height + 1 < atlasSize else { return nil }
-    let result = (x: atlasX[page], y: atlasY[page]); atlasX[page] += width + 1; shelves[page] = max(shelves[page], height)
-    return result
-  }
-  private func placement(_ width: Int, _ height: Int) -> (page: Int, x: Int, y: Int)? {
-    guard width > 0, height > 0, width + 1 < atlasSize, height + 1 < atlasSize else { return nil }
-    for page in atlases.indices { if let point = reserve(width, height, in: page) { return (page, point.x, point.y) } }
-    if let page = appendAtlasPage(), let point = reserve(width, height, in: page) { return (page, point.x, point.y) }
-    for page in atlases.indices where !frameAtlasPages.contains(page) { resetAtlasPage(page); if let point = reserve(width, height, in: page) { return (page, point.x, point.y) } }
-    return nil
-  }
-  private func glyphPixels(_ key: GlyphKey, width: Int, height: Int) -> [UInt8] {
-    let selected = key.bold ? (key.italic ? boldItalicFont : boldFont) : (key.italic ? italicFont : font)
-    var pixels = TerminalFont.rasterize(key.text, font: selected, width: width, height: height).pixels
-    for pixel in stride(from: 0, to: pixels.count, by: 4) {
-      let alpha = Float(pixels[pixel + 3]) / 255
-      if alpha > 0 {
-        for component in 0..<3 {
-          let straight = min(1, Float(pixels[pixel + component]) / 255 / alpha)
-          pixels[pixel + component] = UInt8(
-            clamping: Int((CellPalette.linear(straight) * alpha * 255).rounded()))
-        }
-      } else {
-        pixels[pixel] = 0
-        pixels[pixel + 1] = 0
-        pixels[pixel + 2] = 0
-      }
-    }
-    return pixels
-  }
-  private func glyphKind(_ pixels: [UInt8]) -> GlyphLease.Kind {
-    for offset in stride(from: 0, to: pixels.count, by: 4) {
-      let alpha = pixels[offset + 3]
-      guard alpha > 0 else { continue }
-      if pixels[offset] != alpha || pixels[offset + 1] != alpha || pixels[offset + 2] != alpha {
-        return .color
-      }
-    }
-    return .mask
-  }
-  private func directGlyph(_ key: GlyphKey, width: Int, height: Int, limited: Bool = true) -> Glyph? {
-    guard !limited || (!directGlyphExhausted && directGlyphCount < directGlyphLimit) else { return nil }
-    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: width, height: height, mipmapped: false)
-    descriptor.storageMode = TextureStorage.mode(for: device); descriptor.usage = .shaderRead
-    guard let allocation = glyphResidency.makeLegacyTexture(descriptor) else {
-      if limited { directGlyphExhausted = true }
-      return nil
-    }
-    let texture = allocation.texture
-    let allocatedBytes = Int(texture.allocatedSize)
-    guard !limited || directGlyphBytes + allocatedBytes <= directGlyphBudget else {
-      glyphResidency.releaseLegacyTexture(allocation.id)
-      directGlyphExhausted = true
-      return nil
-    }
-    let pixels = glyphPixels(key, width: width, height: height)
-    let kind = glyphKind(pixels)
-    pixels.withUnsafeBytes { texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: width * 4) }
-    if limited { directGlyphBytes += allocatedBytes; directGlyphCount += 1; RendererMetrics.recordExactGlyphFallback() }
-    return Glyph(uv: SIMD4(0, 0, 1, 1), width: width, atlasPage: nil, texture: texture, kind: kind,
-                 heap: allocation.heap, legacyID: allocation.id)
-  }
-  private enum GlyphLookup {
-    case resident(Glyph)
-    // The worker is rasterizing this glyph; a redraw follows its upload.
-    case inFlight
-    // Failed, suppressed under pressure, or rejected by the bounded worker.
-    case unavailable
-  }
-  private func glyph(_ key: GlyphKey, cells: Int, request: RenderRequest) -> GlyphLookup {
-    let recipe = GlyphRasterRecipe(text: key.text, width: request.cellWidth * cells,
-      height: request.cellHeight, pointSize: key.pointSize, bold: key.bold, italic: key.italic,
-      fontIdentity: key.fontIdentity, backingScale: 1, family: request.fontFamily,
-      ligatures: key.ligatures)
-    if let resident = glyphResidency.resolve(recipe) {
-      return .resident(Glyph(uv: resident.uv, width: resident.width, atlasPage: nil,
-        texture: resident.texture, kind: resident.kind, heap: nil, legacyID: nil))
-    }
-    // Raster misses never synchronously call CoreText/CoreGraphics on the
-    // render owner. An in-flight miss stays blank for the few frames until
-    // its upload; any other miss draws the exact-span outline.
-    return glyphResidency.isInFlight(recipe) ? .inFlight : .unavailable
-  }
-  /// Queues printable ASCII in the regular and bold faces for these cell
-  /// metrics, so a new pane's first prompt does not wait on the worker.
-  func prewarm(cellWidth: Int, cellHeight: Int, fontSize: CGFloat, family: String? = nil) {
-    executor.async { [weak self] in
-      guard let self else { return }
-      let key = PrewarmKey(cellWidth: cellWidth, cellHeight: cellHeight, fontSize: fontSize, family: family)
-      guard prewarmed.insert(key).inserted else { return }
-      let pointSize = Int(fontSize.rounded())
-      var recipes: [GlyphRasterRecipe] = []
-      for bold in [false, true] {
-        let identity = CTFontCopyPostScriptName(TerminalFont.core(size: fontSize, bold: bold, family: family)) as String
-        for scalar in 0x20...0x7E {
-          recipes.append(GlyphRasterRecipe(
-            text: String(Unicode.Scalar(UInt8(scalar))), width: cellWidth, height: cellHeight,
-            pointSize: pointSize, bold: bold, italic: false, fontIdentity: identity, backingScale: 1, family: family))
-        }
-      }
-      glyphResidency.prewarm(recipes)
-    }
-  }
-  private struct PrewarmKey: Hashable { let cellWidth: Int; let cellHeight: Int; let fontSize: CGFloat; let family: String? }
-  private var prewarmed: Set<PrewarmKey> = []
+  struct PrewarmKey: Hashable { let cellWidth: Int; let cellHeight: Int; let fontSize: CGFloat; let family: String? }
+  var prewarmed: Set<PrewarmKey> = []
   private func draw(
     _ request: RenderRequest, texture: MTLTexture, drawable: CAMetalDrawable?, surface: SurfaceLease,
     generation: UInt64, completion: (@Sendable (Bool) -> Void)? = nil
@@ -1298,188 +1158,3 @@ public final class TerminalRendering: @unchecked Sendable {
   #endif
 }
 
-package final class RendererMetrics: @unchecked Sendable {
-  private static let lock = NSLock()
-  nonisolated(unsafe) private static var count: UInt64 = 0
-  nonisolated(unsafe) private static var mismatchedDrawables: UInt64 = 0
-  nonisolated(unsafe) private static var mismatchedPresents: UInt64 = 0
-  nonisolated(unsafe) private static var droppedStaleFrames: UInt64 = 0
-  nonisolated(unsafe) private static var visibleGlyphDrops: UInt64 = 0
-  nonisolated(unsafe) private static var exactGlyphFallbacks: UInt64 = 0
-  nonisolated(unsafe) private static var substituteGlyphFallbacks: UInt64 = 0
-  nonisolated(unsafe) private static var inFlightGlyphs: UInt64 = 0
-  nonisolated(unsafe) private static var oversizedGlyphFallbacks: UInt64 = 0
-  nonisolated(unsafe) private static var peakGlyphFallbackBytes: UInt64 = 0
-  nonisolated(unsafe) private static var peakGlyphFallbackCount: UInt64 = 0
-  nonisolated(unsafe) private static var droppedQuadBuffers: UInt64 = 0
-  nonisolated(unsafe) private static var peakAtlasPages: UInt64 = 0
-  // A submission is recorded before command.commit().  Native diagnostics that
-  // install a marked overlay need the complementary completion sequence to
-  // distinguish that overlay's render from the preceding PTY snapshot.
-  nonisolated(unsafe) private static var completedCount: UInt64 = 0
-  nonisolated(unsafe) private static var preparation: [Double] = []
-  nonisolated(unsafe) private static var gpu: [Double] = []
-  nonisolated(unsafe) private static var errors = 0
-  nonisolated(unsafe) private static var residency: [String: Any] = [:]
-  nonisolated(unsafe) private static var currentGlyphRevision: UInt64 = 0
-  nonisolated(unsafe) private static var currentGlyphSubstitutes: UInt64 = 0
-  nonisolated(unsafe) private static var completedGlyphRevision: UInt64 = 0
-  nonisolated(unsafe) private static var completedGlyphSubstitutes: UInt64 = 0
-  static func beginGlyphFrame(revision: UInt64) {
-    lock.lock()
-    currentGlyphRevision = revision
-    currentGlyphSubstitutes = 0
-    lock.unlock()
-  }
-  static func completeGlyphFrame(revision: UInt64) {
-    lock.lock()
-    guard currentGlyphRevision == revision else { lock.unlock(); return }
-    completedGlyphRevision = revision
-    completedGlyphSubstitutes = currentGlyphSubstitutes
-    lock.unlock()
-  }
-  static func recordResidency(_ value: GlyphResidency.Diagnostics) {
-    lock.lock()
-    residency = ["resident_bytes": value.residentBytes, "reservations": value.reservations,
-      "direct_bytes": value.directFallbackBytes, "denied_allocations": value.deniedAllocations,
-      "pending_jobs": value.pendingJobs, "queued_uploads": value.queuedUploads,
-      "capacity_waiting": value.capacityWaiting, "quiescent": value.quiescent]
-    lock.unlock()
-  }
-  static func record(preparationMs: Double) {
-    lock.lock()
-    count += 1
-    if preparation.count == 128 { preparation.removeFirst() }
-    preparation.append(preparationMs)
-    lock.unlock()
-  }
-  static func completed(gpuMs: Double, error: Bool) {
-    lock.lock()
-    completedCount &+= 1
-    if gpuMs > 0 {
-      if gpu.count == 128 { gpu.removeFirst() }
-      gpu.append(gpuMs)
-    }
-    if error { errors += 1 }
-    lock.unlock()
-  }
-  static func recordDrawable(
-    requestWidth: Int, requestHeight: Int, drawableWidth: Int, drawableHeight: Int
-  ) -> Bool {
-    let matches = requestWidth == drawableWidth && requestHeight == drawableHeight
-    guard !matches else { return true }
-    lock.lock()
-    mismatchedDrawables += 1
-    lock.unlock()
-    return false
-  }
-  static func recordStaleFrameDrop() {
-    lock.lock()
-    droppedStaleFrames += 1
-    lock.unlock()
-  }
-  // `--first-frame-file PATH` asks for the time of the process's first
-  // presented frame, for startup measurement: one line, "frame <ns>", on the
-  // CLOCK_UPTIME_RAW clock.
-  nonisolated(unsafe) private static var firstFrameFile: String? = RenderingDiagnostics.firstFrameFile
-  static func recordPresentation(
-    requestWidth: Int, requestHeight: Int, drawableWidth: Int, drawableHeight: Int
-  ) {
-    lock.lock()
-    let file = firstFrameFile
-    firstFrameFile = nil
-    lock.unlock()
-    if let file {
-      try? "frame \(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))\n".write(toFile: file, atomically: true, encoding: .utf8)
-    }
-    guard requestWidth != drawableWidth || requestHeight != drawableHeight else { return }
-    lock.lock()
-    mismatchedPresents += 1
-    lock.unlock()
-  }
-  package static func mismatchedPresentations() -> UInt64 {
-    lock.lock()
-    defer { lock.unlock() }
-    return mismatchedPresents
-  }
-  package static func staleFrameDropCount() -> UInt64 {
-    lock.lock()
-    defer { lock.unlock() }
-    return droppedStaleFrames
-  }
-  static func recordVisibleGlyphDrop() {
-    lock.lock()
-    visibleGlyphDrops += 1
-    lock.unlock()
-  }
-  static func recordExactGlyphFallback() {
-    lock.lock()
-    exactGlyphFallbacks += 1
-    lock.unlock()
-  }
-  static func recordSubstituteGlyphFallback() {
-    lock.lock()
-    substituteGlyphFallbacks += 1
-    currentGlyphSubstitutes += 1
-    lock.unlock()
-  }
-  // An in-flight cell is not yet showing its glyph either, so it also counts
-  // toward the frame's substitutes: readiness checks keep their meaning.
-  static func recordInFlightGlyph() {
-    lock.lock()
-    inFlightGlyphs += 1
-    currentGlyphSubstitutes += 1
-    lock.unlock()
-  }
-  static func recordOversizedGlyphFallback() {
-    lock.lock()
-    oversizedGlyphFallbacks += 1
-    lock.unlock()
-  }
-  static func recordGlyphFallbackFrame(bytes: Int, count: Int) {
-    lock.lock()
-    peakGlyphFallbackBytes = max(peakGlyphFallbackBytes, UInt64(bytes))
-    peakGlyphFallbackCount = max(peakGlyphFallbackCount, UInt64(count))
-    lock.unlock()
-  }
-  static func recordQuadBufferDrop(_ count: Int) {
-    lock.lock()
-    droppedQuadBuffers += UInt64(count)
-    lock.unlock()
-  }
-  static func recordAtlasPages(_ count: Int) {
-    lock.lock()
-    peakAtlasPages = max(peakAtlasPages, UInt64(count))
-    lock.unlock()
-  }
-  package static func submissions() -> UInt64 {
-    lock.lock()
-    defer { lock.unlock() }
-    return count
-  }
-  package static func report() -> [String: Any] {
-    lock.lock()
-    defer { lock.unlock() }
-    return [
-      "submissions": count, "preparation_ms": preparation, "gpu_command_ms": gpu,
-      "completed_submissions": completedCount,
-      "command_errors": errors, "font": TerminalFont.family, "attachment": "BGRA8Unorm_sRGB",
-      "glyph_atlas": "premultiplied linear RGBA8Unorm",
-      "mismatched_drawables": mismatchedDrawables,
-      "mismatched_presents": mismatchedPresents,
-      "dropped_stale_frames": droppedStaleFrames,
-      "visible_glyph_drops": visibleGlyphDrops,
-      "exact_glyph_fallbacks": exactGlyphFallbacks,
-      "substitute_glyph_fallbacks": substituteGlyphFallbacks,
-      "in_flight_glyphs": inFlightGlyphs,
-      "oversized_glyph_fallbacks": oversizedGlyphFallbacks,
-      "peak_glyph_fallback_bytes": peakGlyphFallbackBytes,
-      "peak_glyph_fallback_count": peakGlyphFallbackCount,
-      "dropped_quad_buffers": droppedQuadBuffers,
-      "peak_atlas_pages": peakAtlasPages,
-      "last_completed_glyph_revision": completedGlyphRevision,
-      "last_completed_substitutes": completedGlyphSubstitutes,
-      "glyph_residency": residency,
-    ]
-  }
-}

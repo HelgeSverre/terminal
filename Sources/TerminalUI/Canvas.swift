@@ -8,16 +8,16 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   package let automationID: String
   public let session: TerminalSession
   private let rendering: TerminalRendering?
-  private let clipboard: ClipboardAccess?
-  private var configuration: TerminalViewConfiguration
+  let clipboard: ClipboardAccess?
+  var configuration: TerminalViewConfiguration
   private var surface: TerminalRendering.SurfaceLease?
-  private var snapshot: TerminalSnapshot?
+  var snapshot: TerminalSnapshot?
   /// Built on demand. Output publishes many snapshots a second and almost none
   /// of them is ever read by an assistive client or a Command-hover, so a new
   /// snapshot only drops the cache.
-  private var accessibleCache: AccessibilityProjection?
+  var accessibleCache: AccessibilityProjection?
   package private(set) var accessibilityProjectionBuilds = 0
-  private var accessible: AccessibilityProjection? {
+  var accessible: AccessibilityProjection? {
     if let accessibleCache { return accessibleCache }
     guard let value = presentationSnapshot else { return nil }
     let built = AccessibilityProjection(snapshot: value)
@@ -25,12 +25,12 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     accessibilityProjectionBuilds += 1
     return built
   }
-  private var accessibleHistory: AccessibleHistory?
-  private var hoveredLink: VisibleLinkProjection.Occurrence?
-  private var linkTargetPreview: LinkTargetPreview?
+  var accessibleHistory: AccessibleHistory?
+  var hoveredLink: VisibleLinkProjection.Occurrence?
+  var linkTargetPreview: LinkTargetPreview?
   nonisolated(unsafe) private var linkModifierMonitor: Any?
-  private var localLinkPress = false
-  private var selectionNotice: NSTextField?
+  var localLinkPress = false
+  var selectionNotice: NSTextField?
   /// What the accessible selection or caret is derived from. Comparing this
   /// instead of the projected ranges keeps a redraw from projecting the grid.
   private struct AccessibleSelectionKey: Equatable {
@@ -42,16 +42,16 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     let content: UInt64
   }
   private var lastAccessibleSelection: AccessibleSelectionKey?
-  private var accessibilityNotificationScheduled = false
-  private var accessibilityValueChanged = false
-  private var accessibilitySelectionChanged = false
-  private var dragging = false
+  var accessibilityNotificationScheduled = false
+  var accessibilityValueChanged = false
+  var accessibilitySelectionChanged = false
+  var dragging = false
   /// Event number of a click that AppKit admitted through `acceptsFirstMouse`
   /// while the window was not key, and whether that click is still pressed.
-  private var activatingClick: Int?
-  private var activatingPress = false
-  private var originatingKey: NSEvent?
-  private struct DeliveredKey {
+  var activatingClick: Int?
+  var activatingPress = false
+  var originatingKey: NSEvent?
+  struct DeliveredKey {
     let key: UInt32
     let text: String
     let logical: String
@@ -60,19 +60,19 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     let legacyText: String
     let consumedModifiers: UInt32
   }
-  private var terminalKeys: [UInt16: DeliveredKey] = [:]
-  private var modifierState = NativeKeyMap.ModifierState()
-  private var composition = MarkedTextStorage()
-  private var preeditCache: (revision: UInt64, columns: Int, rows: Int, row: Int, column: Int, value: PreeditPresentation)?
-  private var cancellingComposition = false
-  private var compositionMousePress = false
-  private var cellWidth = 9
-  private var cellHeight = 19
-  private var scrollAccumulator = ScrollAccumulator()
-  private var viewportPresentation = ViewportPresentation()
+  var terminalKeys: [UInt16: DeliveredKey] = [:]
+  var modifierState = NativeKeyMap.ModifierState()
+  var composition = MarkedTextStorage()
+  var preeditCache: (revision: UInt64, columns: Int, rows: Int, row: Int, column: Int, value: PreeditPresentation)?
+  var cancellingComposition = false
+  var compositionMousePress = false
+  var cellWidth = 9
+  var cellHeight = 19
+  var scrollAccumulator = ScrollAccumulator()
+  var viewportPresentation = ViewportPresentation()
   nonisolated(unsafe) private let blinkWake = BlinkWake()
   /// When the cursor last moved; its blink phase restarts there.
-  private var cursorBlinkEpoch: TimeInterval = 0
+  var cursorBlinkEpoch: TimeInterval = 0
   private var blinkingText: (revision: UInt64, value: Bool)?
   nonisolated(unsafe) private var visibilityObservers: [NSObjectProtocol] = []
   var presentationOffsetPixels: CGFloat {
@@ -85,18 +85,18 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   }
   /// Pixels between the last whole row and the bottom inset. Scrolled into
   /// history, the rows that follow the viewport continue into them.
-  private var presentationOverscanPixels: Int {
+  var presentationOverscanPixels: Int {
     guard let snapshot, snapshot.presentationOverscan != nil else { return 0 }
     return max(0, Int(bounds.height * scale) - 2 * insetPixels - snapshot.rows.count * cellHeight)
   }
-  private var presentationSnapshot: TerminalSnapshot? {
+  var presentationSnapshot: TerminalSnapshot? {
     guard let snapshot else { return nil }
     return presentationOffsetPixels == 0 && presentationOverscanPixels == 0
       ? snapshot : snapshot.includingPresentationOverscan()
   }
-  private var fontPoints: CGFloat = 14
-  private var focused = false
-  private var tracking: NSTrackingArea?
+  var fontPoints: CGFloat = 14
+  var focused = false
+  var tracking: NSTrackingArea?
   private weak var findBar: TerminalFindBar?
   // Invalidates completions of superseded queries and of a closed bar.
   private var findGeneration = 0
@@ -257,157 +257,6 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     accessibilityChanged(value: true)
     redraw()
   }
-  private func accessibilityChanged(value: Bool = false, selection: Bool = false) {
-    accessibilityValueChanged = accessibilityValueChanged || value
-    accessibilitySelectionChanged = accessibilitySelectionChanged || selection
-    guard !accessibilityNotificationScheduled else { return }
-    accessibilityNotificationScheduled = true
-    // Keep the latest projection immediately readable while coalescing noisy
-    // output notifications. The trailing wake also announces the final frame.
-    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) { [weak self] in
-      guard let self else { return }
-      accessibilityNotificationScheduled = false
-      let valueChanged = accessibilityValueChanged
-      let selectionChanged = accessibilitySelectionChanged
-      accessibilityValueChanged = false
-      accessibilitySelectionChanged = false
-      if valueChanged { NSAccessibility.post(element: self, notification: .valueChanged) }
-      if selectionChanged {
-        NSAccessibility.post(element: self, notification: .selectedTextChanged)
-      }
-    }
-  }
-  public override func accessibilityValue() -> Any? { accessible?.text ?? "" }
-  public override func accessibilityNumberOfCharacters() -> Int { accessible?.length ?? 0 }
-  public override func accessibilityVisibleCharacterRange() -> NSRange {
-    NSRange(location: 0, length: accessible?.length ?? 0)
-  }
-  public override func accessibilitySelectedTextRange() -> NSRange {
-    guard let accessible else { return NSRange(location: 0, length: 0) }
-    let ranges = accessible.selectedRanges()
-    if ranges.count == 1 { return ranges[0] }
-    if ranges.count > 1 { return NSRange(location: NSNotFound, length: 0) }
-    if snapshot?.selection.phase == .committed || snapshot?.following_tail == false {
-      return NSRange(location: NSNotFound, length: 0)
-    }
-    let caret = (snapshot?.cursor.row ?? 0) * accessible.columns + (snapshot?.cursor.col ?? 0)
-    return accessible.textRange(gridStart: caret, gridEnd: caret)
-  }
-  public override func accessibilitySelectedTextRanges() -> [NSValue]? {
-    guard let accessible else { return [] }
-    let ranges = accessible.selectedRanges()
-    if !ranges.isEmpty { return ranges.map { NSValue(range: $0) } }
-    let caret = accessibilitySelectedTextRange()
-    return caret.location == NSNotFound ? [] : [NSValue(range: caret)]
-  }
-  public override func setAccessibilitySelectedTextRange(_ range: NSRange) {
-    setAccessibilitySelectedTextRanges([NSValue(range: range)])
-  }
-  public override func setAccessibilitySelectedTextRanges(_ ranges: [NSValue]?) {
-    let ranges = ranges?.map(\.rangeValue) ?? []
-    if ranges.isEmpty || ranges.allSatisfy({ $0.length == 0 }) {
-      requestSelection(.clear)
-      return
-    }
-    guard let range = accessible?.presentedRange(for: ranges) else { return }
-    requestSelection(.range(start: range.start, end: range.end, mode: range.mode))
-  }
-  public override func accessibilitySelectedText() -> String? {
-    accessible?.selectedText()
-  }
-  public override func accessibilityString(for range: NSRange) -> String? { accessible?.string(in: range) }
-  public override func accessibilityChildren() -> [Any]? {
-    var children: [Any] = accessible?.linkElements(parent: self, activate: { [weak self] activation in
-      self?.activateLink(activation) ?? false
-    }) ?? []
-    if let selectionNotice { children.append(selectionNotice) }
-    if let linkTargetPreview { children.append(linkTargetPreview) }
-    if let accessibleHistory { children.append(accessibleHistory) }
-    return children
-  }
-  public override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-    [NSAccessibilityCustomAction(name: "Read output history", handler: { [weak self] in
-      self?.readAccessibleHistory(.latest) ?? false
-    })]
-  }
-  @discardableResult private func readAccessibleHistory(_ request: TerminalHistoryPageRequest) -> Bool {
-    session.accessibilityHistory(request) { [weak self] page in
-      guard let self else { return }
-      guard let page else {
-        NSAccessibility.post(element: self, notification: .announcementRequested,
-          userInfo: [.announcement: "History position expired. Read output history again.",
-                     .priority: NSAccessibilityPriorityLevel.medium.rawValue])
-        return
-      }
-      if let history = accessibleHistory { history.update(page) }
-      else {
-        accessibleHistory = AccessibleHistory(page: page, parent: self, navigate: { [weak self] request in
-          self?.readAccessibleHistory(request) ?? false
-        })
-      }
-      NSAccessibility.post(element: self, notification: .layoutChanged)
-      if let history = accessibleHistory { NSAccessibility.post(element: history, notification: .valueChanged) }
-      NSAccessibility.post(element: self, notification: .announcementRequested,
-        userInfo: [.announcement: "Output history ready, \(page.rows.count) rows. Navigate to Terminal output history.",
-                   .priority: NSAccessibilityPriorityLevel.medium.rawValue])
-    }
-  }
-  public override func accessibilityAttributedString(for range: NSRange) -> NSAttributedString? {
-    accessible?.attributedString(in: range, fontSize: fontPoints, fontFamily: configuration.fontFamily, parent: self, activate: { [weak self] activation in
-      self?.activateLink(activation) ?? false
-    })
-  }
-  public override func accessibilityStyleRange(for index: Int) -> NSRange {
-    accessible?.styleRange(for: index) ?? NSRange(location: NSNotFound, length: 0)
-  }
-  public override func accessibilityRange(for index: Int) -> NSRange {
-    accessible?.range(for: index) ?? NSRange(location: NSNotFound, length: 0)
-  }
-  public override func accessibilityRange(forLine line: Int) -> NSRange {
-    accessible?.range(forLine: line) ?? NSRange(location: NSNotFound, length: 0)
-  }
-  public override func accessibilityLine(for index: Int) -> Int { accessible?.line(for: index) ?? -1 }
-  public override func accessibilityInsertionPointLineNumber() -> Int {
-    accessibilityLine(for: accessibilitySelectedTextRange().location)
-  }
-  public override func accessibilityRange(for point: NSPoint) -> NSRange {
-    guard let window, let accessible else { return NSRange(location: NSNotFound, length: 0) }
-    let local = convert(
-      window.convertFromScreen(NSRect(origin: point, size: .zero)).origin, from: nil)
-    guard bounds.contains(local) else { return NSRange(location: NSNotFound, length: 0) }
-    let geometry = presentationGeometry
-    let row = geometry.row(at: local.y * scale)
-    guard row >= 0, row < (presentationSnapshot?.rows.count ?? 0) else {
-      return NSRange(location: NSNotFound, length: 0)
-    }
-    let col = max(0, min(accessible.columns - 1, geometry.column(at: local.x * scale)))
-    let index = row * accessible.columns + col
-    let offset = accessible.textRange(gridStart: index, gridEnd: index).location
-    return accessible.range(for: offset)
-  }
-  public override func accessibilityFrame(for range: NSRange) -> NSRect {
-    guard let window, let accessible else { return .zero }
-    var frame = NSRect.null
-    for span in accessible.spans(for: range) {
-      let width = range.length == 0 ? 1 : max(1, span.cells * cellWidth)
-      let pixels = presentationGeometry.rect(row: span.row, column: min(accessible.columns, span.column))
-      let rect = NSRect(x: pixels.minX / scale, y: pixels.minY / scale,
-        width: CGFloat(width) / scale, height: pixels.height / scale)
-      frame = frame.union(rect)
-    }
-    guard !frame.isNull else { return .zero }
-    frame = frame.intersection(bounds)
-    guard !frame.isNull else { return .zero }
-    return window.convertToScreen(convert(frame, to: nil))
-  }
-  public override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
-    if selector == NSSelectorFromString("setAccessibilityValue:")
-      || selector == NSSelectorFromString("setAccessibilitySelectedText:")
-    {
-      return false
-    }
-    return super.isAccessibilitySelectorAllowed(selector)
-  }
   public func apply(_ configuration: TerminalViewConfiguration) {
     self.configuration = configuration
     fontPoints = configuration.fontSize
@@ -434,111 +283,6 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
       session.input(key: 2, event: value ? 1 : 0)
       redraw()
     }
-  }
-  public override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    if let tracking { removeTrackingArea(tracking) }
-    let area = NSTrackingArea(
-      rect: .zero,
-      options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self,
-      userInfo: nil)
-    addTrackingArea(area)
-    tracking = area
-  }
-  public override func mouseMoved(with event: NSEvent) {
-    updateLinkHover(locationInWindow: event.locationInWindow, modifiers: event.modifierFlags)
-    if !event.modifierFlags.contains(.command), snapshot?.modes.mouse == 1003 {
-      _ = reportMouse(event, button: 35, release: false)
-    }
-  }
-  public override func mouseEntered(with event: NSEvent) {
-    updateLinkHover(locationInWindow: event.locationInWindow, modifiers: event.modifierFlags)
-  }
-  public override func mouseExited(with event: NSEvent) {
-    if hoveredLink != nil {
-      hoveredLink = nil
-      updateLinkTargetPreview()
-      redraw()
-    }
-  }
-  /// False where an ancestor takes the press instead, such as the grab area
-  /// of a split divider that reaches into this view. The cursor there is the
-  /// ancestor's to choose.
-  private func ownsPointer(locationInWindow: NSPoint) -> Bool {
-    guard let window, let root = window.contentView?.superview ?? window.contentView else { return false }
-    let point = root.superview.map { $0.convert(locationInWindow, from: nil) } ?? locationInWindow
-    guard let hit = root.hitTest(point) else { return false }
-    return hit === self || hit.isDescendant(of: self)
-  }
-  public override func cursorUpdate(with event: NSEvent) {
-    guard ownsPointer(locationInWindow: event.locationInWindow) else { return }
-    // Cursor invalidation must not turn into a synthetic pointer/key transition.
-    // Mouse, modifier and snapshot events maintain the current hover target.
-    (hoveredLink == nil ? NSCursor.iBeam : NSCursor.pointingHand).set()
-  }
-  public override func resetCursorRects() { addCursorRect(bounds, cursor: .iBeam) }
-
-  private func linkOccurrence(locationInWindow: NSPoint) -> VisibleLinkProjection.Occurrence? {
-    guard let snapshot, snapshot.cols > 0, !snapshot.rows.isEmpty else { return nil }
-    let point = convert(locationInWindow, from: nil)
-    let geometry = presentationGeometry
-    let viewportY = point.y * scale - geometry.inset
-    guard viewportY >= 0,
-      viewportY < CGFloat(snapshot.rows.count) * geometry.cellHeight + CGFloat(presentationOverscanPixels)
-    else { return nil }
-    let column = geometry.column(at: point.x * scale)
-    let row = geometry.row(at: point.y * scale)
-    guard column >= 0, column < snapshot.cols,
-      row >= 0, row < (presentationSnapshot?.rows.count ?? snapshot.rows.count) else { return nil }
-    return accessible?.occurrence(atGrid: row * snapshot.cols + column)
-  }
-  /// The only UI boundary that opens links. Session first validates the
-  /// immutable presentation proof on its owner queue; this view never
-  /// reinterprets grid cells, labels, or a newer snapshot.
-  private func activateLink(_ activation: VisibleLinkProjection.Activation) -> Bool {
-    let admitted = session.activateLink(activation) { [weak self] result in
-      switch result {
-      case .success(let target):
-        self?.open(target)
-      case .failure(let failure):
-        self?.showSelectionNotice(failure)
-      }
-    }
-    if !admitted { showSelectionNotice(.busy) }
-    return admitted
-  }
-  private func updateLinkHoverForCurrentPointer(modifiers: NSEvent.ModifierFlags) {
-    guard let window else {
-      hoveredLink = nil
-      updateLinkTargetPreview()
-      return
-    }
-    updateLinkHover(locationInWindow: window.mouseLocationOutsideOfEventStream, modifiers: modifiers)
-  }
-  private func updateLinkHover(locationInWindow: NSPoint, modifiers: NSEvent.ModifierFlags) {
-    let point = convert(locationInWindow, from: nil)
-    let active = window?.isKeyWindow == true && bounds.contains(point)
-      && ownsPointer(locationInWindow: locationInWindow)
-    let value = active && modifiers.contains(.command)
-      ? linkOccurrence(locationInWindow: locationInWindow) : nil
-    if hoveredLink != value { hoveredLink = value; redraw() }
-    updateLinkTargetPreview(pointer: point)
-    if active { (value == nil ? NSCursor.iBeam : NSCursor.pointingHand).set() }
-  }
-  private func updateLinkTargetPreview(pointer: NSPoint? = nil) {
-    guard let target = hoveredLink?.target else {
-      linkTargetPreview?.removeFromSuperview()
-      linkTargetPreview = nil
-      return
-    }
-    let preview = linkTargetPreview ?? LinkTargetPreview(frame: .zero)
-    if linkTargetPreview == nil {
-      linkTargetPreview = preview
-      addSubview(preview)
-    }
-    preview.show(target, colors: TerminalChromeColors(configuration.session.colors))
-    let location = pointer ?? window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) } ?? .zero
-    preview.position(in: bounds, pointer: location)
   }
   public override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
@@ -584,8 +328,8 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     redraw()
     return true
   }
-  private var insetPixels: Int { Int((min(200, max(0, configuration.contentInset)) * scale).rounded()) }
-  private var scale: CGFloat { window?.backingScaleFactor ?? 2 }
+  var insetPixels: Int { Int((min(200, max(0, configuration.contentInset)) * scale).rounded()) }
+  var scale: CGFloat { window?.backingScaleFactor ?? 2 }
   /// Grid sizing is also needed before the first AppKit layout pass, when the
   /// canvas still has a zero frame. Keep font metrics independent of bounds so
   /// a requested startup grid does not use the seed cell dimensions.
@@ -634,7 +378,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     inputContext?.invalidateCharacterCoordinates()
     redraw()
   }
-  private func showSelectionNotice(_ failure: TerminalSelectionFailure) {
+  func showSelectionNotice(_ failure: TerminalSelectionFailure) {
     guard window != nil else { return }
     let message: String
     switch failure {
@@ -677,7 +421,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     notice.frame = NSRect(x: max(8, bounds.width - width - 8), y: 8,
       width: width, height: max(20, notice.frame.height))
   }
-  @discardableResult private func requestSelection(_ action: TerminalSelectionAction) -> Bool {
+  @discardableResult func requestSelection(_ action: TerminalSelectionAction) -> Bool {
     let admitted = session.selection(action)
     if !admitted { showSelectionNotice(.busy) }
     return admitted
@@ -691,7 +435,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     super.viewDidUnhide()
     redraw()
   }
-  private func redraw() {
+  func redraw() {
     let selected = snapshot.map {
       AccessibleSelectionKey(
         selection: $0.selection,
@@ -737,370 +481,13 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
         preedit: preeditPresentation))
     }
   }
-  @discardableResult private func send(
+  @discardableResult func send(
     _ text: String = "", key: UInt32 = 0, mods: UInt32 = 0, event: UInt32 = 0
   ) -> Bool {
     let accepted = session.input(text, key: key, modifiers: mods, event: event)
     redraw()
     return accepted
   }
-  private func physicalEvent(_ mapped: NativeKeyMap.KeyEvent, event: UInt32) -> TerminalKeyEvent {
-    TerminalKeyEvent(
-      text: mapped.text, logical: mapped.logical, shifted: mapped.shifted,
-      baseLayout: mapped.baseLayout, legacyText: mapped.legacyText, key: mapped.key,
-      modifiers: mapped.modifiers, event: event)
-  }
-  @discardableResult private func sendKey(_ mapped: NativeKeyMap.KeyEvent, event: UInt32) -> Bool {
-    let input = physicalEvent(mapped, event: event)
-    let accepted = session.input(input)
-    redraw()
-    return accepted
-  }
-  // Scripted text is a committed text operation, not a synthetic key event.
-  // Composition remains attached to the original pane. Session owns selection
-  // transitions for accepted semantic input.
-  @discardableResult package func submitAutomationText(_ text: String) -> Bool {
-    let accepted = send(text)
-    if accepted { cancelComposition() }
-    return accepted
-  }
-  private func modifiers(_ flags: NSEvent.ModifierFlags) -> UInt32 {
-    NativeKeyMap.modifiers(flags)
-  }
-  public override func keyDown(with event: NSEvent) {
-    originatingKey = event
-    defer { originatingKey = nil }
-    if hasMarkedText() {
-      interpretKeyEvents([event])
-      return
-    }
-    switch NativeKeyMap.route(event, optionSendsEscape: NativeKeyMap.optionSendsEscape(event.modifierFlags, configuration: configuration)) {
-    case .shortcut(let text):
-      _ = session.shortcut(text)
-      redraw()
-    case .encoded(let mapped):
-      if sendKey(mapped, event: event.isARepeat ? 1 : 0) {
-        terminalKeys[event.keyCode] = DeliveredKey(
-          key: mapped.key, text: mapped.text, logical: mapped.logical, shifted: mapped.shifted,
-          baseLayout: mapped.baseLayout, legacyText: mapped.legacyText, consumedModifiers: 0)
-      }
-    case .inputMethod:
-      interpretKeyEvents([event])
-    }
-  }
-  /// ⌘Z, ⇧⌘Z and ⌘X belong to the Edit menu's text items, which would take
-  /// them even while disabled. Typed into the terminal they go to its program.
-  public override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    guard window?.firstResponder === self, TerminalEditMenu.isTextOnlyKey(event) else {
-      return super.performKeyEquivalent(with: event)
-    }
-    keyDown(with: event)
-    return true
-  }
-  public override func keyUp(with event: NSEvent) {
-    guard let delivered = terminalKeys.removeValue(forKey: event.keyCode) else { return }
-    session.input(TerminalKeyEvent(
-      text: delivered.text, logical: delivered.logical, shifted: delivered.shifted,
-      baseLayout: delivered.baseLayout, legacyText: delivered.legacyText, key: delivered.key,
-      modifiers: modifiers(event.modifierFlags) & ~delivered.consumedModifiers, event: 2))
-  }
-  public override func flagsChanged(with event: NSEvent) {
-    updateLinkHoverForCurrentPointer(modifiers: event.modifierFlags)
-    guard let modifier = NativeKeyMap.modifierEvent(event) else { return }
-    guard let resolved = modifierState.resolve(modifier) else { return }
-    _ = sendKey(resolved.event, event: resolved.release ? 2 : 0)
-  }
-  private func releaseOwnedKeys() {
-    let flags = modifiers(NSEvent.modifierFlags)
-    for delivered in terminalKeys.values {
-      session.input(TerminalKeyEvent(
-        text: delivered.text, logical: delivered.logical, shifted: delivered.shifted,
-        baseLayout: delivered.baseLayout, legacyText: delivered.legacyText, key: delivered.key,
-        modifiers: flags & ~delivered.consumedModifiers, event: 2))
-    }
-    terminalKeys.removeAll()
-    for release in modifierState.releaseAll(modifiers: flags) {
-      session.input(TerminalKeyEvent(
-        text: "", logical: "", shifted: "", baseLayout: "", legacyText: "", key: release.key,
-        modifiers: release.modifiers, event: 2))
-    }
-  }
-  public func insertText(_ string: Any, replacementRange: NSRange) {
-    guard !cancellingComposition else { return }
-    let inserted = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
-    guard let text = composition.committing(inserted, replacement: replacementRange) else { return }
-    let composing = hasMarkedText()
-    composition.clear()
-    if !composing, text.unicodeScalars.count == 1, let event = originatingKey {
-      let consumed: UInt32 =
-        !NativeKeyMap.optionSendsEscape(event.modifierFlags, configuration: configuration) && event.modifierFlags.contains(.option)
-        ? 2 : 0
-      let mods = modifiers(event.modifierFlags) & ~consumed
-      let mapped = NativeKeyMap.textEvent(event, text: text, modifiers: mods)
-      if sendKey(mapped, event: event.isARepeat ? 1 : 0) {
-        terminalKeys[event.keyCode] = DeliveredKey(
-          key: mapped.key, text: mapped.text, logical: mapped.logical, shifted: mapped.shifted,
-          baseLayout: mapped.baseLayout, legacyText: mapped.legacyText, consumedModifiers: consumed)
-      }
-    } else {
-      send(text)
-    }
-    inputContext?.invalidateCharacterCoordinates()
-  }
-  public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
-    guard !cancellingComposition else { return }
-    let text = (string as? NSAttributedString) ?? NSAttributedString(string: (string as? String) ?? "")
-    guard composition.update(text, selection: selectedRange, replacement: replacementRange) else { return }
-    inputContext?.invalidateCharacterCoordinates()
-    redraw()
-  }
-  public func unmarkText() {
-    let text = composition.text.string
-    composition.clear()
-    if !cancellingComposition && !text.isEmpty { send(text) }
-    redraw()
-  }
-  private func cancelComposition() {
-    guard !cancellingComposition else { return }
-    cancellingComposition = true
-    composition.clear()
-    inputContext?.discardMarkedText()
-    cancellingComposition = false
-    inputContext?.invalidateCharacterCoordinates()
-    redraw()
-  }
-  var preeditPresentation: PreeditPresentation? {
-    guard hasMarkedText(), let snapshot else { return nil }
-    if let cache = preeditCache, cache.revision == composition.revision,
-      cache.columns == snapshot.cols, cache.rows == snapshot.rows.count,
-      cache.row == snapshot.cursor.row, cache.column == snapshot.cursor.col { return cache.value }
-    let value = PreeditPresentation(text: composition.text, selection: composition.selection,
-      columns: snapshot.cols, rows: snapshot.rows.count,
-      cursorRow: snapshot.cursor.row, cursorColumn: snapshot.cursor.col)
-    preeditCache = (composition.revision, snapshot.cols, snapshot.rows.count,
-      snapshot.cursor.row, snapshot.cursor.col, value)
-    return value
-  }
-  public func hasMarkedText() -> Bool { composition.hasText }
-  public func markedRange() -> NSRange {
-    hasMarkedText()
-      ? NSRange(location: 0, length: composition.text.length) : NSRange(location: NSNotFound, length: 0)
-  }
-  public func selectedRange() -> NSRange { composition.selection }
-  public func validAttributesForMarkedText() -> [NSAttributedString.Key] {
-    [.underlineStyle, .markedClauseSegment]
-  }
-  public func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?)
-    -> NSAttributedString?
-  {
-    actualRange?.pointee = NSRange(location: NSNotFound, length: 0)
-    guard hasMarkedText(), range.location != NSNotFound, range.location >= 0,
-      range.length >= 0, range.location <= composition.text.length else { return nil }
-    let r = NSRange(location: range.location, length: min(range.length, composition.text.length - range.location))
-    actualRange?.pointee = r
-    return composition.text.attributedSubstring(from: r)
-  }
-  public func characterIndex(for point: NSPoint) -> Int {
-    guard let window, let preedit = preeditPresentation else { return NSNotFound }
-    let local = convert(window.convertFromScreen(NSRect(origin: point, size: .zero)).origin, from: nil)
-    guard bounds.contains(local) else { return NSNotFound }
-    let row = presentationGeometry.row(at: local.y * scale)
-    return preedit.characterIndex(row: row,
-      column: Double((local.x * scale - CGFloat(insetPixels)) / CGFloat(cellWidth)))
-  }
-  public func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
-    actualRange?.pointee = NSRange(location: NSNotFound, length: 0)
-    let cursor = snapshot?.cursor
-    let segment = preeditPresentation?.firstSegment(for: range)
-    guard !hasMarkedText() || segment != nil else { return .zero }
-    guard hasMarkedText() || range == NSRange(location: 0, length: 0) else { return .zero }
-    actualRange?.pointee = segment?.range ?? NSRange(location: 0, length: 0)
-    let pixels = presentationGeometry.rect(row: segment?.row ?? cursor?.row ?? 0,
-      column: segment?.column ?? cursor?.col ?? 0, cells: max(1, segment?.cells ?? 1))
-    let rect = NSRect(x: pixels.minX / scale, y: pixels.minY / scale,
-      width: pixels.width / scale, height: pixels.height / scale)
-    return window?.convertToScreen(convert(rect, to: nil)) ?? .zero
-  }
-  public override func doCommand(by selector: Selector) {
-    switch NSStringFromSelector(selector) {
-    case "insertNewline:": send(key: 22)
-    case "insertTab:": send(key: 21)
-    case "deleteBackward:": send(key: 20)
-    case "moveLeft:": send(key: 13)
-    case "moveRight:": send(key: 12)
-    case "moveUp:": send(key: 10)
-    case "moveDown:": send(key: 11)
-    case "cancelOperation:":
-      cancelComposition()
-      send(key: 23)
-    default: break
-    }
-  }
-  private func cellIndex(_ event: NSEvent) -> Int {
-    guard let value = snapshot else { return 0 }
-    let p = convert(event.locationInWindow, from: nil)
-    let geometry = presentationGeometry
-    let row = max(0, min(value.rows.count - 1, geometry.row(at: p.y * scale)))
-    let col = max(0, min(value.cols - 1, geometry.column(at: p.x * scale)))
-    return row * value.cols + col
-  }
-  private func selectionHit(_ event: NSEvent) -> TerminalSelectionHit? {
-    guard let value = presentationSnapshot, value.cols > 0, !value.rows.isEmpty else { return nil }
-    let point = convert(event.locationInWindow, from: nil)
-    let geometry = presentationGeometry
-    let row = max(0, min(value.rows.count - 1, geometry.row(at: point.y * scale)))
-    let boundary = max(0, min(value.cols, geometry.column(at: point.x * scale)))
-    return value.selectionHit(row: row, boundary: boundary)
-  }
-  public override func mouseDown(with event: NSEvent) {
-    compositionMousePress = false
-    localLinkPress = false
-    dragging = false
-    window?.makeFirstResponder(self)
-    activatingPress = activatingClick == event.eventNumber
-    activatingClick = nil
-    // Neither select nor report the activating click to the terminal program.
-    if activatingPress { return }
-    if hasMarkedText() {
-      // The input source gets first refusal for clause/caret clicks.
-      if inputContext?.handleEvent(event) == true { compositionMousePress = true; return }
-      cancelComposition()
-    }
-    if event.clickCount == 1, event.modifierFlags.contains(.command),
-      let occurrence = linkOccurrence(locationInWindow: event.locationInWindow) {
-      // Resolve against the displayed generation at the user gesture; a
-      // previously hovered or cached target never drives activation.
-      dragging = false
-      localLinkPress = true
-      guard let activation = occurrence.activation else {
-        showSelectionNotice(.staleTarget)
-        return
-      }
-      _ = activateLink(activation)
-      return
-    }
-    if reportMouse(event, button: 0, release: false) { return }
-    guard let hit = selectionHit(event) else { return }
-    let granularity: TerminalSelectionGranularity = event.modifierFlags.contains(.option)
-      ? .rectangular : event.clickCount >= 3 ? .line : event.clickCount == 2 ? .word : .character
-    dragging = requestSelection(.begin(hit, granularity: granularity))
-  }
-  public override func mouseDragged(with event: NSEvent) {
-    if compositionMousePress { _ = inputContext?.handleEvent(event); return }
-    if localLinkPress || activatingPress { return }
-    if dragging {
-      if let hit = selectionHit(event) { requestSelection(.extend(hit)) }
-    } else { _ = reportMouse(event, button: 32, release: false) }
-  }
-  public override func mouseUp(with event: NSEvent) {
-    if compositionMousePress {
-      compositionMousePress = false
-      _ = inputContext?.handleEvent(event)
-      return
-    }
-    if activatingPress { activatingPress = false; return }
-    if localLinkPress { localLinkPress = false; return }
-    if dragging {
-      dragging = false
-      requestSelection(.commit)
-    } else { _ = reportMouse(event, button: 0, release: true) }
-  }
-  /// The context menu as the host has left it.
-  func contextMenu() -> NSMenu {
-    let menu = NSMenu()
-    menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "")
-    menu.addItem(withTitle: "Paste", action: #selector(paste(_:)), keyEquivalent: "")
-    menu.addItem(.separator())
-    menu.addItem(withTitle: "Previous Command", action: #selector(previousCommand(_:)), keyEquivalent: "")
-    menu.addItem(withTitle: "Next Command", action: #selector(nextCommand(_:)), keyEquivalent: "")
-    onContextMenu?(menu)
-    return menu
-  }
-  @objc public func previousCommand(_ sender: Any?) { session.navigateCommand(older: true) }
-  @objc public func nextCommand(_ sender: Any?) { session.navigateCommand(older: false) }
-  /// Hands a validated link to the host, or opens it. Returns whether the
-  /// view opened it itself.
-  @discardableResult func open(_ target: URL) -> Bool {
-    if onOpenLink?(target) == true { return false }
-    NSWorkspace.shared.open(target)
-    return true
-  }
-  public override func rightMouseDown(with event: NSEvent) {
-    if !reportMouse(event, button: 2, release: false) {
-      NSMenu.popUpContextMenu(contextMenu(), with: event, for: self)
-    }
-  }
-  public override func rightMouseUp(with event: NSEvent) {
-    _ = reportMouse(event, button: 2, release: true)
-  }
-  public override func rightMouseDragged(with event: NSEvent) {
-    _ = reportMouse(event, button: 34, release: false)
-  }
-  public override func otherMouseDown(with event: NSEvent) {
-    if event.buttonNumber == 2 { _ = reportMouse(event, button: 1, release: false) }
-  }
-  public override func otherMouseUp(with event: NSEvent) {
-    if event.buttonNumber == 2 { _ = reportMouse(event, button: 1, release: true) }
-  }
-  public override func otherMouseDragged(with event: NSEvent) {
-    if event.buttonNumber == 2 { _ = reportMouse(event, button: 33, release: false) }
-  }
-  private func reportMouse(_ event: NSEvent, button: Int, release: Bool) -> Bool {
-    guard let value = snapshot, value.modes.mouse != 0, !event.modifierFlags.contains(.shift) else {
-      return false
-    }
-    let index = cellIndex(event)
-    let x = index % value.cols + 1
-    let y = index / value.cols + 1
-    if button & 32 != 0 && value.modes.mouse < 1002 { return true }
-    if release && value.modes.mouse == 9 { return true }
-    let modifier =
-      (event.modifierFlags.contains(.option) ? 8 : 0)
-      + (event.modifierFlags.contains(.control) ? 16 : 0)
-    let point = convert(event.locationInWindow, from: nil)
-    let pixels = NativeMouseCoordinates.position(point, scale: scale, inset: insetPixels,
-      width: value.cols * cellWidth, height: value.rows.count * cellHeight,
-      yOffset: presentationOffsetPixels)
-    let encoding = value.modes.mouse_encoding ?? (value.modes.sgr_mouse ? 1006 : 0)
-    session.rawInput(TerminalMouseEncoder.encode(button: button, release: release, modifiers: modifier,
-      column: x, row: y, pixelX: pixels.x, pixelY: pixels.y, encoding: encoding, x10: value.modes.mouse == 9))
-    return true
-  }
-  public override func scrollWheel(with event: NSEvent) {
-    guard let value = snapshot else { return }
-    if event.hasPreciseScrollingDeltas, !value.alternate, value.rows.count < 4096,
-      value.modes.mouse == 0 || event.modifierFlags.contains(.shift) {
-      let before = viewportPresentation.position
-      let lines = viewportPresentation.scroll(delta: event.scrollingDeltaY,
-        lineHeight: CGFloat(cellHeight) / scale, maximum: value.history_rows)
-      if lines != 0 {
-        viewportPresentation.awaitScroll(now: CACurrentMediaTime())
-        session.scroll(lines)
-      } else if viewportPresentation.position != before {
-        // A scroll held at either end changes nothing to present.
-        accessibleCache = nil
-        updateLinkHoverForCurrentPointer(modifiers: event.modifierFlags)
-        redraw()
-      }
-      return
-    }
-    // Line scrolling drops a fractional position; without one there is nothing to redo.
-    if viewportPresentation.fraction != 0 || viewportPresentation.pending != nil {
-      viewportPresentation.reset(offset: value.scroll_offset)
-      accessibleCache = nil
-      redraw()
-    }
-    let lines = scrollAccumulator.lines(for: event, lineHeight: CGFloat(cellHeight) / scale)
-    guard lines != 0 else { return }
-    if value.modes.mouse != 0 && !event.modifierFlags.contains(.shift) {
-      for _ in 0..<abs(lines) {
-        _ = reportMouse(event, button: lines > 0 ? 64 : 65, release: false)
-      }
-    } else {
-      session.scroll(lines)
-    }
-  }
-  /// Whether text is selected.
   public var hasSelection: Bool { snapshot.map { $0.selection.phase != .none } ?? false }
   /// The selected text, as Copy would put it on the pasteboard. Gives nil
   /// when nothing is selected or the selection changed before it was read.

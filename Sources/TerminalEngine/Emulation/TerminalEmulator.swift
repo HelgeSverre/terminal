@@ -75,7 +75,7 @@ package final class TerminalEmulator {
   var alternate: TerminalScreen { get { document.alternate } set { document.alternate = newValue } }
   @exclusivity(unchecked) var usingAlternate = false
   var history: TerminalHistory { document.history }
-  @exclusivity(unchecked) private var historyLimit = 50_000
+  @exclusivity(unchecked) var historyLimit = 50_000
   @exclusivity(unchecked) private var historyByteLimit = 64 * 1024 * 1024
   @exclusivity(unchecked) var viewOffset = 0
   // Nil means follow-tail. A retained row identity keeps a viewport stable as
@@ -100,7 +100,7 @@ package final class TerminalEmulator {
   @exclusivity(unchecked) var syncDeadline: UInt64?
   @exclusivity(unchecked) var clock: UInt64 = 0
   @exclusivity(unchecked) var parser = VTParserState.ground
-  @exclusivity(unchecked) private var utf8 = TerminalText.UTF8Decoder()
+  @exclusivity(unchecked) var utf8 = TerminalText.UTF8Decoder()
   @exclusivity(unchecked) var sequenceBytes: [UInt8] = []
   private static let osc52Prefix: [UInt8] = Array("52;c;".utf8)
   private static let oscFilePrefix: [UInt8] = Array("1337;File=".utf8)
@@ -158,13 +158,13 @@ package final class TerminalEmulator {
   @exclusivity(unchecked) var graphemeClustering = true
   @exclusivity(unchecked) private var hostGraphemeClustering = true
   /// BEL characters since the host last asked.
-  @exclusivity(unchecked) private var bells: UInt32 = 0
+  @exclusivity(unchecked) var bells: UInt32 = 0
   package func takeBells() -> UInt32 { defer { bells = 0 }; return bells }
   @exclusivity(unchecked) var geometryEpoch: UInt64 = 1
   // TerminalDocument deliberately restarts row IDs after a hard reset. Keep a
   // monotonic identity generation so a pending search cannot mistake a fresh
   // post-RIS row for an old (id, revision) pair.
-  @exclusivity(unchecked) private var searchGeneration: UInt64 = 1
+  @exclusivity(unchecked) var searchGeneration: UInt64 = 1
   @exclusivity(unchecked) var documentEpoch: UInt64 = 1
   @exclusivity(unchecked) var historyEpoch: UInt64 = 1
   @exclusivity(unchecked) var screenEpoch: UInt64 = 1
@@ -902,7 +902,7 @@ package final class TerminalEmulator {
     forgetLastPrinted()
     changed()
   }
-  private func put(_ scalar: Unicode.Scalar) {
+  func put(_ scalar: Unicode.Scalar) {
     guard let effect = document.print(
       scalar, usingAlternate: usingAlternate,
       leftRightMargins: leftRightMargins, autoWrap: autoWrap, insertMode: insertMode,
@@ -931,12 +931,12 @@ package final class TerminalEmulator {
     graphics.scrollRectangle(alternate: usingAlternate, rows: s.rows.map(\.id), top: s.topMargin, bottom: s.bottomMargin,
       left: margins.left, right: margins.right, amount: count, up: true)
   }
-  private func lineFeed() {
+  func lineFeed() {
     resetClusterBoundary()
     index(reverse: false)
     if newlineMode { carriageReturn() }
   }
-  private func carriageReturn() { document.carriageReturn(usingAlternate: usingAlternate, leftRightMargins: leftRightMargins); changed() }
+  func carriageReturn() { document.carriageReturn(usingAlternate: usingAlternate, leftRightMargins: leftRightMargins); changed() }
   private func backspace() {
     resetClusterBoundary()
     var s = screen
@@ -1237,7 +1237,7 @@ package final class TerminalEmulator {
     } else if !older { followTail() }
   }
   package func followTail() { guard !usingAlternate else { return }; viewAnchor = nil; viewOffset = 0; viewportWasClamped = false; changed(document: false, screen: false) }
-  private func setViewOffset(_ offset: Int) {
+  func setViewOffset(_ offset: Int) {
     let bounded = min(history.count, max(0, offset)); viewOffset = bounded
     viewAnchor = bounded > 0 ? history[history.count - bounded].id : nil; viewportWasClamped = false
   }
@@ -1439,377 +1439,4 @@ package final class TerminalEmulator {
   }
   package func historyBytes() -> UInt64 { document.history.byteCount }
   package func imageRGBA(id: UInt32, generation: UInt64) -> Data? { graphics.imageRGBA(id: id, generation: generation) }
-  private func searchKind(_ kind: UInt8) -> TerminalSearchCellKind {
-    switch kind {
-    case 0: return .empty
-    case 1: return .lead1
-    case 2: return .lead2
-    case 3: return .continuation
-    default: return .wrapSpacer
-    }
-  }
-  /// At most 64 rows, 32,768 cells and 65,536 UTF-16 units per owner turn.
-  /// Lookup uses the history row index; no full history array is constructed.
-  package func accessibilityHistoryPage(_ request: TerminalHistoryPageRequest) -> TerminalHistoryPage? {
-    let historyCount = usingAlternate ? 0 : history.count
-    let screenRows = usingAlternate ? alternate.rows : primary.rows
-    let total = historyCount + screenRows.count
-    func index(_ cursor: TerminalHistoryCursor) -> Int? {
-      guard cursor.document == selectionDocumentGeneration, cursor.alternate == usingAlternate else { return nil }
-      if !usingAlternate, let index = history.index(ofRowID: cursor.row) { return index }
-      return screenRows.firstIndex(where: { $0.id == cursor.row }).map { historyCount + $0 }
-    }
-    let backwards: Bool, start: Int
-    switch request {
-    case .latest: backwards = true; start = total - 1
-    case .older(let cursor):
-      guard let anchor = index(cursor) else { return nil }
-      backwards = true; start = anchor - 1
-    case .newer(let cursor):
-      guard let anchor = index(cursor) else { return nil }
-      backwards = false; start = anchor + 1
-    }
-    var position = start, cellCount = 0, textCount = 0
-    var result: [(Int, TerminalHistoryPage.Row)] = []
-    while (0..<total).contains(position), result.count < 64 {
-      let row = position < historyCount ? history[position] : screenRows[position - historyCount]
-      guard cellCount + row.count <= 32_768, textCount < 65_472 else { break }
-      var text = "", pendingSpaces = 0, rowTextCount = 0, truncated = false
-      for cell in row.cells {
-        if cell.kind == 3 || cell.kind == 4 { continue }
-        if cell.kind == 0 { pendingSpaces += 1; continue }
-        let remaining = 65_472 - textCount - rowTextCount
-        guard remaining > pendingSpaces else { truncated = true; break }
-        text += String(repeating: " ", count: pendingSpaces)
-        rowTextCount += pendingSpaces
-        pendingSpaces = 0
-        let room = 65_472 - textCount - rowTextCount
-        let units = Array(cell.text.utf16.prefix(room + 1))
-        let clipped = units.count > room
-        let admitted = units.prefix(room)
-        let safe = admitted.last.map { (0xD800...0xDBFF).contains($0) } == true ? admitted.dropLast() : admitted
-        text += String(decoding: safe, as: UTF16.self)
-        rowTextCount += safe.count
-        if clipped { truncated = true; break }
-      }
-      let cursor = TerminalHistoryCursor(document: selectionDocumentGeneration, alternate: usingAlternate, row: row.id)
-      result.append((position, TerminalHistoryPage.Row(cursor: cursor, text: text, truncated: truncated)))
-      cellCount += row.count
-      textCount += rowTextCount + 1
-      position += backwards ? -1 : 1
-    }
-    if backwards { result.reverse() }
-    return TerminalHistoryPage(rows: result.map(\.1), hasOlder: (result.first?.0 ?? 0) > 0,
-      hasNewer: (result.last?.0 ?? total - 1) < total - 1)
-  }
-  private func searchProjection(_ row: TerminalRow) -> TerminalSearchRow {
-    // This conversion happens for one owner-admitted row only. In particular,
-    // starting a search does not turn all retained scrollback into String
-    // cells, and the worker retains just its current immutable page.
-    TerminalSearchRow(
-      id: row.id, revision: row.revision,
-      cells: row.cells.map { cell in
-        TerminalSearchCell(cell.text, searchKind(cell.kind), hasBackground: cell.style.background != 0)
-      }, softWrapsToNext: row.softWrapped)
-  }
-  /// Resolves a captured search coordinate without materializing rich search
-  /// cells. The source closures all route through this one ownership boundary.
-  private func capturedSearchRow(_ index: Int, alternateMode: Bool, historyCount: Int) -> TerminalRow? {
-    guard usingAlternate == alternateMode else { return nil }
-    if alternateMode { return alternate.rows.indices.contains(index) ? alternate.rows[index] : nil }
-    if index < historyCount { return history.indices.contains(index) ? history[index] : nil }
-    let primaryIndex = index - historyCount
-    return primary.rows.indices.contains(primaryIndex) ? primary.rows[primaryIndex] : nil
-  }
-  private func capturedSearchSoftNextID(_ index: Int, alternateMode: Bool, historyCount: Int) -> UInt64? {
-    guard let row = capturedSearchRow(index, alternateMode: alternateMode, historyCount: historyCount),
-          row.softWrapped else { return nil }
-    return capturedSearchRow(index + 1, alternateMode: alternateMode, historyCount: historyCount)?.id
-  }
-  func searchSource() -> TerminalSearchSource {
-    let alternateMode = usingAlternate
-    let historyCount = history.count
-    let rowCount = alternateMode ? alternate.rows.count : historyCount + primary.rows.count
-    // Printing and scrollback admission advance the renderer publication
-    // counters. Search instead follows captured row identities and verifies
-    // row proofs at acceptance: later output must not make it chase rows, and
-    // eviction/mutation still fails lookup/proof. Geometry/alternate changes
-    // remain structural stamp boundaries.
-    let stamp = TerminalSearchStamp(document: searchGeneration, history: 0,
-                                 geometry: geometryEpoch, screen: 0,
-                                 alternate: alternateMode)
-    return TerminalSearchSource(
-      stamp: stamp, rowCount: rowCount,
-      rowAt: { [unowned self] index in
-        guard let row = self.capturedSearchRow(index, alternateMode: alternateMode, historyCount: historyCount) else { return nil }
-        return self.searchProjection(row)
-      },
-      rowIDAt: { [unowned self] index in
-        self.capturedSearchRow(index, alternateMode: alternateMode, historyCount: historyCount)?.id
-      },
-      proofAt: { [unowned self] index in
-        guard let row = self.capturedSearchRow(index, alternateMode: alternateMode, historyCount: historyCount) else { return nil }
-        return TerminalSearchProof(id: row.id, revision: row.revision,
-                                softNextID: self.capturedSearchSoftNextID(index, alternateMode: alternateMode, historyCount: historyCount))
-      },
-      softNextIDAt: { [unowned self] index in
-        self.capturedSearchSoftNextID(index, alternateMode: alternateMode, historyCount: historyCount)
-      },
-      retainedBytesAt: { [unowned self] index in
-        let row = self.capturedSearchRow(index, alternateMode: alternateMode, historyCount: historyCount)
-        guard let row else { return nil }
-        return row.retainedStorageCost > UInt64(Int.max) ? Int.max : Int(row.retainedStorageCost)
-      })
-  }
-  package func createSearch(_ query: String, options: TerminalSearchOptions = .init()) -> TerminalSearchToken? {
-    searchHits = nil
-    return try? TerminalSearchToken(TerminalSearchTask(query: query, source: searchSource(), options: options))
-  }
-  private func searchStatus(_ status: TerminalSearchStatus) -> UInt32 {
-    switch status {
-    case .working: return 0
-    case .needsPage: return 1
-    case .complete: return 2
-    case .changed, .cancelled: return 3
-    case .resourceLimit: return 4
-    }
-  }
-  package func fillSearch(_ token: TerminalSearchToken) -> UInt32 {
-    searchStatus(token.task.fill(from: searchSource()))
-  }
-  package static func stepSearch(_ token: TerminalSearchToken) -> UInt32 {
-    // No core/document access: Session explicitly migrates this token to its
-    // utility worker before calling this function.
-    switch token.task.step() {
-    case .working: return 0
-    case .needsPage: return 1
-    case .complete: return 2
-    case .changed, .cancelled: return 3
-    case .resourceLimit: return 4
-    }
-  }
-  package func acceptSearch(_ token: TerminalSearchToken) -> UInt32 {
-    let source = searchSource()
-    switch token.task.accept(in: source) {
-    case .found(let matches, let capped):
-      var byRow: [UInt64: [(match: Int, span: Int)]] = [:]
-      for (matchIndex, match) in matches.enumerated() {
-        for (spanIndex, resolved) in match.spans.enumerated() where resolved.span.start < resolved.span.end {
-          byRow[resolved.span.proof.id, default: []].append((matchIndex, spanIndex))
-        }
-      }
-      // The newest match is the first stop; navigation then walks to older output.
-      searchHits = SearchHits(stamp: source.stamp, matches: matches, current: matches.count - 1,
-                              capped: capped, byRow: byRow)
-      revealSearchMatch(matches[matches.count - 1])
-      return 5
-    case .missing: return 2
-    case .working: return 0
-    case .needsPage: return 1
-    case .changed, .cancelled: return 3
-    case .resourceLimit: return 4
-    }
-  }
-  /// Centers the match. A find bar docked over the first rows would cover a
-  /// match pinned to the top of the viewport.
-  private func revealSearchMatch(_ match: TerminalSearchMatch) {
-    // Boundary rows remain in the proof chain, but the viewport must reveal
-    // the actual match. Zero-width matched newlines still count as content.
-    let matchedRow = match.spans.firstIndex { !$0.span.isBoundaryOnly } ?? 0
-    let anchor = match.anchor + matchedRow
-    guard !usingAlternate else { return }
-    setViewOffset(history.count - anchor + rowCount / 2)
-  }
-  /// Resolves a retained match against the live document, following history
-  /// eviction. Nil means a contributing row changed or left the document.
-  private func liveSearchAnchor(_ match: TerminalSearchMatch, in source: TerminalSearchSource) -> Int? {
-    guard let first = match.spans.first?.span.proof.id else { return nil }
-    let anchor: Int
-    if source.rowIDAt(match.anchor) == first { anchor = match.anchor }
-    else if let found = (0..<source.rowCount).first(where: { source.rowIDAt($0) == first }) { anchor = found }
-    else { return nil }
-    for (offset, resolved) in match.spans.enumerated() {
-      guard source.rowIDAt(anchor + offset) == resolved.span.proof.id,
-            source.proofAt(anchor + offset) == resolved.span.proof
-      else { return nil }
-    }
-    return anchor
-  }
-  /// One-based position counted from the newest match, as a find bar shows it.
-  package func searchPosition() -> (position: Int, total: Int, capped: Bool)? {
-    guard let hits = searchHits, hits.stamp == searchSource().stamp else { return nil }
-    return (hits.matches.count - hits.current, hits.matches.count, hits.capped)
-  }
-  /// Moves to the adjacent live match and reveals it, wrapping at either end.
-  /// Stale matches are skipped; nil means no retained match is still valid.
-  package func navigateSearch(older: Bool) -> (position: Int, total: Int, capped: Bool)? {
-    guard var hits = searchHits else { return nil }
-    let source = searchSource()
-    guard hits.stamp == source.stamp else { searchHits = nil; return nil }
-    let count = hits.matches.count
-    var index = hits.current
-    for _ in 0..<count {
-      index = (index + (older ? count - 1 : 1)) % count
-      guard let anchor = liveSearchAnchor(hits.matches[index], in: source) else { continue }
-      hits.matches[index].anchor = anchor
-      hits.current = index
-      searchHits = hits
-      revealSearchMatch(hits.matches[index])
-      changed(document: false, screen: false)
-      return (count - index, count, hits.capped)
-    }
-    clearSearch()
-    return nil
-  }
-  package func clearSearch() {
-    guard searchHits != nil else { return }
-    searchHits = nil
-    changed(document: false, screen: false)
-  }
-}
-
-extension TerminalEmulator {
-  package func recoveryCapture(maximumBytes: Int) -> TerminalRecoveryCapture {
-    TerminalRecoveryCapture(history: history, primary: primary.rows, limit: historyLimit, maximumBytes: maximumBytes)
-  }
-  package func seedRecovery(_ text: String) {
-    let saved = attributes
-    pen.flags |= 2
-    // Literal Unicode only. ESC, C0/C1 and DEL cannot become parser actions,
-    // OSC clipboard requests, image transports or shell input on restoration.
-    for scalar in text.unicodeScalars {
-      if scalar.value == 10 { carriageReturn(); lineFeed() }
-      else if scalar.value == 9 { for _ in 0..<8 { put(" ") } }
-      else if scalar.value >= 32 && !(127...159).contains(scalar.value) { put(scalar) }
-    }
-    if primary.cursorColumn != 0 { carriageReturn(); lineFeed() }
-    attributes = saved
-    forgetLastPrinted()
-    changed(history: true)
-  }
-}
-extension TerminalEmulator {
-  package var handoffBoundary: Bool {
-    guard case .ground = parser else { return false }
-    return utf8.isIdle && repeatRemaining == 0 && syncDeadline == nil
-  }
-  /// The switches a handoff carries, under their names in its `modes`. A
-  /// name stays with its switch for good: another build reads it.
-  nonisolated(unsafe) private static let handoffSwitches: [(name: String, value: ReferenceWritableKeyPath<TerminalEmulator, Bool>)] = [
-    ("origin", \.originMode), ("leftRightMargins", \.leftRightMargins), ("autoWrap", \.autoWrap),
-    ("reverseWrap", \.reverseWrap), ("reverseWrapUnlimited", \.reverseWrapUnlimited),
-    ("cursesTabWrap", \.cursesTabWrap), ("isoEraseProtection", \.isoEraseProtection),
-    ("insert", \.insertMode), ("newline", \.newlineMode),
-    ("applicationCursor", \.applicationCursor), ("applicationKeypad", \.applicationKeypad),
-    ("bracketedPaste", \.bracketedPaste), ("focusReporting", \.focusReporting),
-    ("reverseVideo", \.reverseVideo), ("colorSchemeReports", \.colorSchemeReports),
-    ("graphemeClustering", \.graphemeClustering),
-    ("sixelDisplay", \.sixelDisplayMode), ("sixelCursorRight", \.sixelCursorRight),
-    ("sixelPrivateColorRegisters", \.sixelPrivateColorRegisters),
-  ]
-  /// The same for settings with a number, and the numbers each may have.
-  nonisolated(unsafe) private static let handoffNumbers: [(name: String, value: ReferenceWritableKeyPath<TerminalEmulator, Int>, allowed: Set<Int>)] = [
-    ("mouse", \.mouseMode, [0, 9, 1000, 1002, 1003]),
-    ("mouseEncoding", \.mouseEncoding, [0, 1005, 1006, 1015, 1016]),
-    ("modifyOtherKeys", \.modifyOtherKeys, [0, 1, 2]),
-  ]
-  private func handoffScreen(_ screen: TerminalScreen) -> TerminalHandoffState.Screen {
-    let saved = screen.savedRendition
-    return TerminalHandoffState.Screen(
-      cursorRow: screen.cursorRow, cursorColumn: screen.cursorColumn, pendingWrap: screen.pendingWrap,
-      savedRow: screen.savedRow, savedColumn: screen.savedColumn, savedPendingWrap: screen.savedPendingWrap,
-      savedOrigin: saved.origin, savedStyle: .init(saved.style), savedLink: saved.link,
-      savedProtected: saved.protected, savedCharsetSpecial: saved.charsetSpecial, savedCharsetSlot: saved.charsetSlot,
-      keyboardFlags: screen.keyboardFlags, keyboardStack: screen.keyboardStack,
-      cursorVisible: screen.cursorVisible, cursorShape: screen.cursorShape,
-      top: screen.topMargin, bottom: screen.bottomMargin, left: screen.leftMargin, right: screen.rightMargin)
-  }
-  private func restore(_ state: TerminalHandoffState.Screen, into screen: inout TerminalScreen) {
-    let lastRow = rowCount - 1, lastColumn = columns - 1
-    func row(_ value: Int) -> Int { min(lastRow, max(0, value)) }
-    func column(_ value: Int) -> Int { min(lastColumn, max(0, value)) }
-    screen.cursorRow = row(state.cursorRow); screen.cursorColumn = column(state.cursorColumn)
-    screen.pendingWrap = state.pendingWrap
-    screen.savedRow = row(state.savedRow); screen.savedColumn = column(state.savedColumn)
-    screen.savedPendingWrap = state.savedPendingWrap
-    screen.savedRendition = SavedRendition(
-      origin: state.savedOrigin, style: state.savedStyle.style, link: state.savedLink, linkID: nil,
-      protected: state.savedProtected,
-      charsetSpecial: state.savedCharsetSpecial.count == 2 ? state.savedCharsetSpecial : [false, false],
-      charsetSlot: state.savedCharsetSlot == 1 ? 1 : 0)
-    screen.keyboardFlags = state.keyboardFlags
-    screen.keyboardStack = Array(state.keyboardStack.suffix(16))
-    screen.cursorVisible = state.cursorVisible; screen.cursorShape = state.cursorShape
-    if state.top < state.bottom, state.bottom <= lastRow, state.top >= 0 {
-      screen.topMargin = state.top; screen.bottomMargin = state.bottom
-    }
-    if state.left < state.right, state.right <= lastColumn, state.left >= 0 {
-      screen.leftMargin = state.left; screen.rightMargin = state.right
-    }
-  }
-  package func captureHandoff() -> TerminalHandoff {
-    var content = TerminalHandoffContent()
-    content.paint(history: history, screen: primary.rows)
-    if usingAlternate {
-      content.paint(alternate: alternate.rows)
-    }
-    content.finish()
-    var state = TerminalHandoffState()
-    state.usingAlternate = usingAlternate
-    state.primary = handoffScreen(primary)
-    state.alternate = handoffScreen(alternate)
-    state.pen = .init(attributes.style); state.penLink = attributes.link; state.penProtected = attributes.protected
-    state.charsetSpecial = charsetSpecial; state.charsetSlot = charsetSlot
-    for entry in Self.handoffSwitches { state.modes[entry.name] = self[keyPath: entry.value] ? 1 : 0 }
-    for entry in Self.handoffNumbers { state.modes[entry.name] = self[keyPath: entry.value] }
-    state.savedPrivateModes = Dictionary(uniqueKeysWithValues: savedPrivateModes.map { (String($0.key), $0.value) })
-    state.tabs = tabs; state.tabsCleared = tabsCleared
-    state.title = title; state.iconTitle = iconTitle; state.directory = currentDirectory
-    state.colors = palette.handoffCommands
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = .sortedKeys
-    let encoded = (try? encoder.encode(state)) ?? Data()
-    return TerminalHandoff(columns: columns, rows: rowCount, content: content.bytes, state: encoded)
-  }
-  package func restoreHandoff(_ handoff: TerminalHandoff, now: UInt64) -> Bool {
-    guard handoff.columns == columns, handoff.rows == rowCount else { return false }
-    handoff.content.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
-      guard let base = buffer.bindMemory(to: UInt8.self).baseAddress else { return }
-      var offset = 0, stalled = 0
-      while offset < buffer.count, stalled < 4 {
-        let consumed = feed(base + offset, count: buffer.count - offset, now: now)
-        offset += consumed
-        stalled = consumed == 0 ? stalled + 1 : 0
-      }
-    }
-    // Painting is this terminal's own text, and nothing in it asks a question.
-    replies.removeAll(keepingCapacity: true)
-    bells = 0
-    defer { forgetLastPrinted(); changed(history: true) }
-    guard let state = try? JSONDecoder().decode(TerminalHandoffState.self, from: handoff.state), state.version == 1 else {
-      if usingAlternate { usingAlternate = false }
-      return false
-    }
-    usingAlternate = state.usingAlternate
-    var screen = primary; restore(state.primary, into: &screen); primary = screen
-    screen = alternate; restore(state.alternate, into: &screen); alternate = screen
-    attributes = TerminalDocument.PrintAttributes(style: state.pen.style, link: state.penLink, protected: state.penProtected)
-    if state.charsetSpecial.count == 2 { charsetSpecial = state.charsetSpecial }
-    charsetSlot = state.charsetSlot == 1 ? 1 : 0
-    for entry in Self.handoffSwitches {
-      if let value = state.modes[entry.name] { self[keyPath: entry.value] = value != 0 }
-    }
-    for entry in Self.handoffNumbers {
-      if let value = state.modes[entry.name], entry.allowed.contains(value) { self[keyPath: entry.value] = value }
-    }
-    savedPrivateModes = Dictionary(uniqueKeysWithValues: state.savedPrivateModes.compactMap { key, value in
-      Int(key).map { ($0, value) }
-    })
-    if state.tabs.count == columns { tabs = state.tabs; tabsCleared = state.tabsCleared }
-    title = sanitizedTitle(state.title); iconTitle = sanitizedTitle(state.iconTitle)
-    currentDirectory = state.directory
-    for command in state.colors where command.count == 2 { palette.applyOSC(command: command[0], value: command[1]) }
-    graphicsPaletteStale = true
-    return true
-  }
 }

@@ -1,0 +1,280 @@
+#if os(macOS)
+import AppKit
+import QuartzCore
+import TerminalEngine
+import TerminalHost
+
+extension TerminalCanvasView {
+  public override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(
+      rect: .zero,
+      options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self,
+      userInfo: nil)
+    addTrackingArea(area)
+    tracking = area
+  }
+  public override func mouseMoved(with event: NSEvent) {
+    updateLinkHover(locationInWindow: event.locationInWindow, modifiers: event.modifierFlags)
+    if !event.modifierFlags.contains(.command), snapshot?.modes.mouse == 1003 {
+      _ = reportMouse(event, button: 35, release: false)
+    }
+  }
+  public override func mouseEntered(with event: NSEvent) {
+    updateLinkHover(locationInWindow: event.locationInWindow, modifiers: event.modifierFlags)
+  }
+  public override func mouseExited(with event: NSEvent) {
+    if hoveredLink != nil {
+      hoveredLink = nil
+      updateLinkTargetPreview()
+      redraw()
+    }
+  }
+  /// False where an ancestor takes the press instead, such as the grab area
+  /// of a split divider that reaches into this view. The cursor there is the
+  /// ancestor's to choose.
+  private func ownsPointer(locationInWindow: NSPoint) -> Bool {
+    guard let window, let root = window.contentView?.superview ?? window.contentView else { return false }
+    let point = root.superview.map { $0.convert(locationInWindow, from: nil) } ?? locationInWindow
+    guard let hit = root.hitTest(point) else { return false }
+    return hit === self || hit.isDescendant(of: self)
+  }
+  public override func cursorUpdate(with event: NSEvent) {
+    guard ownsPointer(locationInWindow: event.locationInWindow) else { return }
+    // Cursor invalidation must not turn into a synthetic pointer/key transition.
+    // Mouse, modifier and snapshot events maintain the current hover target.
+    (hoveredLink == nil ? NSCursor.iBeam : NSCursor.pointingHand).set()
+  }
+  public override func resetCursorRects() { addCursorRect(bounds, cursor: .iBeam) }
+
+  private func linkOccurrence(locationInWindow: NSPoint) -> VisibleLinkProjection.Occurrence? {
+    guard let snapshot, snapshot.cols > 0, !snapshot.rows.isEmpty else { return nil }
+    let point = convert(locationInWindow, from: nil)
+    let geometry = presentationGeometry
+    let viewportY = point.y * scale - geometry.inset
+    guard viewportY >= 0,
+      viewportY < CGFloat(snapshot.rows.count) * geometry.cellHeight + CGFloat(presentationOverscanPixels)
+    else { return nil }
+    let column = geometry.column(at: point.x * scale)
+    let row = geometry.row(at: point.y * scale)
+    guard column >= 0, column < snapshot.cols,
+      row >= 0, row < (presentationSnapshot?.rows.count ?? snapshot.rows.count) else { return nil }
+    return accessible?.occurrence(atGrid: row * snapshot.cols + column)
+  }
+  /// The only UI boundary that opens links. Session first validates the
+  /// immutable presentation proof on its owner queue; this view never
+  /// reinterprets grid cells, labels, or a newer snapshot.
+  func activateLink(_ activation: VisibleLinkProjection.Activation) -> Bool {
+    let admitted = session.activateLink(activation) { [weak self] result in
+      switch result {
+      case .success(let target):
+        self?.open(target)
+      case .failure(let failure):
+        self?.showSelectionNotice(failure)
+      }
+    }
+    if !admitted { showSelectionNotice(.busy) }
+    return admitted
+  }
+  func updateLinkHoverForCurrentPointer(modifiers: NSEvent.ModifierFlags) {
+    guard let window else {
+      hoveredLink = nil
+      updateLinkTargetPreview()
+      return
+    }
+    updateLinkHover(locationInWindow: window.mouseLocationOutsideOfEventStream, modifiers: modifiers)
+  }
+  func updateLinkHover(locationInWindow: NSPoint, modifiers: NSEvent.ModifierFlags) {
+    let point = convert(locationInWindow, from: nil)
+    let active = window?.isKeyWindow == true && bounds.contains(point)
+      && ownsPointer(locationInWindow: locationInWindow)
+    let value = active && modifiers.contains(.command)
+      ? linkOccurrence(locationInWindow: locationInWindow) : nil
+    if hoveredLink != value { hoveredLink = value; redraw() }
+    updateLinkTargetPreview(pointer: point)
+    if active { (value == nil ? NSCursor.iBeam : NSCursor.pointingHand).set() }
+  }
+  func updateLinkTargetPreview(pointer: NSPoint? = nil) {
+    guard let target = hoveredLink?.target else {
+      linkTargetPreview?.removeFromSuperview()
+      linkTargetPreview = nil
+      return
+    }
+    let preview = linkTargetPreview ?? LinkTargetPreview(frame: .zero)
+    if linkTargetPreview == nil {
+      linkTargetPreview = preview
+      addSubview(preview)
+    }
+    preview.show(target, colors: TerminalChromeColors(configuration.session.colors))
+    let location = pointer ?? window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) } ?? .zero
+    preview.position(in: bounds, pointer: location)
+  }
+
+  private func cellIndex(_ event: NSEvent) -> Int {
+    guard let value = snapshot else { return 0 }
+    let p = convert(event.locationInWindow, from: nil)
+    let geometry = presentationGeometry
+    let row = max(0, min(value.rows.count - 1, geometry.row(at: p.y * scale)))
+    let col = max(0, min(value.cols - 1, geometry.column(at: p.x * scale)))
+    return row * value.cols + col
+  }
+  private func selectionHit(_ event: NSEvent) -> TerminalSelectionHit? {
+    guard let value = presentationSnapshot, value.cols > 0, !value.rows.isEmpty else { return nil }
+    let point = convert(event.locationInWindow, from: nil)
+    let geometry = presentationGeometry
+    let row = max(0, min(value.rows.count - 1, geometry.row(at: point.y * scale)))
+    let boundary = max(0, min(value.cols, geometry.column(at: point.x * scale)))
+    return value.selectionHit(row: row, boundary: boundary)
+  }
+  public override func mouseDown(with event: NSEvent) {
+    compositionMousePress = false
+    localLinkPress = false
+    dragging = false
+    window?.makeFirstResponder(self)
+    activatingPress = activatingClick == event.eventNumber
+    activatingClick = nil
+    // Neither select nor report the activating click to the terminal program.
+    if activatingPress { return }
+    if hasMarkedText() {
+      // The input source gets first refusal for clause/caret clicks.
+      if inputContext?.handleEvent(event) == true { compositionMousePress = true; return }
+      cancelComposition()
+    }
+    if event.clickCount == 1, event.modifierFlags.contains(.command),
+      let occurrence = linkOccurrence(locationInWindow: event.locationInWindow) {
+      // Resolve against the displayed generation at the user gesture; a
+      // previously hovered or cached target never drives activation.
+      dragging = false
+      localLinkPress = true
+      guard let activation = occurrence.activation else {
+        showSelectionNotice(.staleTarget)
+        return
+      }
+      _ = activateLink(activation)
+      return
+    }
+    if reportMouse(event, button: 0, release: false) { return }
+    guard let hit = selectionHit(event) else { return }
+    let granularity: TerminalSelectionGranularity = event.modifierFlags.contains(.option)
+      ? .rectangular : event.clickCount >= 3 ? .line : event.clickCount == 2 ? .word : .character
+    dragging = requestSelection(.begin(hit, granularity: granularity))
+  }
+  public override func mouseDragged(with event: NSEvent) {
+    if compositionMousePress { _ = inputContext?.handleEvent(event); return }
+    if localLinkPress || activatingPress { return }
+    if dragging {
+      if let hit = selectionHit(event) { requestSelection(.extend(hit)) }
+    } else { _ = reportMouse(event, button: 32, release: false) }
+  }
+  public override func mouseUp(with event: NSEvent) {
+    if compositionMousePress {
+      compositionMousePress = false
+      _ = inputContext?.handleEvent(event)
+      return
+    }
+    if activatingPress { activatingPress = false; return }
+    if localLinkPress { localLinkPress = false; return }
+    if dragging {
+      dragging = false
+      requestSelection(.commit)
+    } else { _ = reportMouse(event, button: 0, release: true) }
+  }
+  /// The context menu as the host has left it.
+  func contextMenu() -> NSMenu {
+    let menu = NSMenu()
+    menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "")
+    menu.addItem(withTitle: "Paste", action: #selector(paste(_:)), keyEquivalent: "")
+    menu.addItem(.separator())
+    menu.addItem(withTitle: "Previous Command", action: #selector(previousCommand(_:)), keyEquivalent: "")
+    menu.addItem(withTitle: "Next Command", action: #selector(nextCommand(_:)), keyEquivalent: "")
+    onContextMenu?(menu)
+    return menu
+  }
+  @objc public func previousCommand(_ sender: Any?) { session.navigateCommand(older: true) }
+  @objc public func nextCommand(_ sender: Any?) { session.navigateCommand(older: false) }
+  /// Hands a validated link to the host, or opens it. Returns whether the
+  /// view opened it itself.
+  @discardableResult func open(_ target: URL) -> Bool {
+    if onOpenLink?(target) == true { return false }
+    NSWorkspace.shared.open(target)
+    return true
+  }
+  public override func rightMouseDown(with event: NSEvent) {
+    if !reportMouse(event, button: 2, release: false) {
+      NSMenu.popUpContextMenu(contextMenu(), with: event, for: self)
+    }
+  }
+  public override func rightMouseUp(with event: NSEvent) {
+    _ = reportMouse(event, button: 2, release: true)
+  }
+  public override func rightMouseDragged(with event: NSEvent) {
+    _ = reportMouse(event, button: 34, release: false)
+  }
+  public override func otherMouseDown(with event: NSEvent) {
+    if event.buttonNumber == 2 { _ = reportMouse(event, button: 1, release: false) }
+  }
+  public override func otherMouseUp(with event: NSEvent) {
+    if event.buttonNumber == 2 { _ = reportMouse(event, button: 1, release: true) }
+  }
+  public override func otherMouseDragged(with event: NSEvent) {
+    if event.buttonNumber == 2 { _ = reportMouse(event, button: 33, release: false) }
+  }
+  private func reportMouse(_ event: NSEvent, button: Int, release: Bool) -> Bool {
+    guard let value = snapshot, value.modes.mouse != 0, !event.modifierFlags.contains(.shift) else {
+      return false
+    }
+    let index = cellIndex(event)
+    let x = index % value.cols + 1
+    let y = index / value.cols + 1
+    if button & 32 != 0 && value.modes.mouse < 1002 { return true }
+    if release && value.modes.mouse == 9 { return true }
+    let modifier =
+      (event.modifierFlags.contains(.option) ? 8 : 0)
+      + (event.modifierFlags.contains(.control) ? 16 : 0)
+    let point = convert(event.locationInWindow, from: nil)
+    let pixels = NativeMouseCoordinates.position(point, scale: scale, inset: insetPixels,
+      width: value.cols * cellWidth, height: value.rows.count * cellHeight,
+      yOffset: presentationOffsetPixels)
+    let encoding = value.modes.mouse_encoding ?? (value.modes.sgr_mouse ? 1006 : 0)
+    session.rawInput(TerminalMouseEncoder.encode(button: button, release: release, modifiers: modifier,
+      column: x, row: y, pixelX: pixels.x, pixelY: pixels.y, encoding: encoding, x10: value.modes.mouse == 9))
+    return true
+  }
+  public override func scrollWheel(with event: NSEvent) {
+    guard let value = snapshot else { return }
+    if event.hasPreciseScrollingDeltas, !value.alternate, value.rows.count < 4096,
+      value.modes.mouse == 0 || event.modifierFlags.contains(.shift) {
+      let before = viewportPresentation.position
+      let lines = viewportPresentation.scroll(delta: event.scrollingDeltaY,
+        lineHeight: CGFloat(cellHeight) / scale, maximum: value.history_rows)
+      if lines != 0 {
+        viewportPresentation.awaitScroll(now: CACurrentMediaTime())
+        session.scroll(lines)
+      } else if viewportPresentation.position != before {
+        // A scroll held at either end changes nothing to present.
+        accessibleCache = nil
+        updateLinkHoverForCurrentPointer(modifiers: event.modifierFlags)
+        redraw()
+      }
+      return
+    }
+    // Line scrolling drops a fractional position; without one there is nothing to redo.
+    if viewportPresentation.fraction != 0 || viewportPresentation.pending != nil {
+      viewportPresentation.reset(offset: value.scroll_offset)
+      accessibleCache = nil
+      redraw()
+    }
+    let lines = scrollAccumulator.lines(for: event, lineHeight: CGFloat(cellHeight) / scale)
+    guard lines != 0 else { return }
+    if value.modes.mouse != 0 && !event.modifierFlags.contains(.shift) {
+      for _ in 0..<abs(lines) {
+        _ = reportMouse(event, button: lines > 0 ? 64 : 65, release: false)
+      }
+    } else {
+      session.scroll(lines)
+    }
+  }
+  /// Whether text is selected.
+}
+#endif

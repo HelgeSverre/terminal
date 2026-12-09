@@ -3,145 +3,8 @@ import TerminalEngine
 import TerminalInterop
 
 /// The children every session has started and not yet reaped, including those
-/// of panes that are already closed. Quitting waits for this to empty, so a
-/// child that ignores the hang-up is still killed by its session first.
-package enum LiveChildren {
-  private static let group = DispatchGroup()
-  static func started() { group.enter() }
-  static func ended() { group.leave() }
-  /// Calls `handler` once, off the main thread, when no child remains.
-  package static func whenNoneRemain(_ handler: @escaping @Sendable () -> Void) {
-    group.notify(queue: .global(qos: .userInteractive), execute: handler)
-  }
-}
-
-/// How a session's child ended, for deciding what becomes of its pane.
-public struct SessionEnd {
-  public let exitedCleanly: Bool
-  /// From the start of the session, not of the child: a shell started ahead
-  /// of the app is adopted later.
-  public let seconds: Double
-  package let ranLoginShell: Bool
-  /// The status `waitpid` gave for the child.
-  package var waitStatus: Int32 = 0
-  /// False for a session over a transport.
-  package var hadChild = true
-  /// The error a transport ended its connection with, if it gave one.
-  public var transportError: (any Error)? = nil
-  /// The child's exit code, or nil when a signal ended it.
-  public var exitCode: Int32? { hadChild && waitStatus & 0x7f == 0 ? (waitStatus >> 8) & 0xff : nil }
-  /// The signal that ended the child, or nil when it exited by itself.
-  public var terminatingSignal: Int32? {
-    let signal = waitStatus & 0x7f
-    return signal != 0 && signal != 0x7f ? signal : nil
-  }
-
-  /// A shell that was left, by `exit` or end of input, takes its pane with
-  /// it. One that fails as it starts stays, so what it printed can be read;
-  /// so does any other command, whose output is the point of running it.
-  package var closesPane: Bool { ranLoginShell && (exitedCleanly || seconds >= 1) }
-}
-
-/// Why a session's child did not start. After `engineUnavailable`,
-/// `invalidArguments` or `spawn` there is no child and the session never
-/// reports an end. After `stage` or `handshake` the launcher itself exits,
-/// and the end follows as for any child; a launch without a launcher has no
-/// child after `stage` and reports no end.
-public enum SessionLaunchFailure: Error, Equatable, Sendable {
-  /// What the launcher was doing when it failed.
-  public enum Stage: Int32, Sendable {
-    case statusDescriptor = 1, controllingTerminal, workingDirectory, signals, execute
-  }
-  /// The emulator could not be created.
-  case engineUnavailable
-  /// The launch has no arguments, or more than a launch accepts.
-  case invalidArguments
-  /// The PTY or the launcher could not be started; `errno` says why.
-  case spawn(errno: Int32)
-  /// The launcher started and failed at `stage`. A missing program fails at
-  /// `.execute`, a missing directory at `.workingDirectory`.
-  case stage(Stage?, errno: Int32)
-  /// The launcher's report could not be read.
-  case handshake
-}
-
-public struct LaunchSpec: Equatable {
-  public let executable: String
-  public let arguments: [String]
-  public let cwd: String
-  /// The path of the `TerminalLauncher` helper, or nil to start the program
-  /// with no helper.
-  public let launcher: String?
-  /// Directory containing the bundled `zsh`, `bash` and `fish` integrations.
-  /// With nil, resources are discovered beside the launcher or in the package. Hosts
-  /// carrying resources elsewhere can supply their own absolute directory.
-  public var shellIntegrationDirectory: String?
-  /// Variables set for the child, replacing what it would otherwise get.
-  /// The child inherits the host's environment, with `TERM`, `COLORTERM`,
-  /// `TERM_PROGRAM` and `LANG` set by the terminal and the variables that
-  /// describe another terminal removed. `TERM_PROGRAM` is `HelgeTerminal`
-  /// unless named here.
-  public var environment: [String: String] = [:]
-  public init(executable: String, arguments: [String], cwd: String, launcher: String? = nil,
-              environment: [String: String] = [:], shellIntegrationDirectory: String? = nil) {
-    self.executable = executable
-    self.arguments = arguments
-    self.cwd = cwd
-    self.launcher = launcher
-    self.environment = environment
-    self.shellIntegrationDirectory = shellIntegrationDirectory
-  }
-  /// Whether the arguments are within what a launch accepts.
-  public var isValid: Bool {
-    !arguments.isEmpty && arguments.count <= 256
-      && arguments.reduce(0, { $0 + $1.utf8.count }) <= 1_048_576
-  }
-  /// Starts the child on a new PTY of the given size.
-  package func spawn(columns: Int, rows: Int) -> TerminalProcess {
-    let integration = preparedShellIntegration()
-    var argv = integration.arguments.map { strdup($0) } + [nil]
-    var extra = integration.environment.sorted { $0.key < $1.key }.map { strdup($0.key + "=" + $0.value) } + [nil]
-    defer {
-      for value in argv { free(value) }
-      for value in extra { free(value) }
-    }
-    return argv.withUnsafeMutableBufferPointer { argv in
-      extra.withUnsafeMutableBufferPointer { extra in
-        helge_terminal_spawn_environment(
-          launcher, executable, cwd, UInt16(columns), UInt16(rows), argv.baseAddress, extra.baseAddress)
-      }
-    }
-  }
-  /// The user's login shell, started with `-l`.
-  public static func loginShell(cwd: String, launcher: String? = nil) -> LaunchSpec {
-    let executable = loginShellPath
-    return LaunchSpec(executable: executable, arguments: [executable, "-l"], cwd: cwd, launcher: launcher)
-  }
-  package static var loginShellPath: String { ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh" }
-  /// Whether this starts the user's login shell, as `loginShell` does.
-  package var isLoginShell: Bool { executable == Self.loginShellPath && arguments == [executable, "-l"] }
-}
-package final class ClipboardWriteRequest {
-  package let sessionID: UUID
-  package let data: Data
-  private let live: () -> Bool
-  private let completion: (Bool, @escaping @MainActor (Bool) -> Void) -> Void
-  private var resolved = false
-  package init(sessionID: UUID, data: Data, live: @escaping () -> Bool,
-       completion: @escaping (Bool, @escaping @MainActor (Bool) -> Void) -> Void) {
-    self.sessionID = sessionID; self.data = data; self.live = live; self.completion = completion
-  }
-  package var isLive: Bool { live() }
-  package func resolve(_ allowed: Bool, _ result: @escaping @MainActor (Bool) -> Void) {
-    guard !resolved else { return }
-    resolved = true
-    completion(allowed, result)
-  }
-}
-
-// The PTY and emulator handle are confined to this queue. Main receives immutable decoded values.
 public final class TerminalSession: @unchecked Sendable {
-  private struct StreamStatistics {
+  struct StreamStatistics {
     var outputEvents = 0, pumpSchedules = 0, pumpTurns = 0, feedCalls = 0, queueHighWater = 0, publishCalls = 0
     var feedBytes: UInt64 = 0, feedNanoseconds: UInt64 = 0, snapshotNanoseconds: UInt64 = 0, pumpNanoseconds: UInt64 = 0
     mutating func observeEventQueue(_ count: Int) { queueHighWater = max(queueHighWater, count) }
@@ -190,26 +53,26 @@ public final class TerminalSession: @unchecked Sendable {
   /// When an adopted child started. Such a child is not this process's own:
   /// it cannot be waited for, only watched, its exit status is unknown, and
   /// once it has ended its number may be another process's.
-  private var adoptedStart: UInt64?
+  var adoptedStart: UInt64?
   /// An adopted child's window is still being rebuilt: its pane passes
   /// through sizes it will not keep. They are not sent to the child, which
   /// would redraw for each; the size the pane has at `finishAdoption` is,
   /// if it differs.
-  private var adoptionSettling = false
-  private var adoptionFinished = false
+  var adoptionSettling = false
+  var adoptionFinished = false
   /// A host that never calls `finishAdoption` is taken to have settled.
-  private static let adoptionSettleSeconds = 2
+  static let adoptionSettleSeconds = 2
   /// A copy of the PTY kept for the process that takes this session over.
-  private var handoffDescriptor: Int32 = -1
-  private var initialRecoveryConfiguration: TerminalSessionConfiguration?
+  var handoffDescriptor: Int32 = -1
+  var initialRecoveryConfiguration: TerminalSessionConfiguration?
   var recoveryTiming = RecoveryCheckpointTiming()
   var recoveryCapturing = false
   package var onRecoveryActivity: (@MainActor () -> Void)?
   package var onRecoveryMetadata: (@MainActor () -> Void)?
   package var onRecoveryReady: (@MainActor () -> Void)?
-  @MainActor private var recoveryReadyDelivered = false
+  @MainActor var recoveryReadyDelivered = false
   private let transport: TerminalTransport?
-  private var connection: TerminalConnection?
+  var connection: TerminalConnection?
   private let awaitsGrid: Bool
   /// The core exists and the child is still to be started.
   private var awaitingGrid = false
@@ -219,7 +82,7 @@ public final class TerminalSession: @unchecked Sendable {
   private var queuedOutput: Int { ingress.outputBytes }
   // The broker owns read admission and immutable transfer; terminal state stays on queue.
   var readBroker: PTYReadBroker!
-  private var readEndpoint: PTYReadEndpoint?
+  var readEndpoint: PTYReadEndpoint?
   private var descriptorLifetime: PTYDescriptorLifetime?
   private var bytesParsed: UInt64 = 0
   private var lastParseNs: UInt64 = 0
@@ -228,10 +91,10 @@ public final class TerminalSession: @unchecked Sendable {
   private var graphicsTransportWaiting = false
   private var downloadRequests: [UInt64: TerminalDownloadRequest] = [:]
   var core: TerminalEmulator?
-  private var master: Int32 = -1
-  private var pid: Int32 = -1
-  private var reaped = false
-  private var readEnded = false
+  var master: Int32 = -1
+  var pid: Int32 = -1
+  var reaped = false
+  var readEnded = false
   var writeEnded = false
   var closed = false
   private var writeSuspended = false
@@ -239,27 +102,28 @@ public final class TerminalSession: @unchecked Sendable {
   private var clipboardCloseDelivered = false
   private var writer: DispatchSourceWrite?
   private var statusReader: DispatchSourceRead?
-  private var process: DispatchSourceProcess?
+  var process: DispatchSourceProcess?
   var writes: [WriteTransaction] = []
   private var writeID: UInt64 = 0
   private var collectingPaste = false
-  private var columns = 80
-  private var rowCount = 24
-  private var cellWidthPx = 8
-  private var cellHeightPx = 16
+  var columns = 80
+  var rowCount = 24
+  var cellWidthPx = 8
+  var cellHeightPx = 16
   private var resizePending = false
-  private var queuedResizeCount = 0
+  var queuedResizeCount = 0
   /// The size the view last asked for, kept so a resize refused for want of
   /// reflow budget can be asked for again.
-  private var wantedGrid: (cols: Int, rows: Int, cellWidth: Int, cellHeight: Int)?
+  var wantedGrid: (cols: Int, rows: Int, cellWidth: Int, cellHeight: Int)?
   private var resizeRetryDelay = TerminalSession.firstResizeRetryDelay
   private static let firstResizeRetryDelay = 16
   var selectionPending = false
   var linkPending = false
-  private var configuration = TerminalSessionConfiguration()
-  private var imageCache: [ImageKey: ImagePixels] = [:]
-  private var publishScheduled = false
-  private var streamStatistics: StreamStatistics?
+  var configuration = TerminalSessionConfiguration()
+  var imageCache: [ImageKey: ImagePixels] = [:]
+  var publishScheduled = false
+  var animationPublishScheduled = false
+  var streamStatistics: StreamStatistics?
   let admission = NSLock()
   var admittedBytes = 0
   // A copied String can be 16 MiB. One result may wait for the main actor;
@@ -274,11 +138,11 @@ public final class TerminalSession: @unchecked Sendable {
   // interaction surface and cancels already-computed Main callbacks.
   private var accepting = true
   var interactionClosed = false
-  private let publication = NSLock()
-  private var latest: TerminalSnapshot?
-  private var deliveryScheduled = false
+  let publication = NSLock()
+  var latest: TerminalSnapshot?
+  var deliveryScheduled = false
   /// The working directory the child last reported, as an OSC 7 location.
-  @MainActor package private(set) var deliveredDirectory: String?
+  @MainActor package internal(set) var deliveredDirectory: String?
   private lazy var historySearch = HistorySearch(session: self)
   private let clipboardSessionID = UUID()
   package var onSnapshot: (@MainActor (TerminalSnapshot) -> Void)?
@@ -288,7 +152,7 @@ public final class TerminalSession: @unchecked Sendable {
   /// The same lines, for the view the session is shown in.
   package var onViewStatus: (@MainActor (String) -> Void)?
   /// The child's process ID, once it has started.
-  @MainActor public private(set) var processIdentifier: Int32?
+  @MainActor public internal(set) var processIdentifier: Int32?
   /// The directory the child last reported with OSC 7, when it named one on
   /// this Mac.
   @MainActor public var workingDirectory: URL? {
@@ -418,7 +282,7 @@ public final class TerminalSession: @unchecked Sendable {
   /// Children whose sessions are gone, until they are reaped. Read and
   /// written on `abandonedQueue` only.
   nonisolated(unsafe) private static var abandoned: Set<Int32> = []
-  private static var now: UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
+  static var now: UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
   private var writeBytes: Int { writes.reduce(0) { $0 + $1.remaining } }
   func report(_ text: String) {
     DispatchQueue.main.async { [weak self] in
@@ -426,7 +290,7 @@ public final class TerminalSession: @unchecked Sendable {
       self?.onViewStatus?(text)
     }
   }
-  private func fail(_ failure: SessionLaunchFailure, _ text: String) {
+  func fail(_ failure: SessionLaunchFailure, _ text: String) {
     switch failure {
     case .engineUnavailable, .invalidArguments, .spawn: stopAcceptingInput()
     case .stage, .handshake: break
@@ -591,154 +455,6 @@ public final class TerminalSession: @unchecked Sendable {
     publish()
     scheduleOwner()
   }
-  /// Takes over a child another process started. The terminal is restored at
-  /// the size it had there; the view's own size follows as an ordinary
-  /// resize, and only if it differs.
-  private func adopt(_ handoff: SessionHandoff, cellWidth: Int, cellHeight: Int) {
-    guard let core else { Darwin.close(handoff.descriptor); return }
-    let value = initialRecoveryConfiguration ?? configuration
-    initialRecoveryConfiguration = nil
-    core.setHistoryLimit(value.historyRows)
-    core.setGraphemeClusteringDefault(value.graphemeClustering)
-    let terminal = handoff.terminal
-    guard core.resize(columns: terminal.columns, rows: terminal.rows,
-                      cellWidth: max(0, cellWidth), cellHeight: max(0, cellHeight)) else {
-      Darwin.close(handoff.descriptor)
-      return fail(.engineUnavailable, "Unable to prepare adopted terminal grid")
-    }
-    if !core.restoreHandoff(terminal, now: Self.now) {
-      report("Adopted terminal state was only partly readable")
-    }
-    columns = terminal.columns; rowCount = terminal.rows
-    cellWidthPx = cellWidth; cellHeightPx = cellHeight
-    master = handoff.descriptor
-    pid = handoff.processIdentifier
-    adoptedStart = handoff.processStart
-    _ = fcntl(master, F_SETFD, FD_CLOEXEC)
-    _ = fcntl(master, F_SETFL, fcntl(master, F_GETFL) | O_NONBLOCK)
-    let started = pid
-    DispatchQueue.main.async { [weak self] in self?.processIdentifier = started }
-    LiveChildren.started()
-    attach()
-    let p = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
-    p.setEventHandler { [weak self] in self?.reap() }
-    process = p
-    p.resume()
-    reap()
-    if !adoptionFinished {
-      adoptionSettling = true
-      queue.asyncAfter(deadline: .now() + .seconds(Self.adoptionSettleSeconds)) { [weak self] in self?.finishAdoption() }
-    }
-    publish()
-    scheduleOwner()
-  }
-  /// Says that an adopted session's pane now has the size it keeps: the
-  /// windows are rebuilt. Until then the child is told of no size.
-  package func finishAdoption() {
-    readBroker.submit { [self] in
-      adoptionFinished = true
-      guard adoptionSettling else { return }
-      adoptionSettling = false
-      resizeToWanted()
-    }
-  }
-  /// On the broker. Queues a resize to the size the view last asked for,
-  /// unless one is queued already or the terminal has that size.
-  private func resizeToWanted() {
-    guard !closed, queuedResizeCount == 0, let wanted = wantedGrid,
-      wanted.cols != columns || wanted.rows != rowCount
-        || wanted.cellWidth != cellWidthPx || wanted.cellHeight != cellHeightPx
-    else { return }
-    queuedResizeCount += 1
-    enqueue(.resize(wanted.cols, wanted.rows, wanted.cellWidth, wanted.cellHeight, false))
-  }
-  /// A copy of the PTY's controlling end, for a process that keeps the child
-  /// from being hung up while this one is replaced. Nil when there is no
-  /// running child. The session itself is unchanged; the caller closes the
-  /// copy.
-  package func duplicatePTY(_ completion: @escaping @MainActor (Int32?) -> Void) {
-    readBroker.submit { [self] in
-      var copy: Int32 = -1
-      if !closed, connection == nil, pid > 0, !reaped, !readEnded, master >= 0, handoffDescriptor < 0 {
-        copy = fcntl(master, F_DUPFD_CLOEXEC, 10)
-      }
-      DispatchQueue.main.async { completion(copy >= 0 ? copy : nil) }
-    }
-  }
-  /// Gives up the running child for another process to adopt, once
-  /// everything already read is on screen. The session shows what it has and
-  /// does nothing more; closing it afterwards leaves the child alone. Nil
-  /// when there is no child to give: not started, already ended, or a
-  /// transport.
-  package func detachForHandoff(_ completion: @escaping @MainActor (SessionHandoff?) -> Void) {
-    readBroker.submit { [self] in
-      guard !closed, core != nil, connection == nil, pid > 0, !reaped, !readEnded, master >= 0,
-        handoffDescriptor < 0 else { DispatchQueue.main.async { completion(nil) }; return }
-      let copy = fcntl(master, F_DUPFD_CLOEXEC, 10)
-      guard copy >= 0 else { DispatchQueue.main.async { completion(nil) }; return }
-      handoffDescriptor = copy
-      // Nothing more is read. What was read is delivered ahead of the event
-      // queued below, so the capture follows the last byte this session took.
-      readEndpoint?.close()
-      readBroker.submit { [self] in enqueue(.handoff(completion)) }
-    }
-  }
-  private func completeHandoff(_ completion: @escaping @MainActor (SessionHandoff?) -> Void) {
-    guard let core, handoffDescriptor >= 0 else { DispatchQueue.main.async { completion(nil) }; return }
-    let descriptor = handoffDescriptor
-    // A sequence cut in two by the last read is finished from the PTY itself:
-    // the next owner starts with a parser that has seen nothing.
-    let deadline = DispatchTime.now().uptimeNanoseconds + 250_000_000
-    var buffer = [UInt8](repeating: 0, count: 4096)
-    while DispatchTime.now().uptimeNanoseconds < deadline {
-      if core.hasPendingWork {
-        _ = core.feed(nil, count: 0, now: Self.now)
-        drainReplies()
-        continue
-      }
-      if core.handoffBoundary { break }
-      var waiting = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
-      guard poll(&waiting, 1, 10) > 0 else { continue }
-      let count = Darwin.read(descriptor, &buffer, buffer.count)
-      guard count > 0 else { if count < 0, errno == EAGAIN || errno == EINTR { continue }; break }
-      var offset = 0
-      while offset < count {
-        let used = buffer.withUnsafeBufferPointer {
-          core.feed($0.baseAddress! + offset, count: count - offset, now: Self.now)
-        }
-        drainReplies()
-        if used == 0 && !core.hasPendingWork { break }
-        offset += used
-      }
-    }
-    // Answers the terminal owes the program, and input typed but not yet
-    // written, go out now or not at all.
-    let writeDeadline = DispatchTime.now().uptimeNanoseconds + 200_000_000
-    sending: for var transaction in writes {
-      while transaction.remaining > 0 {
-        let count = transaction.data.withUnsafeBytes {
-          Darwin.write(descriptor, $0.baseAddress! + transaction.offset, transaction.remaining)
-        }
-        if count > 0 { transaction.offset += count; continue }
-        guard count < 0, errno == EAGAIN || errno == EINTR,
-          DispatchTime.now().uptimeNanoseconds < writeDeadline else { break sending }
-        var waiting = pollfd(fd: descriptor, events: Int16(POLLOUT), revents: 0)
-        _ = poll(&waiting, 1, 20)
-      }
-    }
-    let handoff = SessionHandoff(descriptor: descriptor, processIdentifier: pid,
-                                 processStart: ProcessIdentity.start(of: pid) ?? 0,
-                                 terminal: core.captureHandoff())
-    // The child is no longer this session's to end or to wait for.
-    reaped = true
-    LiveChildren.ended()
-    process?.cancel()
-    process = nil
-    endWrite()
-    master = -1
-    report("Session handed off")
-    DispatchQueue.main.async { completion(handoff) }
-  }
   /// Starts the transport on a terminal of the given size.
   private func connect(columns: Int, rows: Int, cellWidth: Int, cellHeight: Int) {
     guard let transport else { return }
@@ -761,7 +477,7 @@ public final class TerminalSession: @unchecked Sendable {
     }
   }
   /// Reads and writes `master`, a PTY or a transport's socket.
-  private func attach() {
+  func attach() {
     startedNanoseconds = DispatchTime.now().uptimeNanoseconds
     let lifetime = PTYDescriptorLifetime(descriptor: master, sources: 2)
     descriptorLifetime = lifetime
@@ -787,7 +503,7 @@ public final class TerminalSession: @unchecked Sendable {
       waitStatus: exitStatus, hadChild: launchSpec != nil, transportError: failure)
     DispatchQueue.main.async { [weak self] in self?.onEnd?(end) }
   }
-  private func reap() {
+  func reap() {
     guard !reaped, pid > 0 else { return }
     var status: Int32 = 0
     let result = waitpid(pid, &status, WNOHANG)
@@ -1138,7 +854,7 @@ public final class TerminalSession: @unchecked Sendable {
     master = -1
     reap()
   }
-  private func endWrite() {
+  func endWrite() {
     stopAcceptingInput()
     notifyClipboardClosed()
     writeEnded = true
@@ -1158,7 +874,7 @@ public final class TerminalSession: @unchecked Sendable {
         kind: collectingPaste
           ? .paste(bracketed: data.starts(with: Data("\u{1b}[200~".utf8))) : .ordinary))
   }
-  private func drainReplies() {
+  func drainReplies() {
     guard let data = core?.takeReplies(), !data.isEmpty else { return }
     enqueueWrite(data)
   }
@@ -1393,84 +1109,6 @@ public final class TerminalSession: @unchecked Sendable {
       let cancelled = interactionClosed
       admission.unlock()
       completion(cancelled ? nil : page)
-    }
-  }
-  private func schedulePublish() {
-    guard !publishScheduled else { return }
-    publishScheduled = true
-    queue.asyncAfter(deadline: .now() + .milliseconds(8)) { [self] in
-      publishScheduled = false
-      publish()
-    }
-  }
-  /// An animated image on screen needs a frame published when its next
-  /// frame is due, whether or not output arrives.
-  private var animationPublishScheduled = false
-  private func scheduleAnimationFrame() {
-    guard !animationPublishScheduled, !closed, let core else { return }
-    let now = Self.now
-    guard let due = core.nextFrameTime(now: now) else { return }
-    let delay = due > now ? due - now : 0
-    animationPublishScheduled = true
-    queue.asyncAfter(deadline: .now() + .milliseconds(Int(max(4, min(delay, 10_000))))) { [weak self] in
-      guard let self else { return }
-      self.animationPublishScheduled = false
-      self.publish()
-    }
-  }
-  private func publish() {
-    guard !closed else { return }
-    defer { scheduleAnimationFrame() }
-    streamStatistics?.publishCalls += 1
-    let snapshotStarted = streamStatistics == nil ? 0 : DispatchTime.now().uptimeNanoseconds
-    let result = SnapshotBridge.readView(core, now: Self.now)
-    if streamStatistics != nil { streamStatistics!.snapshotNanoseconds &+= DispatchTime.now().uptimeNanoseconds - snapshotStarted }
-    guard var snapshot = result.snapshot else {
-      if let error = result.error { report(error) }
-      queue.asyncAfter(deadline: .now() + .milliseconds(150)) { [weak self] in self?.publish() }
-      return
-    }
-    let presentationImages = snapshot.presentationOverscan?.images ?? snapshot.images
-    let visibleKeys = Set(presentationImages.map { $0.key })
-    imageCache = imageCache.filter { visibleKeys.contains($0.key) }
-    for image in presentationImages where imageCache[image.key] == nil {
-      if let data = core?.imageRGBA(id: image.image, generation: image.generation) {
-        imageCache[image.key] = ImagePixels(data)
-      }
-    }
-    snapshot.imagePixels = imageCache
-    publication.lock()
-    latest = snapshot
-    if deliveryScheduled {
-      publication.unlock()
-      return
-    }
-    deliveryScheduled = true
-    publication.unlock()
-    DispatchQueue.main.async { [weak self] in
-      guard let self else { return }
-      publication.lock()
-      let snapshot = latest
-      latest = nil
-      deliveryScheduled = false
-      publication.unlock()
-      if let snapshot {
-        let directoryChanged = deliveredDirectory != snapshot.cwd
-        deliveredDirectory = snapshot.cwd
-        onSnapshot?(snapshot)
-        if !recoveryReadyDelivered {
-          recoveryReadyDelivered = true
-          onRecoveryReady?()
-        }
-        if directoryChanged { onRecoveryMetadata?() }
-      }
-    }
-  }
-  /// A foreground group on this session's own PTY, never an arbitrary PID.
-  package func foregroundProcessIdentifier(completion: @escaping @MainActor (Int32?) -> Void) {
-    readBroker.submit { [self] in
-      let foreground = !closed && master >= 0 ? tcgetpgrp(master) : -1
-      DispatchQueue.main.async { completion(foreground > 0 ? foreground : nil) }
     }
   }
   public func close() {
