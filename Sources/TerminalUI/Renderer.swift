@@ -56,11 +56,8 @@ struct GlyphKey: Hashable {
 struct Glyph {
   let uv: SIMD4<Float>
   let width: Int
-  let atlasPage: Int?
-  let texture: MTLTexture?
+  let texture: MTLTexture
   let kind: GlyphLease.Kind
-  let heap: MTLHeap?
-  let legacyID: UUID?
 }
 private struct SurfaceImageKey: Hashable {
   let surface: UUID
@@ -197,21 +194,8 @@ public final class TerminalRendering: @unchecked Sendable {
   private var drainScheduled = false
   private var gpuBusy = false
   let glyphResidency: GlyphResidency
-  var atlases: [MTLTexture] = []
-  var atlasHeaps: [MTLHeap] = []
-  var glyphs: [GlyphKey: Glyph] = [:]
-  var atlasX: [Int] = []
-  var atlasY: [Int] = []
-  var shelves: [Int] = []
-  var frameAtlasPages: Set<Int> = []
-  var directGlyphBytes = 0
-  var directGlyphCount = 0
-  var directGlyphExhausted = false
-  var replacementGlyph: Glyph?
-  let atlasSize: Int
-  let atlasPages: Int
-  let directGlyphBudget: Int
-  let directGlyphLimit: Int
+  private let whiteTexture: MTLTexture
+  private let whiteHeap: MTLHeap?
   var metrics = SIMD2<Int>(0, 0)
   var fontSize: CGFloat = 0
   var fontFamily: String?
@@ -240,11 +224,9 @@ public final class TerminalRendering: @unchecked Sendable {
   private var scratchBackgrounds: [Quad] = []
   private var scratchDecorations: [Quad] = []
   private var scratchTextQuads: [Quad] = []
-  private var scratchTextGlyphQuads: [[Quad]] = []
-  private var scratchTextDirectGlyphQuads: [(quad: Quad, texture: MTLTexture, heap: MTLHeap?, legacyID: UUID?)] = []
+  private var scratchTextGlyphQuads: [(quad: Quad, texture: MTLTexture)] = []
   private var scratchOverlayQuads: [Quad] = []
-  private var scratchOverlayGlyphQuads: [[Quad]] = []
-  private var scratchOverlayDirectGlyphQuads: [(quad: Quad, texture: MTLTexture, heap: MTLHeap?, legacyID: UUID?)] = []
+  private var scratchOverlayGlyphQuads: [(quad: Quad, texture: MTLTexture)] = []
 
   private func takeQuadBuffer(bytes: Int) -> MTLBuffer? {
     guard bytes > 0 else { return nil }
@@ -272,12 +254,7 @@ public final class TerminalRendering: @unchecked Sendable {
     }
     device = gpu
     self.commands = commands
-    let pressureSmoke = RenderingDiagnostics.atlasPressure
     let fallbackBudgetSmoke = RenderingDiagnostics.atlasFallbackBudget
-    atlasSize = pressureSmoke ? 128 : 2048
-    atlasPages = pressureSmoke ? 4 : 2
-    directGlyphBudget = fallbackBudgetSmoke ? 0 : 8 * 1024 * 1024
-    directGlyphLimit = fallbackBudgetSmoke ? 0 : 1024
     guard let library = try TerminalResources.shaders(for: gpu) else { throw RendererError.noShaders }
     let descriptor = MTLRenderPipelineDescriptor()
     descriptor.vertexFunction = library.makeFunction(name: "terminal_vertex")
@@ -291,17 +268,25 @@ public final class TerminalRendering: @unchecked Sendable {
     pipeline = try gpu.makeRenderPipelineState(descriptor: descriptor)
     descriptor.fragmentFunction = library.makeFunction(name: "terminal_image_fragment")
     imagePipeline = try gpu.makeRenderPipelineState(descriptor: descriptor)
-    let legacyDescriptor = MTLTextureDescriptor.texture2DDescriptor(
-      pixelFormat: .rgba8Unorm, width: atlasSize, height: atlasSize, mipmapped: false)
-    legacyDescriptor.storageMode = TextureStorage.mode(for: device); legacyDescriptor.usage = .shaderRead
-    // The denial smoke leaves room for exactly the legacy solid texel atlas
-    // that keeps allocation-free outlines visible.  It deliberately leaves
+    let whiteDescriptor = MTLTextureDescriptor.texture2DDescriptor(
+      pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
+    whiteDescriptor.storageMode = TextureStorage.mode(for: device); whiteDescriptor.usage = .shaderRead
+    // The denial smoke leaves room for only the 1x1 solid-white texture
+    // that keeps allocation-free outlines visible. It deliberately leaves
     // no native mask/direct heap capacity, so its result is a real global
-    // budget denial rather than a legacy-atlas initialization failure.
+    // budget denial rather than a solid-texture initialization failure.
     let sharedBudget = fallbackBudgetSmoke
-      ? GlyphResidency.heapCapacity(device: gpu, descriptor: legacyDescriptor)
+      ? GlyphResidency.heapCapacity(device: gpu, descriptor: whiteDescriptor)
       : 64 * 1024 * 1024
     glyphResidency = GlyphResidency(device: gpu, owner: executor, budget: sharedBudget) {}
+    guard let whiteAllocation = glyphResidency.makeLegacyTexture(whiteDescriptor) else { throw RendererError.noMemory }
+    whiteTexture = whiteAllocation.texture
+    whiteHeap = whiteAllocation.heap
+    var white: [UInt8] = [255, 255, 255, 255]
+    white.withUnsafeMutableBytes {
+      whiteAllocation.texture.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 4)
+    }
+    RendererMetrics.recordAtlasPages(1)
     font = TerminalFont.core(size: 14)
     boldFont = font
     italicFont = font
@@ -310,8 +295,6 @@ public final class TerminalRendering: @unchecked Sendable {
     boldFontIdentity = fontIdentity
     italicFontIdentity = fontIdentity
     boldItalicFontIdentity = fontIdentity
-    guard appendAtlasPage() != nil else { throw RendererError.noMemory }
-    resetAtlas()
     glyphResidency.setOnReady { [weak self] in self?.redisplayAfterGlyphReady() }
   }
   /// Why a renderer could not be created.
@@ -569,15 +552,13 @@ public final class TerminalRendering: @unchecked Sendable {
     guard request.width > 0, request.height > 0 else { return .failed }
     glyphResidency.beginFrame(surface: surface.id)
     var residencySubmitted = false
-    var frameLegacyIDs: Set<UUID> = []
     defer {
-      // Release direct-glyph texture/heap references immediately while keeping
-      // array capacities warm for the next frame.
-      scratchTextDirectGlyphQuads.removeAll(keepingCapacity: true)
-      scratchOverlayDirectGlyphQuads.removeAll(keepingCapacity: true)
+      // Release glyph texture references immediately while keeping array
+      // capacities warm for the next frame.
+      scratchTextGlyphQuads.removeAll(keepingCapacity: true)
+      scratchOverlayGlyphQuads.removeAll(keepingCapacity: true)
       if !residencySubmitted {
         glyphResidency.abandonedPreparedFrame()
-        frameLegacyIDs.forEach { glyphResidency.releaseLegacyTexture($0) }
       }
     }
     if metrics != SIMD2(request.cellWidth, request.cellHeight) || fontSize != request.fontSize
@@ -623,19 +604,8 @@ public final class TerminalRendering: @unchecked Sendable {
     let chromeBackgroundLinear = TerminalTheme.linear(chrome.background)
     let selectionBackgroundLinear = TerminalTheme.linear(request.colors.selectionBackground)
     let selectionForegroundLinear = TerminalTheme.linear(request.colors.selectionForeground)
-    let whiteUV = SIMD4<Float>(0.5 / Float(atlasSize), 0.5 / Float(atlasSize), 0, 0)
+    let whiteUV = SIMD4<Float>(0.5, 0.5, 0, 0)
     var buildingOverlay = false
-    func clearGlyphQuads(_ pages: inout [[Quad]]) {
-      if pages.count < atlases.count {
-        pages.reserveCapacity(atlases.count)
-        while pages.count < atlases.count { pages.append([]) }
-      } else if pages.count > atlases.count {
-        pages.removeLast(pages.count - atlases.count)
-      }
-      for i in pages.indices {
-        pages[i].removeAll(keepingCapacity: true)
-      }
-    }
     func rect(_ x: Int, _ y: Int, _ w: Int, _ h: Int, _ color: SIMD4<Float>) {
       let quad = Quad(rect: SIMD4(Float(x), Float(y), Float(w), Float(h)), uv: whiteUV, color: color)
       if buildingOverlay { scratchOverlayQuads.append(quad) }
@@ -648,40 +618,19 @@ public final class TerminalRendering: @unchecked Sendable {
     func appendGlyph(_ quad: Quad, _ glyph: Glyph) {
       var quad = quad
       quad.material = SIMD4(glyph.kind == .mask ? 0 : 1, 0, 0, 0)
-      if let page = glyph.atlasPage {
-        if buildingOverlay {
-          while scratchOverlayGlyphQuads.count <= page { scratchOverlayGlyphQuads.append([]) }
-          scratchOverlayGlyphQuads[page].append(quad)
-        } else {
-          while scratchTextGlyphQuads.count <= page { scratchTextGlyphQuads.append([]) }
-          scratchTextGlyphQuads[page].append(quad)
-        }
-      } else if let texture = glyph.texture {
-        if buildingOverlay {
-          scratchOverlayDirectGlyphQuads.append((quad, texture, glyph.heap, glyph.legacyID))
-        } else {
-          scratchTextDirectGlyphQuads.append((quad, texture, glyph.heap, glyph.legacyID))
-        }
-        if let id = glyph.legacyID { frameLegacyIDs.insert(id) }
+      if buildingOverlay {
+        scratchOverlayGlyphQuads.append((quad, glyph.texture))
+      } else {
+        scratchTextGlyphQuads.append((quad, glyph.texture))
       }
     }
-    var needsReset = false
-    for pass in 0..<2 {
-      scratchTextQuads.removeAll(keepingCapacity: true)
-      scratchBackgrounds.removeAll(keepingCapacity: true)
-      scratchDecorations.removeAll(keepingCapacity: true)
-      clearGlyphQuads(&scratchTextGlyphQuads)
-      scratchTextDirectGlyphQuads.removeAll(keepingCapacity: true)
-      frameAtlasPages.removeAll(keepingCapacity: true)
-      frameAtlasPages.insert(0)
-      directGlyphBytes = 0
-      directGlyphCount = 0
-      directGlyphExhausted = false
-      replacementGlyph = nil
-      needsReset = false
-      var linkSegment = 0
-      var selectionSegment = 0
-      for (r, row) in snap.rows.enumerated() {
+    scratchTextQuads.removeAll(keepingCapacity: true)
+    scratchBackgrounds.removeAll(keepingCapacity: true)
+    scratchDecorations.removeAll(keepingCapacity: true)
+    scratchTextGlyphQuads.removeAll(keepingCapacity: true)
+    var linkSegment = 0
+    var selectionSegment = 0
+    for (r, row) in snap.rows.enumerated() {
         let currentSearch = currentSearchRows.isEmpty ? nil : currentSearchRows[r]
         let otherSearch = otherSearchRows.isEmpty ? nil : otherSearchRows[r]
         // The column after the ligature run being drawn; its later cells
@@ -840,13 +789,9 @@ public final class TerminalRendering: @unchecked Sendable {
           }
         }
       }
-      if !needsReset || pass == 1 { break }
-      resetAtlas()
-    }
     buildingOverlay = true
     scratchOverlayQuads.removeAll(keepingCapacity: true)
-    clearGlyphQuads(&scratchOverlayGlyphQuads)
-    scratchOverlayDirectGlyphQuads.removeAll(keepingCapacity: true)
+    scratchOverlayGlyphQuads.removeAll(keepingCapacity: true)
     if snap.cursor.visible && snap.following_tail && request.cursorVisible {
       let x = request.inset + snap.cursor.col * request.cellWidth
       let y = request.inset + snap.cursor.row * request.cellHeight
@@ -931,7 +876,7 @@ public final class TerminalRendering: @unchecked Sendable {
         RendererMetrics.recordSubstituteGlyphFallback()
       }
     }
-    RendererMetrics.recordGlyphFallbackFrame(bytes: directGlyphBytes, count: directGlyphCount)
+    RendererMetrics.recordGlyphFallbackFrame(bytes: 0, count: 0)
     if !imageTextures.isEmpty {
       if snap.images.isEmpty {
         imageTextures = imageTextures.filter { $0.key.surface != surface.id }
@@ -997,10 +942,9 @@ public final class TerminalRendering: @unchecked Sendable {
     // buffers and returned when the GPU has finished the frame. Each image is
     // drawn in exactly one of the three image passes.
     let frameQuadCount =
-      scratchBackgrounds.count + scratchTextQuads.count + scratchTextGlyphQuads.reduce(0) { $0 + $1.count }
+      scratchBackgrounds.count + scratchTextQuads.count + scratchTextGlyphQuads.count
       + scratchDecorations.count
-      + scratchTextDirectGlyphQuads.count + scratchOverlayQuads.count + scratchOverlayGlyphQuads.reduce(0) { $0 + $1.count }
-      + scratchOverlayDirectGlyphQuads.count + snap.images.count
+      + scratchOverlayQuads.count + scratchOverlayGlyphQuads.count + snap.images.count
     let frameQuads = takeQuadBuffer(bytes: MemoryLayout<Quad>.stride * frameQuadCount)
     var frameQuadOffset = 0
     func drawQuads(_ items: [Quad], texture: MTLTexture, state: MTLRenderPipelineState) {
@@ -1028,6 +972,40 @@ public final class TerminalRendering: @unchecked Sendable {
       encoder.drawPrimitives(
         type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: items.count)
       frameQuadOffset += length
+    }
+    func drawBatchedGlyphQuads(_ items: [(quad: Quad, texture: MTLTexture)], state: MTLRenderPipelineState) {
+      guard !items.isEmpty else { return }
+      let stride = MemoryLayout<Quad>.stride
+      let scrollOffset = request.scrollOffsetPixels
+      var index = 0
+      while index < items.count {
+        let texture = items[index].texture
+        var end = index + 1
+        while end < items.count && items[end].texture === texture { end += 1 }
+        let count = end - index
+        let length = stride * count
+        guard let frameQuads, frameQuadOffset + length <= frameQuads.length else {
+          RendererMetrics.recordQuadBufferDrop(count)
+          index = end
+          continue
+        }
+        let typed = (frameQuads.contents() + frameQuadOffset).bindMemory(to: Quad.self, capacity: count)
+        if scrollOffset == 0 {
+          for i in 0..<count { typed[i] = items[index + i].quad }
+        } else {
+          for i in 0..<count {
+            var item = items[index + i].quad
+            item.rect.y += scrollOffset
+            typed[i] = item
+          }
+        }
+        encoder.setRenderPipelineState(state)
+        encoder.setVertexBuffer(frameQuads, offset: frameQuadOffset, index: 0)
+        encoder.setFragmentTexture(texture, index: 0)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: count)
+        frameQuadOffset += length
+        index = end
+      }
     }
     func drawQuad(_ item: Quad, texture: MTLTexture, state: MTLRenderPipelineState) {
       let length = MemoryLayout<Quad>.stride
@@ -1075,23 +1053,17 @@ public final class TerminalRendering: @unchecked Sendable {
     }
     encoder.setScissorRect(MTLScissorRect(x: request.inset, y: request.inset, width: clipWidth, height: clipHeight))
     drawImages { $0 < -1_073_741_824 }
-    drawQuads(scratchBackgrounds, texture: atlases[0], state: pipeline)
+    drawQuads(scratchBackgrounds, texture: whiteTexture, state: pipeline)
     drawImages { $0 < 0 && $0 >= -1_073_741_824 }
-    drawQuads(scratchTextQuads, texture: atlases[0], state: pipeline)
-    for (page, quads) in scratchTextGlyphQuads.enumerated() {
-      drawQuads(quads, texture: atlases[page], state: pipeline)
-    }
-    for item in scratchTextDirectGlyphQuads { drawQuad(item.quad, texture: item.texture, state: pipeline) }
+    drawQuads(scratchTextQuads, texture: whiteTexture, state: pipeline)
+    drawBatchedGlyphQuads(scratchTextGlyphQuads, state: pipeline)
     // Glyph descenders and antialias coverage can overlap decorations. Draw
     // the requested solid ink after every glyph representation so its color
     // and shape do not depend on font coverage or asynchronous residency.
-    drawQuads(scratchDecorations, texture: atlases[0], state: pipeline)
+    drawQuads(scratchDecorations, texture: whiteTexture, state: pipeline)
     drawImages { $0 >= 0 }
-    drawQuads(scratchOverlayQuads, texture: atlases[0], state: pipeline)
-    for (page, quads) in scratchOverlayGlyphQuads.enumerated() {
-      drawQuads(quads, texture: atlases[page], state: pipeline)
-    }
-    for item in scratchOverlayDirectGlyphQuads { drawQuad(item.quad, texture: item.texture, state: pipeline) }
+    drawQuads(scratchOverlayQuads, texture: whiteTexture, state: pipeline)
+    drawBatchedGlyphQuads(scratchOverlayGlyphQuads, state: pipeline)
     encoder.endEncoding()
     RendererMetrics.recordPresentation(
       requestWidth: request.width, requestHeight: request.height,
@@ -1103,18 +1075,16 @@ public final class TerminalRendering: @unchecked Sendable {
       blit.endEncoding()
     }
     #endif
-    let retiredFallbackIDs = frameLegacyIDs
     let completedRevision = snap.revision
     glyphResidency.finishFrameDemand()
     glyphResidency.submitted()
     RendererMetrics.recordResidency(glyphResidency.diagnostics())
     residencySubmitted = true
-    command.addCompletedHandler { [weak self, retiredFallbackIDs, surface, frameQuads] command in
+    command.addCompletedHandler { [weak self, surface, frameQuads] command in
       guard let self else { return }
       self.executor.async {
         if let frameQuads { self.returnQuadBuffer(frameQuads) }
         RendererMetrics.completeGlyphFrame(revision: completedRevision)
-        retiredFallbackIDs.forEach { self.glyphResidency.releaseLegacyTexture($0) }
         self.glyphResidency.completedSubmission()
         self.completed(
           surface: surface, generation: generation, revision: completedRevision, command: command)
