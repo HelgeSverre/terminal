@@ -513,6 +513,13 @@ import TerminalUI
         controller.paneDrag.isDragging, let drop = controller.paneDrag.pendingDrop,
         drop.target === target, drop.edge == .bottom
       else { return finish(error: "dragging a pane header did not aim at the bottom of the pane under the pointer") }
+      // The pane follows the pointer at a share of its size, with its frame
+      // and so its grid untouched, and the saved layout still names it.
+      guard let pane = desktopPane, let lift = controller.paneDrag.lift, lift.presentation === panePresentation(pane),
+        abs(lift.host.frame.width - lift.presentation.frame.width * PaneDragController.liftScale) <= 1,
+        lift.presentation.frame.size == lift.placeholder.frame.size,
+        controller.layout()?.root.panes.count == controller.panes.count
+      else { return finish(error: "a dragged pane did not follow the pointer as a scaled live pane") }
       let bottom = NSPoint(x: targetPresentation.bounds.midX, y: targetPresentation.bounds.maxY - 12)
       guard send(.leftMouseUp, at: targetPresentation.convert(bottom, to: nil), in: window) else {
         return finish(error: "could not release the dragged pane")
@@ -613,7 +620,13 @@ import TerminalUI
       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
       context: nil, eventNumber: mouseEventNumber, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
     else { return false }
-    window.sendEvent(event)
+    // Once a drag is under way the controller follows the mouse through the
+    // application's event monitors, which only see events the app dispatches.
+    if type != .leftMouseDown && controller.paneDrag.isDragging {
+      NSApp.sendEvent(event)
+    } else {
+      window.sendEvent(event)
+    }
     return true
   }
 

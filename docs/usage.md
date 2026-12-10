@@ -64,8 +64,9 @@ A pane in a split can move to another place in the same window. Drag its
 title header onto another pane. With headers hidden, move the pointer to the
 top of the pane and drag the handle that appears in the middle.
 
-The pane under the pointer highlights the half the moved pane will take: left,
-right, top or bottom, whichever edge is nearest. Release to drop it there. The
+A small live copy of the pane follows the pointer. The pane under the pointer
+highlights the half the moved pane will take: left, right, top or bottom,
+whichever edge is nearest. Release to drop it there. The
 target pane is split in half; other dividers stay where they are unless a
 pane would fall below its minimum size. The moved pane keeps its program and
 scrollback and takes focus.

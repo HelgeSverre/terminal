@@ -82,6 +82,11 @@ final class PaneGrabHandle: NSView {
   /// A press on an unfocused window's handle starts the move at once.
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+  /// The move ended without this view seeing the release.
+  func endPress() {
+    isPressed = false
+    _ = gesture.release()
+  }
   override func mouseDown(with event: NSEvent) {
     isPressed = true
     gesture.press(at: event.locationInWindow)
@@ -104,25 +109,47 @@ final class PaneGrabHandle: NSView {
 }
 
 /// Drawn over the window's panes for the length of a move: it shades the
-/// pane being moved and marks the half of another pane it would take.
-/// Pointer events pass through it.
+/// place the pane left and marks the half of another pane it would take.
+/// The mark glides from one half to the next. Pointer events pass through.
 final class PaneDropOverlay: NSView {
-  var source = NSRect.zero { didSet { needsDisplay = true } }
-  var destination: NSRect? { didSet { needsDisplay = true } }
+  private let shade = CALayer()
+  private let highlight = CALayer()
+  var source = NSRect.zero { didSet { place(shade, source, animated: false) } }
+  var destination: NSRect? {
+    didSet {
+      // It appears in place and glides only between two halves.
+      let gliding = !highlight.isHidden && destination != nil
+      if let destination { place(highlight, destination.insetBy(dx: 1, dy: 1), animated: gliding) }
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      highlight.isHidden = destination == nil
+      CATransaction.commit()
+    }
+  }
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+    shade.backgroundColor = NSColor.black.withAlphaComponent(0.35).cgColor
+    highlight.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.22).cgColor
+    highlight.borderColor = NSColor.controlAccentColor.cgColor
+    highlight.borderWidth = 2
+    highlight.cornerRadius = 4
+    highlight.isHidden = true
+    layer?.addSublayer(shade)
+    layer?.addSublayer(highlight)
+  }
+  required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
 
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-  override func draw(_ dirtyRect: NSRect) {
-    NSColor.black.withAlphaComponent(0.35).setFill()
-    source.fill()
-    guard let destination else { return }
-    let accent = NSColor.controlAccentColor
-    accent.withAlphaComponent(0.22).setFill()
-    destination.fill()
-    accent.setStroke()
-    let outline = NSBezierPath(rect: destination.insetBy(dx: 1, dy: 1))
-    outline.lineWidth = 2
-    outline.stroke()
+  private func place(_ layer: CALayer, _ rect: NSRect, animated: Bool) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(!animated)
+    CATransaction.setAnimationDuration(0.14)
+    CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+    layer.frame = rect
+    CATransaction.commit()
   }
 }
 
@@ -130,10 +157,24 @@ final class PaneDropOverlay: NSView {
 /// drop or its cancellation.
 @MainActor
 final class PaneDragController {
+  /// The share of its size at which a dragged pane follows the pointer.
+  static let liftScale: CGFloat = 0.4
+
+  /// A pane taken out of the split tree to follow the pointer. Its
+  /// placeholder keeps its place, and its frame keeps its size, so the
+  /// session is not resized: the host draws it smaller by scaling its bounds.
+  struct Lift {
+    let presentation: TerminalPanePresentationView
+    let placeholder: NSView
+    let host: NSView
+    let id: PaneID
+  }
   private struct Drag {
     let pane: TerminalCanvasView
     let overlay: PaneDropOverlay
     let escapeMonitor: Any?
+    let mouseMonitor: Any?
+    var lift: Lift?
     var drop: (target: TerminalCanvasView, edge: PaneEdge)?
   }
   private weak var window: TerminalWindow?
@@ -141,6 +182,8 @@ final class PaneDragController {
   var isDragging: Bool { drag != nil }
   /// Where the pane would land if released now.
   var pendingDrop: (target: TerminalCanvasView, edge: PaneEdge)? { drag?.drop }
+  /// The pane that is out of the tree while it is dragged.
+  var lift: Lift? { drag?.lift }
 
   init(window: TerminalWindow) { self.window = window }
 
@@ -152,29 +195,95 @@ final class PaneDragController {
     overlay.autoresizingMask = [.width, .height]
     window.container.addSubview(overlay)
     overlay.source = overlay.convert(presentation.bounds, from: presentation)
-    let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+    let escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
       guard event.keyCode == 53, let self, self.isDragging else { return event }
       self.cancel()
       return nil
     }
+    // The lifted pane leaves the window's view tree for a moment, and the
+    // view that took the press stops getting the drag. Follow the mouse here.
+    let mouse = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
+      guard let self, self.isDragging, event.window === self.window?.window else { return event }
+      if event.type == .leftMouseUp {
+        self.end(at: event.locationInWindow)
+      } else {
+        self.move(to: event.locationInWindow)
+      }
+      return nil
+    }
     NSCursor.closedHand.push()
-    drag = Drag(pane: pane, overlay: overlay, escapeMonitor: monitor, drop: nil)
+    drag = Drag(
+      pane: pane,
+      overlay: overlay,
+      escapeMonitor: escape,
+      mouseMonitor: mouse,
+      lift: lift(presentation, of: pane, into: overlay),
+      drop: nil
+    )
+    if let point = window.window?.mouseLocationOutsideOfEventStream { move(to: point) }
+  }
+
+  private func lift(
+    _ presentation: TerminalPanePresentationView, of pane: TerminalCanvasView, into overlay: PaneDropOverlay
+  ) -> Lift? {
+    guard let parent = presentation.superview, let id = UUID(uuidString: pane.automationID) else { return nil }
+    let size = presentation.frame.size
+    let placeholder = NSView(frame: presentation.frame)
+    placeholder.autoresizingMask = presentation.autoresizingMask
+    parent.replaceSubview(presentation, with: placeholder)
+    let host = NSView(frame: NSRect(origin: .zero, size: size))
+    host.wantsLayer = true
+    let shadow = NSShadow()
+    shadow.shadowColor = NSColor.black.withAlphaComponent(0.6)
+    shadow.shadowBlurRadius = 24
+    shadow.shadowOffset = NSSize(width: 0, height: -10)
+    host.shadow = shadow
+    host.layer?.borderColor = NSColor.white.withAlphaComponent(0.25).cgColor
+    host.layer?.borderWidth = 1
+    host.alphaValue = 0.95
+    overlay.addSubview(host)
+    presentation.autoresizingMask = []
+    presentation.frame = NSRect(origin: .zero, size: size)
+    host.addSubview(presentation)
+    return Lift(presentation: presentation, placeholder: placeholder, host: host, id: PaneID(id))
+  }
+
+  private func putBack(_ lift: Lift) {
+    lift.presentation.removeFromSuperview()
+    lift.placeholder.superview?.replaceSubview(lift.placeholder, with: lift.presentation)
+    lift.presentation.frame = lift.placeholder.frame
+    lift.presentation.autoresizingMask = [.width, .height]
+    lift.host.removeFromSuperview()
   }
 
   /// `point` is in window coordinates.
   func move(to point: NSPoint) {
     guard var current = drag, let window else { return }
     current.drop = nil
-    current.overlay.destination = nil
+    var destination: NSRect?
     for target in window.panes where target !== current.pane {
       guard let presentation = window.panePresentation(for: target) else { continue }
       let local = presentation.convert(point, from: nil)
       guard presentation.bounds.contains(local) else { continue }
       let edge = PaneEdge.nearest(to: local, in: presentation.bounds)
       current.drop = (target, edge)
-      current.overlay.destination = current.overlay.convert(
-        edge.half(of: presentation.bounds), from: presentation)
+      destination = current.overlay.convert(edge.half(of: presentation.bounds), from: presentation)
       break
+    }
+    current.overlay.destination = destination
+    if let lift = current.lift {
+      // Hung from the pointer by its top edge, and kept inside the window.
+      let cursor = current.overlay.convert(point, from: nil)
+      let full = lift.presentation.frame.size
+      let size = NSSize(width: full.width * Self.liftScale, height: full.height * Self.liftScale)
+      let bounds = current.overlay.bounds.insetBy(dx: 6, dy: 6)
+      lift.host.frame = NSRect(
+        x: max(bounds.minX, min(bounds.maxX - size.width, cursor.x - size.width / 2)),
+        y: max(bounds.minY, min(bounds.maxY - size.height, cursor.y - size.height + 10)),
+        width: size.width,
+        height: size.height
+      )
+      lift.host.bounds = NSRect(origin: .zero, size: full)
     }
     drag = current
   }
@@ -195,8 +304,12 @@ final class PaneDragController {
   private func finish() {
     guard let current = drag else { return }
     drag = nil
+    if let lift = current.lift { putBack(lift) }
+    // The monitor took the release, so the grip never saw it.
+    window?.panePresentation(for: current.pane)?.moveEnded()
     current.overlay.removeFromSuperview()
     if let monitor = current.escapeMonitor { NSEvent.removeMonitor(monitor) }
+    if let monitor = current.mouseMonitor { NSEvent.removeMonitor(monitor) }
     NSCursor.pop()
   }
 }

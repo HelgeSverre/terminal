@@ -181,6 +181,12 @@ final class TerminalPanePresentationView: NSView {
     )
   }
 
+  /// A move of this pane ended, however its release was delivered.
+  func moveEnded() {
+    grabHandle.endPress()
+    updateGrabHandle()
+  }
+
   /// The pointer entered or left the strip along the top of the pane.
   func pointerEnteredGrabBand(_ inside: Bool) {
     pointerInGrabBand = inside

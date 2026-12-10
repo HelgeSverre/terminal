@@ -550,6 +550,8 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
       zoomed: window.isZoomed, fullScreen: window.styleMask.contains(.fullScreen))
   }
   private func layoutTree(_ view: NSView) -> PaneLayout? {
+    // A pane that is being dragged left a placeholder in its place.
+    if let lift = paneDrag.lift, view === lift.placeholder { return .pane(lift.id) }
     if let presentation = view as? TerminalPanePresentationView,
       let pane = presentation.canvas as? TerminalCanvasView, let id = UUID(uuidString: pane.automationID) {
       return .pane(PaneID(id))
@@ -601,6 +603,8 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
   }
 
   func endPaneZoom() {
+    // Every structural change starts here; none may find a pane out of the tree.
+    paneDrag.cancel()
     guard let zoom = paneZoom else { return }
     paneZoom = nil
     let frame = zoom.placeholder.frame

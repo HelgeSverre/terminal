@@ -86,7 +86,9 @@ split gets ancestor space before its divider is positioned. This keeps AppKit
 layout decisions out of terminal-state callers. Moving a pane within the
 window computes the new tree with `PaneLayout.moving`, re-parents the pane's
 view without touching its session or Metal surface, and then sets every
-divider from that tree. The [pane stress
+divider from that tree. While it is dragged the pane leaves the tree for a
+host view that draws it at a share of its size; a placeholder holds its place,
+and the saved layout still names the pane. The [pane stress
 regressions](../reports/real-tui-pane-stress/README.md) record the failures that
 led to these rules.
 
