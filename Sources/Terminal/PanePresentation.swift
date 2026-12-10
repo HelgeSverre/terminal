@@ -13,7 +13,15 @@ final class TerminalPanePresentationView: NSView {
   let resumeStrip = TerminalResumeStrip(frame: .zero)
   let downloadOffer = TerminalDownloadOfferView(frame: .zero)
   private let header = PaneHeaderView()
+  /// Starts a move of this pane within its window. With a header showing,
+  /// the header is the grip and the handle stays hidden.
+  let grabHandle = PaneGrabHandle()
+  /// The strip along the top of the pane where the pointer brings out the handle.
+  static let grabBandHeight: CGFloat = 28
   private var tracking: NSTrackingArea?
+  private var grabBandTracking: NSTrackingArea?
+  private var canMove = false
+  private var pointerInGrabBand = false
   private var showsHeader = false
   private var isActive = false
   private var isHovered = false
@@ -48,6 +56,8 @@ final class TerminalPanePresentationView: NSView {
   var onSelect: (() -> Void)?
   var onClose: (() -> Void)?
   var onColorChanged: (() -> Void)?
+  /// Reports a drag of this pane by its handle or header.
+  var onMove = PaneMoveCallbacks()
   var savedColor: String? { chosenColor?.hex }
   var isChoosingColor: Bool { colorPopover.isShown }
   func dismissColorPopover() { colorPopover.dismiss() }
@@ -67,6 +77,18 @@ final class TerminalPanePresentationView: NSView {
     addSubview(resumeStrip)
     resumeStrip.onDismiss = { [weak self] in self?.needsLayout = true }
     addSubview(downloadOffer)
+    addSubview(grabHandle)
+    let move = PaneMoveCallbacks(
+      began: { [weak self] in self?.onMove.began?() },
+      moved: { [weak self] point in self?.onMove.moved?(point) },
+      ended: { [weak self] point in
+        self?.onMove.ended?(point)
+        self?.updateGrabHandle()
+      },
+      released: { [weak self] in self?.updateGrabHandle() }
+    )
+    grabHandle.callbacks = move
+    header.onMove = move
     header.onSelect = { [weak self] in self?.onSelect?() }
     header.onChooseColor = { [weak self] point in self?.showColorPopover(at: point) }
     header.onClose = { [weak self] in self?.onClose?() }
@@ -100,8 +122,11 @@ final class TerminalPanePresentationView: NSView {
   }
 
   func configure(showHeader: Bool, active: Bool, inactiveDim: PaneInactiveDim,
-    defaultColor: PaneChromeColor) {
+    defaultColor: PaneChromeColor, canMove: Bool = false) {
     let changed = showsHeader != showHeader
+    self.canMove = canMove
+    header.canMove = canMove
+    defer { updateGrabHandle() }
     let presentationChanged = changed || isActive != active || self.inactiveDim != inactiveDim
       || self.defaultColor != defaultColor
     self.defaultColor = defaultColor
@@ -148,6 +173,26 @@ final class TerminalPanePresentationView: NSView {
     findBar.frame = NSRect(x: 0, y: height + resumeHeight, width: bounds.width, height: TerminalFindBar.height)
     downloadOffer.frame = NSRect(x: 0, y: max(height, bounds.height - TerminalDownloadOfferView.height),
       width: bounds.width, height: TerminalDownloadOfferView.height)
+    grabHandle.frame = NSRect(
+      x: round((bounds.width - PaneGrabHandle.size.width) / 2),
+      y: 2,
+      width: PaneGrabHandle.size.width,
+      height: PaneGrabHandle.size.height
+    )
+  }
+
+  /// The pointer entered or left the strip along the top of the pane.
+  func pointerEnteredGrabBand(_ inside: Bool) {
+    pointerInGrabBand = inside
+    updateGrabHandle()
+  }
+
+  /// The handle shows while the pointer is in the top strip of a pane that
+  /// can move and has no header to drag, and for as long as it is held.
+  private func updateGrabHandle() {
+    guard !grabHandle.isPressed else { return }
+    let hidden = !(canMove && !showsHeader && pointerInGrabBand)
+    if grabHandle.isHidden != hidden { grabHandle.isHidden = hidden }
   }
 
   override func updateTrackingAreas() {
@@ -156,15 +201,26 @@ final class TerminalPanePresentationView: NSView {
       options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited], owner: self, userInfo: nil)
     addTrackingArea(area)
     tracking = area
+    if let grabBandTracking { removeTrackingArea(grabBandTracking) }
+    let band = NSTrackingArea(
+      rect: NSRect(x: 0, y: 0, width: bounds.width, height: Self.grabBandHeight),
+      options: [.activeAlways, .mouseEnteredAndExited],
+      owner: self,
+      userInfo: nil
+    )
+    addTrackingArea(band)
+    grabBandTracking = band
     super.updateTrackingAreas()
   }
 
   override func mouseEntered(with event: NSEvent) {
+    if event.trackingArea === grabBandTracking { return pointerEnteredGrabBand(true) }
     isHovered = true
     updateHeader()
   }
 
   override func mouseExited(with event: NSEvent) {
+    if event.trackingArea === grabBandTracking { return pointerEnteredGrabBand(false) }
     isHovered = false
     updateHeader()
   }
@@ -227,6 +283,10 @@ private final class PaneHeaderView: NSView {
   /// when opened through accessibility.
   var onChooseColor: ((NSPoint?) -> Void)?
   var onClose: (() -> Void)?
+  /// Dragging the header moves the pane, when the window has another pane.
+  var onMove = PaneMoveCallbacks()
+  var canMove = false
+  private var gesture = PaneGrabGesture()
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -304,7 +364,22 @@ private final class PaneHeaderView: NSView {
 
   override func mouseDown(with event: NSEvent) {
     onSelect?()
+    if canMove { gesture.press(at: event.locationInWindow) }
     super.mouseDown(with: event)
+  }
+
+  override func mouseDragged(with event: NSEvent) {
+    switch gesture.drag(to: event.locationInWindow) {
+    case .none: return super.mouseDragged(with: event)
+    case .began: onMove.began?()
+    case .moved: break
+    }
+    onMove.moved?(event.locationInWindow)
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    guard gesture.release() else { return super.mouseUp(with: event) }
+    onMove.ended?(event.locationInWindow)
   }
 
   override func rightMouseDown(with event: NSEvent) {

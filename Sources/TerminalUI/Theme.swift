@@ -9,7 +9,7 @@ import UIKit
 package enum TerminalTheme {
   static let background: UInt32 = 0x0a0a0b
   static let surface: UInt32 = 0x111113
-  static let raised: UInt32 = 0x1b1c1f
+  package static let raised: UInt32 = 0x1b1c1f
   package static let border: UInt32 = 0x222326
   static let text: UInt32 = 0xe6e6e6
   package static let secondary: UInt32 = 0xb4b5ba

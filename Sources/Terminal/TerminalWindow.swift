@@ -41,6 +41,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
   var paneTitles: [ObjectIdentifier: PaneTitle] = [:]
   var panePresentations: [ObjectIdentifier: TerminalPanePresentationView] = [:]
   var paneZoom: PaneZoomState?
+  private(set) lazy var paneDrag = PaneDragController(window: self)
   private var visualBellEnabled = TerminalPreferences.current.desktop.visualBell
   struct PaneTransfer {
     let pane: TerminalCanvasView
@@ -254,6 +255,18 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
       owner.selectActivePane(pane)
       owner.window?.makeFirstResponder(pane)
     }
+    presentation.onMove = PaneMoveCallbacks(
+      began: { [weak pane] in
+        guard let pane else { return }
+        (pane.window?.windowController as? TerminalWindow)?.paneDrag.begin(pane)
+      },
+      moved: { [weak pane] point in
+        (pane?.window?.windowController as? TerminalWindow)?.paneDrag.move(to: point)
+      },
+      ended: { [weak pane] point in
+        (pane?.window?.windowController as? TerminalWindow)?.paneDrag.end(at: point)
+      }
+    )
     presentation.onClose = { [weak pane] in
       guard let pane, let owner = pane.window?.windowController as? TerminalWindow else { return }
       owner.window?.makeFirstResponder(pane)
@@ -292,7 +305,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
       panePresentation(for: pane)?.setTitle(title)
       panePresentation(for: pane)?.configure(
         showHeader: showHeader, active: pane === activePane, inactiveDim: preferences.inactivePaneDim,
-        defaultColor: preferences.defaultPaneColor)
+        defaultColor: preferences.defaultPaneColor, canMove: panes.count > 1)
     }
     guard let previousMinimum, let root else { return false }
     let currentMinimum = terminalMinimumSize(root)
@@ -321,15 +334,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
     guard let current = focusedPane,
       let currentPresentation = panePresentation(for: current), let parent = currentPresentation.superview
     else { return }
-    let frame = currentPresentation.frame
-    let mask = currentPresentation.autoresizingMask
-    let split = TerminalSplitView(frame: frame, vertical: vertical)
-    parent.replaceSubview(currentPresentation, with: split)
-    split.autoresizingMask = mask
-    if root === currentPresentation { root = split }
-    currentPresentation.frame = split.bounds
-    currentPresentation.autoresizingMask = [.width, .height]
-    split.addArrangedSubview(currentPresentation)
+    let split = enclose(currentPresentation, in: parent, vertical: vertical)
     let pane = makePane(launch: current.session.siblingLaunch)
     guard let presentation = panePresentation(for: pane) else { return }
     presentation.frame = split.bounds
@@ -347,6 +352,76 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
     reconcileLayout()
     window?.makeFirstResponder(pane)
     panes.forEach { $0.updateFocus() }
+  }
+  /// Puts a new split where `presentation` is and makes `presentation` its
+  /// only child so far.
+  private func enclose(
+    _ presentation: TerminalPanePresentationView, in parent: NSView, vertical: Bool
+  ) -> TerminalSplitView {
+    let mask = presentation.autoresizingMask
+    let split = TerminalSplitView(frame: presentation.frame, vertical: vertical)
+    parent.replaceSubview(presentation, with: split)
+    split.autoresizingMask = mask
+    if root === presentation { root = split }
+    presentation.frame = split.bounds
+    presentation.autoresizingMask = [.width, .height]
+    split.addArrangedSubview(presentation)
+    return split
+  }
+  /// Moves `pane` out of its split and into the `edge` half of `target`,
+  /// with its session and surface untouched. The tree changes as
+  /// `PaneLayout.moving` describes: the new split is halved and every other
+  /// split keeps its ratio.
+  func movePane(_ pane: TerminalCanvasView, to edge: PaneEdge, of target: TerminalCanvasView) {
+    endPaneZoom()
+    guard pane !== target, panes.contains(where: { $0 === pane }),
+      panes.contains(where: { $0 === target }),
+      let presentation = panePresentation(for: pane),
+      let source = presentation.superview as? NSSplitView,
+      let targetPresentation = panePresentation(for: target),
+      let paneID = UUID(uuidString: pane.automationID),
+      let targetID = UUID(uuidString: target.automationID),
+      let moved = root.flatMap(layoutTree)?.moving(PaneID(paneID), to: edge, of: PaneID(targetID))
+    else { return }
+    removeFromTree(presentation, in: source)
+    // The target may just have taken its old split's place; ask it now.
+    guard let parent = targetPresentation.superview else { return }
+    let split = enclose(targetPresentation, in: parent, vertical: edge.splitsVertically)
+    presentation.frame = split.bounds
+    presentation.autoresizingMask = [.width, .height]
+    if edge.comesFirst {
+      split.insertArrangedSubview(presentation, at: 0)
+    } else {
+      split.addArrangedSubview(presentation)
+    }
+    split.adjustSubviews()
+    selectActivePane(pane)
+    // Replacing arranged subviews lets AppKit redistribute the splits above
+    // them. Put every divider where the moved tree says, then make room for
+    // minimum sizes.
+    reconcileLayout()
+    if let root { applyRatios(moved, to: root) }
+    reconcileLayout()
+    window?.makeFirstResponder(pane)
+    panes.forEach {
+      $0.updateFocus()
+      $0.refresh()
+    }
+    recoveryChanged()
+  }
+  /// Takes `presentation` out of `split` and leaves the split's other child
+  /// in the split's place.
+  private func removeFromTree(_ presentation: TerminalPanePresentationView, in split: NSSplitView) {
+    presentation.removeFromSuperview()
+    guard split.arrangedSubviews.count == 1, let survivor = split.arrangedSubviews.first,
+      let parent = split.superview
+    else { return }
+    let frame = split.frame
+    survivor.removeFromSuperview()
+    parent.replaceSubview(split, with: survivor)
+    survivor.frame = frame
+    survivor.autoresizingMask = [.width, .height]
+    if root === split { root = survivor }
   }
   func reconcileLayout() {
     guard !reconcilingLayout, let root else { return }
@@ -407,17 +482,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
     panes.removeAll { $0 === pane }
     paneTitles[ObjectIdentifier(pane)] = nil
     panePresentations[ObjectIdentifier(pane)] = nil
-    presentation.removeFromSuperview()
-    if split.arrangedSubviews.count == 1, let survivor = split.arrangedSubviews.first,
-      let parent = split.superview
-    {
-      let frame = split.frame
-      survivor.removeFromSuperview()
-      parent.replaceSubview(split, with: survivor)
-      survivor.frame = frame
-      survivor.autoresizingMask = [.width, .height]
-      if root === split { root = survivor }
-    }
+    removeFromTree(presentation, in: split)
     return title
   }
   /// Closes `pane`, and the window with it when it is the only one.

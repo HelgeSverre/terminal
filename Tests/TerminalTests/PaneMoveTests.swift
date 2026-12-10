@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Testing
 @testable import TerminalApp
 
@@ -99,5 +99,112 @@ import Testing
     #expect(PaneEdge.right.half(of: rect) == CGRect(x: 500, y: 50, width: 400, height: 200))
     #expect(PaneEdge.top.half(of: rect) == CGRect(x: 100, y: 50, width: 800, height: 100))
     #expect(PaneEdge.bottom.half(of: rect) == CGRect(x: 100, y: 150, width: 800, height: 100))
+  }
+}
+
+@Suite @MainActor struct PaneGripTests {
+  private func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, in window: NSWindow)
+    -> NSEvent
+  {
+    NSEvent.mouseEvent(
+      with: type,
+      location: NSPoint(x: x, y: y),
+      modifierFlags: [],
+      timestamp: 0,
+      windowNumber: window.windowNumber,
+      context: nil,
+      eventNumber: 0,
+      clickCount: 1,
+      pressure: type == .leftMouseUp ? 0 : 1
+    )!
+  }
+
+  @Test func aPressBecomesAMoveOnlyPastTheThreshold() {
+    var gesture = PaneGrabGesture()
+    let beforePress = gesture.drag(to: NSPoint(x: 50, y: 50))
+    #expect(beforePress == .none)
+    gesture.press(at: NSPoint(x: 10, y: 10))
+    let short = gesture.drag(to: NSPoint(x: 12, y: 11))
+    #expect(short == .none)
+    #expect(!gesture.isMoving)
+    let far = gesture.drag(to: NSPoint(x: 10 + PaneGrabGesture.threshold, y: 10))
+    #expect(far == .began)
+    let back = gesture.drag(to: NSPoint(x: 11, y: 10))
+    #expect(back == .moved)
+    let moved = gesture.release()
+    #expect(moved)
+    let again = gesture.release()
+    #expect(!again)
+  }
+
+  /// The handle is the grip only for a pane that can move and has no header.
+  @Test func handleShowsInTheTopStripOfAMovablePaneWithoutAHeader() {
+    let presentation = TerminalPanePresentationView(canvas: NSView())
+    presentation.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+    #expect(presentation.grabHandle.isHidden)
+
+    presentation.configure(
+      showHeader: false, active: true, inactiveDim: .five, defaultColor: .standard)
+    presentation.pointerEnteredGrabBand(true)
+    #expect(presentation.grabHandle.isHidden)
+
+    presentation.configure(
+      showHeader: false, active: true, inactiveDim: .five, defaultColor: .standard, canMove: true)
+    #expect(!presentation.grabHandle.isHidden)
+    presentation.layoutSubtreeIfNeeded()
+    #expect(abs(presentation.grabHandle.frame.midX - 200) <= 0.5)
+    #expect(presentation.grabHandle.frame.maxY <= TerminalPanePresentationView.grabBandHeight)
+
+    presentation.pointerEnteredGrabBand(false)
+    #expect(presentation.grabHandle.isHidden)
+
+    presentation.pointerEnteredGrabBand(true)
+    presentation.configure(
+      showHeader: true, active: true, inactiveDim: .five, defaultColor: .standard, canMove: true)
+    #expect(presentation.grabHandle.isHidden)
+  }
+
+  /// A click on the handle moves nothing; a drag reports its start, every
+  /// point and its end, and the handle stays out while it is held.
+  @Test func handleReportsADragAndIgnoresAClick() {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+      styleMask: [.borderless],
+      backing: .buffered,
+      defer: false
+    )
+    let presentation = TerminalPanePresentationView(canvas: NSView())
+    presentation.frame = window.contentView!.bounds
+    window.contentView!.addSubview(presentation)
+    presentation.configure(
+      showHeader: false, active: true, inactiveDim: .five, defaultColor: .standard, canMove: true)
+    presentation.pointerEnteredGrabBand(true)
+    var began = 0
+    var points: [NSPoint] = []
+    var ended: [NSPoint] = []
+    presentation.onMove = PaneMoveCallbacks(
+      began: { began += 1 },
+      moved: { points.append($0) },
+      ended: { ended.append($0) }
+    )
+    let handle = presentation.grabHandle
+
+    handle.mouseDown(with: mouse(.leftMouseDown, 200, 290, in: window))
+    handle.mouseDragged(with: mouse(.leftMouseDragged, 201, 290, in: window))
+    handle.mouseUp(with: mouse(.leftMouseUp, 201, 290, in: window))
+    #expect(began == 0)
+    #expect(points.isEmpty)
+    #expect(ended.isEmpty)
+
+    handle.mouseDown(with: mouse(.leftMouseDown, 200, 290, in: window))
+    presentation.pointerEnteredGrabBand(false)
+    #expect(!handle.isHidden)
+    handle.mouseDragged(with: mouse(.leftMouseDragged, 210, 280, in: window))
+    handle.mouseDragged(with: mouse(.leftMouseDragged, 300, 100, in: window))
+    handle.mouseUp(with: mouse(.leftMouseUp, 300, 100, in: window))
+    #expect(began == 1)
+    #expect(points == [NSPoint(x: 210, y: 280), NSPoint(x: 300, y: 100)])
+    #expect(ended == [NSPoint(x: 300, y: 100)])
+    #expect(handle.isHidden)
   }
 }
