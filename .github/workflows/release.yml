@@ -83,7 +83,7 @@ jobs:
       - name: Build release tool
         run: |
           mkdir -p target/native
-          xcrun swiftc -O "$PWD"/tools/Dev/*.swift -o target/native/dev
+          xcrun swiftc -swift-version 6 -O "$PWD"/tools/Dev/*.swift -o target/native/dev
 
       - name: Validate version and source
         id: metadata
@@ -100,7 +100,7 @@ jobs:
       - name: Build release app and distribution tool
         run: |
           target/native/dev bundle release
-          xcrun swiftc -parse-as-library tools/Distribution.swift tools/Dev/DistributionCore.swift tools/Dev/SigningOrder.swift -o target/native/distribute
+          xcrun swiftc -swift-version 6 -parse-as-library tools/Distribution.swift tools/Dev/DistributionCore.swift tools/Dev/SigningOrder.swift -o target/native/distribute
 
       - name: Import release credentials
         env:
@@ -169,7 +169,7 @@ jobs:
       - name: Build release tool
         run: |
           mkdir -p target/native
-          xcrun swiftc -O "$PWD"/tools/Dev/*.swift -o target/native/dev
+          xcrun swiftc -swift-version 6 -O "$PWD"/tools/Dev/*.swift -o target/native/dev
 
       - name: Publish verified assets and update cask
         env:
