@@ -28,6 +28,8 @@ import TerminalUI
   private var focusThief: NSWindow?
   private var desktopPane: TerminalCanvasView?
   private var desktopTree: PaneLayout?
+  private var rearrangedTree: PaneLayout?
+  private var dragTarget: TerminalCanvasView?
   private var desktopDestination: TerminalWindow?
   private var desktopEvidence: [String: Any] = [:]
 
@@ -50,7 +52,10 @@ import TerminalUI
     case headersOff, headersOn, verifyHeadersOn
     case prepareNarrowLeaf, positionNarrowLeaf, splitNarrowLeaf, verifyNarrowLeaf
     case resizeNarrowSmaller, verifyNarrowSmaller, resizeNarrowLarger, verifyNarrowLarger
-    case zoomPane, verifyZoom, verifyUnzoom, movePane, verifyMove, verifyMovedTitle
+    case zoomPane, verifyZoom, verifyUnzoom
+    case rearrangePane, verifyRearrange, dragPane, verifyDragTarget, verifyDrop
+    case dragToCancel, cancelDrag, verifyCancel
+    case movePane, verifyMove, verifyMovedTitle
   }
 
   private func schedule(_ step: Step) {
@@ -463,6 +468,109 @@ import TerminalUI
         return finish(error: "unzoom did not restore original split layout")
       }
       desktopEvidence["pane_zoom_restored_layout"] = true
+      schedule(.rearrangePane)
+
+    case .rearrangePane:
+      guard let pane = desktopPane, let target = controller.panes.first(where: { $0 !== pane }),
+        let tree = controller.layout()?.root
+      else { return finish(error: "missing panes before rearranging") }
+      rearrangedTree = tree.moving(paneID(pane), to: .left, of: paneID(target))
+      controller.movePane(pane, to: .left, of: target)
+      schedule(.verifyRearrange)
+
+    case .verifyRearrange:
+      guard let window = controller.window, let pane = desktopPane else {
+        return finish(error: "missing window after rearranging")
+      }
+      settle(window)
+      guard let error = rearrangementError(of: pane, expected: rearrangedTree, in: window) else {
+        desktopEvidence["pane_rearranged_in_place"] = true
+        return schedule(.dragPane)
+      }
+      finish(error: "moving a pane within the window \(error)", extra: rearrangementEvidence(in: window))
+
+    case .dragPane:
+      // The header is the grip while pane titles show; drag it as a user would.
+      guard let window = controller.window, let pane = desktopPane, let presentation = panePresentation(pane),
+        let target = controller.panes.last(where: { $0 !== pane })
+      else { return finish(error: "missing panes before dragging") }
+      presentationPreferencesBeforeToggle = TerminalPreferences.load()
+      controller.applyPanePresentationPreferences(presentationPreferences(showTitles: true))
+      settle(window)
+      dragTarget = target
+      rearrangedTree = controller.layout()?.root.moving(paneID(pane), to: .bottom, of: paneID(target))
+      guard beginDrag(of: presentation, in: window), let targetPresentation = panePresentation(target) else {
+        return finish(error: "could not press and drag the pane header")
+      }
+      let bottom = NSPoint(x: targetPresentation.bounds.midX, y: targetPresentation.bounds.maxY - 12)
+      guard send(.leftMouseDragged, at: targetPresentation.convert(bottom, to: nil), in: window) else {
+        return finish(error: "could not drag over the target pane")
+      }
+      schedule(.verifyDragTarget)
+
+    case .verifyDragTarget:
+      guard let window = controller.window, let target = dragTarget, let targetPresentation = panePresentation(target),
+        controller.paneDrag.isDragging, let drop = controller.paneDrag.pendingDrop,
+        drop.target === target, drop.edge == .bottom
+      else { return finish(error: "dragging a pane header did not aim at the bottom of the pane under the pointer") }
+      let bottom = NSPoint(x: targetPresentation.bounds.midX, y: targetPresentation.bounds.maxY - 12)
+      guard send(.leftMouseUp, at: targetPresentation.convert(bottom, to: nil), in: window) else {
+        return finish(error: "could not release the dragged pane")
+      }
+      schedule(.verifyDrop)
+
+    case .verifyDrop:
+      guard let window = controller.window, let pane = desktopPane else {
+        return finish(error: "missing window after dropping a pane")
+      }
+      settle(window)
+      guard !controller.paneDrag.isDragging else { return finish(error: "a dropped pane left its drag open") }
+      // Two stacked panes at their minimum height push the divider above
+      // them, so only the shape of the tree is compared here.
+      guard let error = rearrangementError(of: pane, expected: rearrangedTree, ratioTolerance: 1, in: window) else {
+        desktopEvidence["pane_dragged_to_edge"] = true
+        return schedule(.dragToCancel)
+      }
+      finish(error: "dropping a dragged pane \(error)", extra: rearrangementEvidence(in: window))
+
+    case .dragToCancel:
+      guard let window = controller.window, let pane = desktopPane, let presentation = panePresentation(pane),
+        let target = controller.panes.first(where: { $0 !== pane }), let targetPresentation = panePresentation(target)
+      else { return finish(error: "missing panes before the cancelled drag") }
+      rearrangedTree = controller.layout()?.root
+      let centre = NSPoint(x: targetPresentation.bounds.midX, y: 30)
+      guard beginDrag(of: presentation, in: window),
+        send(.leftMouseDragged, at: targetPresentation.convert(centre, to: nil), in: window),
+        controller.paneDrag.pendingDrop != nil
+      else { return finish(error: "could not start the drag that is to be cancelled") }
+      schedule(.cancelDrag)
+
+    case .cancelDrag:
+      // Escape reaches the drag through the app's event queue, as a key press does.
+      guard let window = controller.window,
+        let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+          characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)
+      else { return finish(error: "could not synthesize Escape") }
+      NSApp.postEvent(escape, atStart: false)
+      waitFor(.verifyCancel, failure: "Escape did not cancel a pane drag") { [controller] in
+        !controller.paneDrag.isDragging
+      }
+
+    case .verifyCancel:
+      guard let window = controller.window, let pane = desktopPane, let presentation = panePresentation(pane) else {
+        return finish(error: "missing window after the cancelled drag")
+      }
+      // The release that follows a cancelled drag must not move anything.
+      _ = send(.leftMouseUp, at: presentation.convert(NSPoint(x: 40, y: 10), to: nil), in: window)
+      settle(window)
+      guard sameLayout(controller.layout()?.root, rearrangedTree) else {
+        return finish(error: "a cancelled pane drag changed the layout", extra: rearrangementEvidence(in: window))
+      }
+      if let presentationPreferencesBeforeToggle {
+        controller.applyPanePresentationPreferences(presentationPreferencesBeforeToggle)
+      }
+      desktopEvidence["pane_drag_cancelled_by_escape"] = true
       schedule(.movePane)
 
     case .movePane:
@@ -496,11 +604,61 @@ import TerminalUI
     window.contentView?.layoutSubtreeIfNeeded()
   }
 
-  private func sameLayout(_ first: PaneLayout?, _ second: PaneLayout?) -> Bool {
+  private func paneID(_ pane: TerminalCanvasView) -> PaneID { PaneID(UUID(uuidString: pane.automationID)!) }
+
+  private var mouseEventNumber = 9_100
+  private func send(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow) -> Bool {
+    mouseEventNumber += 1
+    guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, eventNumber: mouseEventNumber, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
+    else { return false }
+    window.sendEvent(event)
+    return true
+  }
+
+  /// Presses the pane's header and drags far enough to start a move.
+  private func beginDrag(of presentation: TerminalPanePresentationView, in window: NSWindow) -> Bool {
+    let grip = presentation.convert(NSPoint(x: 40, y: TerminalPanePresentationView.headerHeight / 2), to: nil)
+    return send(.leftMouseDown, at: grip, in: window)
+      && send(.leftMouseDragged, at: NSPoint(x: grip.x + 12, y: grip.y), in: window)
+      && controller.paneDrag.isDragging
+  }
+
+  /// What is wrong after `pane` moved within the window, or nil. The pane
+  /// must still be the same canvas in this window, hold focus, and sit where
+  /// the layout model says; every pane must still have room on screen.
+  private func rearrangementError(
+    of pane: TerminalCanvasView, expected: PaneLayout?, ratioTolerance: Double = 0.03, in window: NSWindow
+  ) -> String? {
+    guard expected != nil, sameLayout(controller.layout()?.root, expected, tolerance: ratioTolerance) else {
+      return "did not produce the layout the model describes"
+    }
+    guard controller.panes.contains(where: { $0 === pane }), pane.window === window,
+      controller.activePane === pane, window.firstResponder === pane
+    else { return "lost the pane's canvas or its focus" }
+    let frames = controller.panes.map { $0.convert($0.bounds, to: window.contentView) }
+    let visible = frames.allSatisfy { $0.width >= 100 && $0.height >= 60 }
+    let overlapping = frames.enumerated().contains { index, frame in
+      frames.dropFirst(index + 1).contains { frame.intersection($0).width > 1 && frame.intersection($0).height > 1 }
+    }
+    return visible && !overlapping ? nil : "left panes hidden or overlapping"
+  }
+
+  private func rearrangementEvidence(in window: NSWindow) -> [String: Any] {
+    [
+      "layout": controller.layout().map { String(describing: $0.root) } ?? "none",
+      "expected": rearrangedTree.map { String(describing: $0) } ?? "none",
+      "leaf_frames": controller.panes.map { NSStringFromRect($0.convert($0.bounds, to: window.contentView)) },
+    ]
+  }
+
+  private func sameLayout(_ first: PaneLayout?, _ second: PaneLayout?, tolerance: Double = 0.002) -> Bool {
     switch (first, second) {
     case let (.pane(a)?, .pane(b)?): return a == b
     case let (.split(av, ar, a1, a2)?, .split(bv, br, b1, b2)?):
-      return av == bv && abs(ar - br) < 0.002 && sameLayout(a1, b1) && sameLayout(a2, b2)
+      return av == bv && abs(ar - br) < tolerance && sameLayout(a1, b1, tolerance: tolerance)
+        && sameLayout(a2, b2, tolerance: tolerance)
     default: return false
     }
   }

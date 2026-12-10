@@ -108,6 +108,7 @@ flowchart LR
 | --- | --- |
 | [Window and pane tree](Sources/Terminal/TerminalWindow.swift) | Windows, tabs, splits, focus, and minimum sizes |
 | [Pane presentation](Sources/Terminal/PanePresentation.swift) | Pane headers, colors, and inactive dimming |
+| [Pane drag](Sources/Terminal/PaneDrag.swift) | Grab handle, drop highlight, and the drag that moves a pane within its window |
 | [Pane color palette](Sources/Terminal/PaneColorPalette.swift) | Swatch grid and hex entry shared by the pane popover and Settings |
 | [Canvas](Sources/TerminalUI/Canvas.swift) | Native input, selection, geometry, and accessibility |
 | [Session](Sources/TerminalHost/TerminalSession.swift) | Child process, PTY transport, ordering, and snapshot publication |

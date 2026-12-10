@@ -83,6 +83,11 @@ Control-Command-Z for zoom, and Control-Command-N to move the pane. Commands
 act on the pane whose canvas or find bar has focus. Splitting, closing, moving
 or focusing another pane ends a zoom first.
 
+A pane can also be dragged to another place in its window by its title header
+or, with headers hidden, by the handle at its top; see [Move a
+pane](usage.md#move-a-pane). The drag has no shortcut and no script command.
+Starting one ends a zoom first.
+
 See [automation](automation.md) for script targeting and bounded reads.
 
 ## Downloads offered by terminal programs

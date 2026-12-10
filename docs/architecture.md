@@ -83,7 +83,10 @@ geometry, it updates the child's PTY window size and publishes a snapshot.
 `TerminalWindow` owns the separate pane layout. On split, close, and window
 resize it recursively allocates each subtree's minimum size. A new nested
 split gets ancestor space before its divider is positioned. This keeps AppKit
-layout decisions out of terminal-state callers. The [pane stress
+layout decisions out of terminal-state callers. Moving a pane within the
+window computes the new tree with `PaneLayout.moving`, re-parents the pane's
+view without touching its session or Metal surface, and then sets every
+divider from that tree. The [pane stress
 regressions](../reports/real-tui-pane-stress/README.md) record the failures that
 led to these rules.
 

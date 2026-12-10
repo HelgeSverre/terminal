@@ -58,6 +58,22 @@ Dimming defaults to 5%; the focused pane and any hovered pane stay fully
 visible. The default color is the darkest gray (`#18191C`); panes without
 their own color follow it, including panes that are already open.
 
+## Move a pane
+
+A pane in a split can move to another place in the same window. Drag its
+title header onto another pane. With headers hidden, move the pointer to the
+top of the pane and drag the handle that appears in the middle.
+
+The pane under the pointer highlights the half the moved pane will take: left,
+right, top or bottom, whichever edge is nearest. Release to drop it there. The
+target pane is split in half; other dividers stay where they are unless a
+pane would fall below its minimum size. The moved pane keeps its program and
+scrollback and takes focus.
+
+Press Escape, or release over the pane being moved or outside every pane, to
+leave the layout as it was. To move a pane to its own window, use **Shell →
+Move Pane to New Window**.
+
 ## Keyboard
 
 | Action | Shortcut |
