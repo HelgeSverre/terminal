@@ -41,6 +41,76 @@ indirect enum PaneLayout: Equatable, Codable {
   static func boundedRatio(_ ratio: Double) -> Double {
     ratio.isFinite ? min(1, max(0, ratio)) : 0.5
   }
+
+  /// The tree after `pane` leaves its place and takes the `edge` half of
+  /// `target`. The split `pane` leaves is replaced by its other child; every
+  /// other ratio is kept. Nil when the two are the same pane or either is
+  /// not in the tree.
+  func moving(_ pane: PaneID, to edge: PaneEdge, of target: PaneID) -> PaneLayout? {
+    guard pane != target, panes.contains(pane), panes.contains(target),
+      let remaining = removing(pane)
+    else { return nil }
+    return remaining.inserting(pane, at: edge, of: target)
+  }
+  private func removing(_ pane: PaneID) -> PaneLayout? {
+    switch self {
+    case .pane(let id): return id == pane ? nil : self
+    case .split(let vertical, let ratio, let first, let second):
+      guard let first = first.removing(pane) else { return second }
+      guard let second = second.removing(pane) else { return first }
+      return .split(vertical: vertical, ratio: ratio, first: first, second: second)
+    }
+  }
+  private func inserting(_ pane: PaneID, at edge: PaneEdge, of target: PaneID) -> PaneLayout {
+    switch self {
+    case .pane(let id):
+      guard id == target else { return self }
+      return .split(
+        vertical: edge.splitsVertically,
+        ratio: 0.5,
+        first: edge.comesFirst ? .pane(pane) : self,
+        second: edge.comesFirst ? self : .pane(pane)
+      )
+    case .split(let vertical, let ratio, let first, let second):
+      return .split(
+        vertical: vertical,
+        ratio: ratio,
+        first: first.inserting(pane, at: edge, of: target),
+        second: second.inserting(pane, at: edge, of: target)
+      )
+    }
+  }
+}
+
+/// The side of a pane that a moved pane takes.
+enum PaneEdge: CaseIterable {
+  case left, right, top, bottom
+
+  /// Left and right place the two panes side by side, which is what
+  /// `NSSplitView.isVertical` means.
+  var splitsVertically: Bool { self == .left || self == .right }
+  /// Whether the moved pane is the first child of the new split.
+  var comesFirst: Bool { self == .left || self == .top }
+
+  /// The edge of `rect` closest to `point`, measured as a share of the
+  /// rect's width and height so that a wide pane does not favour its top
+  /// and bottom. `rect` is in a flipped coordinate system: `minY` is the top.
+  static func nearest(to point: CGPoint, in rect: CGRect) -> PaneEdge {
+    guard rect.width > 0, rect.height > 0 else { return .right }
+    let x = (point.x - rect.minX) / rect.width
+    let y = (point.y - rect.minY) / rect.height
+    let distances: [(PaneEdge, CGFloat)] = [(.left, x), (.right, 1 - x), (.top, y), (.bottom, 1 - y)]
+    return distances.min { $0.1 < $1.1 }!.0
+  }
+  /// The half of a flipped `rect` on this edge.
+  func half(of rect: CGRect) -> CGRect {
+    switch self {
+    case .left: return CGRect(x: rect.minX, y: rect.minY, width: rect.width / 2, height: rect.height)
+    case .right: return CGRect(x: rect.midX, y: rect.minY, width: rect.width / 2, height: rect.height)
+    case .top: return CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height / 2)
+    case .bottom: return CGRect(x: rect.minX, y: rect.midY, width: rect.width, height: rect.height / 2)
+    }
+  }
 }
 
 struct PaneState: Equatable, Codable {
