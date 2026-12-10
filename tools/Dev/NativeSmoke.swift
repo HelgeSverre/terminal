@@ -35,6 +35,8 @@ enum NativeSmoke {
     Mode(name: "resize", report: "resize-smoke", flag: "--resize-smoke", seconds: 90, printsReport: true),
     Mode(name: "intense-resize", report: "intense-resize-smoke", flag: "--intense-resize-smoke", seconds: 75,
          printsReport: true),
+    Mode(name: "pane-drag-stress", report: "pane-drag-stress", flag: "--pane-drag-stress", seconds: 170,
+         printsReport: true),
   ]
 
   static func run(_ arguments: [String]) throws {

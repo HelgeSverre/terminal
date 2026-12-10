@@ -663,13 +663,8 @@ import TerminalUI
   }
 
   private func sameLayout(_ first: PaneLayout?, _ second: PaneLayout?, tolerance: Double = 0.002) -> Bool {
-    switch (first, second) {
-    case let (.pane(a)?, .pane(b)?): return a == b
-    case let (.split(av, ar, a1, a2)?, .split(bv, br, b1, b2)?):
-      return av == bv && abs(ar - br) < tolerance && sameLayout(a1, b1, tolerance: tolerance)
-        && sameLayout(a2, b2, tolerance: tolerance)
-    default: return false
-    }
+    guard let first, let second else { return false }
+    return first.matches(second, ratioTolerance: tolerance)
   }
 
   private func panePresentation(_ pane: TerminalCanvasView) -> TerminalPanePresentationView? {

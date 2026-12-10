@@ -24,10 +24,7 @@ import TerminalUI
 
   private final class PaneState {
     var latest: TerminalSnapshot?
-    var snapshotsChecked = 0
-    var linesChecked = 0
-    var orderViolations = 0
-    var firstViolation: String?
+    var order = SmokeStreamOrder()
     /// The revision when the resizes stopped; a later one shows a live stream.
     var revisionAtSettle: UInt64?
     var arrivedAfterSettle = false
@@ -63,15 +60,11 @@ import TerminalUI
   }
 
   /// The launch for every pane: this executable as a stream.
-  static func launch(from shell: LaunchSpec) -> LaunchSpec {
-    let executable = Bundle.main.executablePath ?? CommandLine.arguments[0]
-    return LaunchSpec(
-      executable: executable, arguments: [executable, SmokeStream.flag], cwd: shell.cwd, launcher: shell.launcher)
-  }
+  static func launch(from shell: LaunchSpec) -> LaunchSpec { SmokeStream.launch(from: shell) }
 
   /// Names the seed the next pane's stream starts from.
   static func seedNextStream(_ index: Int) {
-    setenv(SmokeStream.seedVariable, String(seed &+ UInt64(index)), 1)
+    SmokeStream.seedNextPane(seed &+ UInt64(index))
   }
 
   private func observe(_ pane: TerminalCanvasView) {
@@ -80,7 +73,7 @@ import TerminalUI
     pane.onObservedSnapshot = { [weak self, weak pane] snapshot in
       guard let self, let pane, !self.finished else { return }
       state.latest = snapshot
-      self.check(snapshot, of: pane, into: state)
+      state.order.check(snapshot)
       if self.step == Self.steps, state.secondsToViewGrid == nil, self.hasViewGrid(snapshot, pane) {
         state.secondsToViewGrid =
           Double(DispatchTime.now().uptimeNanoseconds - self.lastResize.uptimeNanoseconds) / 1e9
@@ -91,12 +84,12 @@ import TerminalUI
 
   private func advance() {
     if !layoutCreated {
-      guard states.values.contains(where: { $0.linesChecked > 0 }) else { return }
+      guard states.values.contains(where: { $0.order.linesChecked > 0 }) else { return }
       layoutCreated = true
       createLayout()
     } else if !resizing {
       guard controller.panes.count == Self.splits + 1,
-        controller.panes.allSatisfy({ (states[ObjectIdentifier($0)]?.linesChecked ?? 0) > 0 })
+        controller.panes.allSatisfy({ (states[ObjectIdentifier($0)]?.order.linesChecked ?? 0) > 0 })
       else { return }
       resizing = true
       resizeAgain()
@@ -172,63 +165,6 @@ import TerminalUI
     return own + view.subviews.flatMap { splitViews(in: $0) }
   }
 
-  // MARK: Checking
-
-  /// The lines on screen must be consecutive. The first may be the tail of a
-  /// line whose start has scrolled away, so it is read only when it carries
-  /// its number.
-  private func check(_ snapshot: TerminalSnapshot, of pane: TerminalCanvasView, into state: PaneState) {
-    state.snapshotsChecked += 1
-    var previous: Int?
-    let lines = logicalLines(snapshot).map { $0.trimmingCharacters(in: .whitespaces) }
-    let last = lines.lastIndex { !$0.isEmpty }
-    for (index, line) in lines.enumerated() where !line.isEmpty {
-      // The newest line may still be arriving, its number not yet whole.
-      if index == last, line.count <= SmokeStream.numberWidth, line.allSatisfy(\.isNumber) { continue }
-      guard let number = Self.number(of: line) else {
-        if index > 0 {
-          violation(
-            "after line \(previous.map(String.init) ?? "none") at \(snapshot.cols)x\(snapshot.rows.count), "
-              + "no number in: \(line.prefix(40))", state)
-        }
-        continue
-      }
-      if let previous, number != previous + 1 {
-        violation("line \(number) follows line \(previous) at \(snapshot.cols)x\(snapshot.rows.count)", state)
-      }
-      previous = number
-      state.linesChecked += 1
-    }
-  }
-
-  private func violation(_ detail: String, _ state: PaneState) {
-    state.orderViolations += 1
-    if state.firstViolation == nil { state.firstViolation = detail }
-  }
-
-  private static func number(of line: String) -> Int? {
-    let digits = line.prefix(SmokeStream.numberWidth)
-    guard digits.count == SmokeStream.numberWidth, digits.allSatisfy(\.isNumber) else { return nil }
-    // A line with an empty payload is its number alone.
-    guard line.count == SmokeStream.numberWidth || line.dropFirst(SmokeStream.numberWidth).first == " " else {
-      return nil
-    }
-    return Int(digits)
-  }
-
-  private func logicalLines(_ snapshot: TerminalSnapshot) -> [String] {
-    var lines: [String] = []
-    var line = ""
-    for row in snapshot.rows {
-      line += row.cells.map(\.text).joined()
-      guard !row.soft_wrapped else { continue }
-      lines.append(line)
-      line = ""
-    }
-    if !line.isEmpty { lines.append(line) }
-    return lines
-  }
-
   // MARK: Finishing
 
   private func settle() {
@@ -277,16 +213,16 @@ import TerminalUI
             + "\(grid?.columns ?? 0)x\(grid?.rows ?? 0)")
       }
       if settled, !state.arrivedAfterSettle { failures.append("pane \(index) stream stopped arriving") }
-      if state.linesChecked == 0 { failures.append("pane \(index) showed no numbered line") }
-      if let detail = state.firstViolation {
-        failures.append("pane \(index): \(state.orderViolations) order violations, first: \(detail)")
+      if state.order.linesChecked == 0 { failures.append("pane \(index) showed no numbered line") }
+      if let detail = state.order.firstViolation {
+        failures.append("pane \(index): \(state.order.violations) order violations, first: \(detail)")
       }
       panes.append([
         "columns": snapshot.cols, "rows": snapshot.rows.count,
         "view_columns": grid?.columns ?? 0, "view_rows": grid?.rows ?? 0,
         "history_rows": snapshot.history_rows,
-        "snapshots_checked": state.snapshotsChecked, "lines_checked": state.linesChecked,
-        "order_violations": state.orderViolations,
+        "snapshots_checked": state.order.snapshotsChecked, "lines_checked": state.order.linesChecked,
+        "order_violations": state.order.violations,
         "stream_arriving_after_resizes": state.arrivedAfterSettle,
         "seconds_to_view_grid": state.secondsToViewGrid ?? -1,
       ])

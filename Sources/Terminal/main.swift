@@ -65,7 +65,9 @@ do {
   let arguments = Array(CommandLine.arguments.prefix { $0 != "--execute" })
   SessionDiagnostics.collectsStreamStatistics = arguments.contains("--session-statistics-file")
   RenderingDiagnostics.atlasFallbackBudget = CommandLine.arguments.contains("--atlas-fallback-budget-smoke")
-  RenderingDiagnostics.drawsWhenOccluded = arguments.contains("--glyph-smoke")
+  // These measure or read frames, whatever covers the window they run in.
+  RenderingDiagnostics.drawsWhenOccluded =
+    arguments.contains("--glyph-smoke") || arguments.contains(PaneDragStressTest.flag)
   if let index = arguments.firstIndex(of: "--first-frame-file"), index + 1 < arguments.count {
     RenderingDiagnostics.firstFrameFile = arguments[index + 1]
   }

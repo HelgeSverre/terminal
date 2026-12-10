@@ -58,7 +58,8 @@ struct StartupTerminalFileFilter {
       "--font-size": 1, "--history-limit": 1, "--columns": 1, "--rows": 1]
     #if TERMINAL_DIAGNOSTICS
     for option in ["--self-test", "--editing-smoke", "--glyph-smoke", "--close-smoke", "--demo-smoke",
-      "--resize-smoke", "--intense-resize-smoke", "--selection-smoke", "--pane-lifecycle-smoke",
+      "--resize-smoke", "--intense-resize-smoke", "--pane-drag-stress", "--selection-smoke",
+      "--pane-lifecycle-smoke",
       "--font-catalog", "--first-frame-file", "--session-statistics-file", "--handoff-smoke"] { options[option] = 1 }
     options["--cat-smoke"] = 2
     for option in ["--atlas-pressure-smoke", "--atlas-fallback-budget-smoke", "--cat-motion-stress",

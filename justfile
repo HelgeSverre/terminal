@@ -115,7 +115,7 @@ fmt: _dev
 
 # Full local gate: tests plus the GUI smokes.
 [group('check')]
-check: test smoke pane-lifecycle-smoke startup-grid-smoke close-smoke selection-smoke resize-smoke intense-resize-smoke
+check: test smoke pane-lifecycle-smoke startup-grid-smoke close-smoke selection-smoke resize-smoke intense-resize-smoke pane-drag-stress
 
 # Validate the bundle plist, terminfo and signature.
 [group('check')]
@@ -210,6 +210,11 @@ resize-smoke: build _dev
 [group('smoke')]
 intense-resize-smoke: build _dev
     target/native/dev native-smoke intense-resize
+
+# Drag panes around a mosaic of streaming panes and time it.
+[group('smoke')]
+pane-drag-stress: build _dev
+    target/native/dev native-smoke pane-drag-stress
 
 # Closing the last window must exit the app and its children.
 [group('smoke')]

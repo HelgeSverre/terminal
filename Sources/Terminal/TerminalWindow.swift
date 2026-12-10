@@ -56,6 +56,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
     diagnosticSplitLaunch =
       CommandLine.arguments.contains("--resize-smoke") || paneLifecycleSmokeReportPath() != nil
         || CommandLine.arguments.contains(IntenseResizeSmokeTest.flag)
+        || CommandLine.arguments.contains(PaneDragStressTest.flag)
       ? launch : nil
     #else
     diagnosticSplitLaunch = nil

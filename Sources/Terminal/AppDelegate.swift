@@ -118,7 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #if TERMINAL_DIAGNOSTICS
     let arguments = CommandLine.arguments
     if paneLifecycleSmokeReportPath() != nil || arguments.contains("--resize-smoke")
-      || arguments.contains(IntenseResizeSmokeTest.flag)
+      || arguments.contains(IntenseResizeSmokeTest.flag) || arguments.contains(PaneDragStressTest.flag)
       || arguments.contains("--glyph-smoke") || arguments.contains("--execute") { return nil }
     #endif
     return .shell
@@ -491,6 +491,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     } else if CommandLine.arguments.contains(IntenseResizeSmokeTest.flag) {
       IntenseResizeSmokeTest.seedNextStream(0)
       show(TerminalWindow(launch: IntenseResizeSmokeTest.launch(from: .shell)))
+    } else if CommandLine.arguments.contains(PaneDragStressTest.flag) {
+      PaneDragStressTest.seedNextStream(0)
+      show(TerminalWindow(launch: SmokeStream.launch(from: .shell)))
     } else if CommandLine.arguments.contains("--glyph-smoke") {
       let shell = LaunchSpec.shell
       let launch = LaunchSpec(executable: "/bin/sh", arguments: ["/bin/sh", "-c",
@@ -548,6 +551,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       CommandLine.arguments.count > index + 1, let window = windows.first
     {
       IntenseResizeSmokeTest.start(window: window, path: CommandLine.arguments[index + 1])
+    }
+    if let index = CommandLine.arguments.firstIndex(of: PaneDragStressTest.flag),
+      CommandLine.arguments.count > index + 1, let window = windows.first
+    {
+      PaneDragStressTest.start(window: window, path: CommandLine.arguments[index + 1])
     }
     if let path = selectionSmokeReportPath(), let window = windows.first {
       SelectionSmokeTest.start(window: window, path: path)
