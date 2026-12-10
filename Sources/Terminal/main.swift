@@ -64,7 +64,6 @@ if claimedHandoff == nil, !promptForQuitHandoff, let baseLaunch = restoredFirstP
 do {
   let arguments = Array(CommandLine.arguments.prefix { $0 != "--execute" })
   SessionDiagnostics.collectsStreamStatistics = arguments.contains("--session-statistics-file")
-  RenderingDiagnostics.atlasPressure = CommandLine.arguments.contains("--atlas-pressure-smoke")
   RenderingDiagnostics.atlasFallbackBudget = CommandLine.arguments.contains("--atlas-fallback-budget-smoke")
   RenderingDiagnostics.drawsWhenOccluded = arguments.contains("--glyph-smoke")
   if let index = arguments.firstIndex(of: "--first-frame-file"), index + 1 < arguments.count {

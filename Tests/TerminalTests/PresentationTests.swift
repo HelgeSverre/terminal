@@ -219,7 +219,7 @@ import TerminalInterop
         let snapshot = try #require(SnapshotBridge.read(core, scroll: 0, now: 0).snapshot)
         let request = RenderRequest(snapshot: snapshot, width: width * 2, height: height,
           inset: 0, cellWidth: width, cellHeight: height, fontSize: CGFloat(14 * scale),
-          focused: true, marked: "", linkUnderline: [], backingScale: scale, cursorVisible: false)
+          focused: true, linkUnderline: [], backingScale: scale, cursorVisible: false)
         let result = try #require(await render(request, using: rendering))
         let expected = PresentationTests.pixels(kind: kind, width: width * 2, height: height, scale: scale)
         for y in 0..<height {
@@ -244,7 +244,7 @@ import TerminalInterop
     let snapshot = try #require(SnapshotBridge.read(core, scroll: 1, now: 0).snapshot)
     let request = RenderRequest(snapshot: snapshot.includingPresentationOverscan(), width: 20, height: 40,
       inset: 0, cellWidth: 10, cellHeight: 20, fontSize: 14, focused: true,
-      marked: "", linkUnderline: [], cursorVisible: false, scrollOffsetPixels: -5, viewportRows: 2)
+      linkUnderline: [], cursorVisible: false, scrollOffsetPixels: -5, viewportRows: 2)
     let result = try #require(await render(request, using: rendering))
     func pixel(_ y: Int) -> [UInt8] { Array(result[(y * 20 * 4)..<(y * 20 * 4 + 3)]) }
     #expect(pixel(0) == [0, 0, 255] && pixel(14) == [0, 0, 255])
@@ -260,7 +260,7 @@ import TerminalInterop
     for (offset, greenStart, blueStart) in [(0, 20, 40), (-15, 5, 25)] {
       let remainder = RenderRequest(snapshot: scrolled.includingPresentationOverscan(), width: 20, height: 40,
         inset: 0, cellWidth: 10, cellHeight: 20, fontSize: 14, focused: true,
-        marked: "", linkUnderline: [], cursorVisible: false, scrollOffsetPixels: Float(offset), viewportRows: 1,
+        linkUnderline: [], cursorVisible: false, scrollOffsetPixels: Float(offset), viewportRows: 1,
         viewportOverscanPixels: 12)
       let pixels = try #require(await render(remainder, using: rendering))
       func color(_ y: Int) -> [UInt8] { Array(pixels[(y * 20 * 4)..<(y * 20 * 4 + 3)]) }
@@ -272,7 +272,7 @@ import TerminalInterop
     SnapshotBridgeTests.feed(core, "\u{1b}[0m\u{1b}[2J\u{1b}[H\u{1b}[5;38;2;255;0;0m█")
     let blinking = try #require(SnapshotBridge.read(core, scroll: 0, now: 0).snapshot)
     let hidden = RenderRequest(snapshot: blinking, width: 20, height: 40, inset: 0,
-      cellWidth: 10, cellHeight: 20, fontSize: 14, focused: true, marked: "", linkUnderline: [],
+      cellWidth: 10, cellHeight: 20, fontSize: 14, focused: true, linkUnderline: [],
       cursorVisible: false, textVisible: false)
     let hiddenPixels = try #require(await render(hidden, using: rendering))
     #expect(stride(from: 0, to: hiddenPixels.count, by: 4).allSatisfy {

@@ -18,7 +18,6 @@ struct RenderRequest {
   let cellHeight: Int
   let fontSize: CGFloat
   let focused: Bool
-  let marked: String
   let linkUnderline: [Range<Int>]
   var colors = TerminalColorScheme.standard
   var fontFamily: String? = nil
@@ -839,44 +838,6 @@ public final class TerminalRendering: @unchecked Sendable {
       rect(request.inset + preedit.caret.column * request.cellWidth,
         request.inset + preedit.caret.row * request.cellHeight, max(1, request.backingScale),
         request.cellHeight, TerminalTheme.linear(chrome.text))
-    } else if !request.marked.isEmpty {
-      let smokeMarkedLimit = RenderingDiagnostics.atlasPressure || RenderingDiagnostics.atlasFallbackBudget
-      let cells = min(smokeMarkedLimit ? 160 : 20, max(1, request.marked.count))
-      let key = GlyphKey(
-        text: request.marked, cells: cells, bold: false, italic: false,
-        width: request.cellWidth * cells, height: request.cellHeight,
-        pointSize: pointSize,
-        fontIdentity: fontIdentity)
-      let lookup = glyph(key, cells: cells, request: request)
-      switch lookup {
-      case .resident, .inFlight:
-        let x = request.inset + snap.cursor.col * request.cellWidth
-        let y = request.inset + snap.cursor.row * request.cellHeight
-        rect(
-          x, y, cells * request.cellWidth, request.cellHeight,
-          TerminalTheme.linear(chrome.raised))
-        if case .resident(let g) = lookup {
-          appendGlyph(
-            Quad(
-              rect: SIMD4(Float(x), Float(y), Float(g.width), Float(request.cellHeight)), uv: g.uv,
-              color: SIMD4(1, 1, 1, 1)), g)
-        } else {
-          RendererMetrics.recordInFlightGlyph()
-        }
-        rect(
-          x, y + request.cellHeight - 2, cells * request.cellWidth, 1,
-          TerminalTheme.linear(chrome.accent))
-      case .unavailable:
-        let x = request.inset + snap.cursor.col * request.cellWidth
-        let y = request.inset + snap.cursor.row * request.cellHeight
-        let span = cells * request.cellWidth
-        let tint = TerminalTheme.linear(chrome.text)
-        rect(x, y, span, 1, tint)
-        rect(x, y + request.cellHeight - 1, span, 1, tint)
-        rect(x, y, 1, request.cellHeight, tint)
-        rect(x + span - 1, y, 1, request.cellHeight, tint)
-        RendererMetrics.recordSubstituteGlyphFallback()
-      }
     }
     RendererMetrics.recordGlyphFallbackFrame(bytes: 0, count: 0)
     if !imageTextures.isEmpty {

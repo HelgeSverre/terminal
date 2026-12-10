@@ -32,7 +32,7 @@ import TerminalInterop
     }
     let captured = Captured()
     renderer.renderPixelsForTesting(RenderRequest(snapshot: snapshot, width: width, height: height, inset: 0,
-      cellWidth: cellWidth, cellHeight: cellHeight, fontSize: CGFloat(cellHeight), focused: false, marked: "", linkUnderline: [])) {
+      cellWidth: cellWidth, cellHeight: cellHeight, fontSize: CGFloat(cellHeight), focused: false, linkUnderline: [])) {
       captured.set($0)
     }
     #expect(await TestEnvironment.wait { captured.pixels != nil })
@@ -70,7 +70,7 @@ import TerminalInterop
     let renderer = try TerminalRendering()
     let captured = Captured()
     renderer.renderPixelsForTesting(RenderRequest(snapshot: snapshot, width: 24, height: 16, inset: 0,
-      cellWidth: 8, cellHeight: 8, fontSize: 8, focused: false, marked: "", linkUnderline: [])) { captured.set($0) }
+      cellWidth: 8, cellHeight: 8, fontSize: 8, focused: false, linkUnderline: [])) { captured.set($0) }
     #expect(await TestEnvironment.wait { captured.pixels != nil })
     let pixels = try #require(captured.pixels)
     func bgra(_ x: Int, _ y: Int) -> [UInt8] { Array(pixels[((y * 24 + x) * 4)..<((y * 24 + x) * 4 + 4)]) }
@@ -126,7 +126,7 @@ import TerminalInterop
     let renderer = try TerminalRendering()
     let captured = Captured()
     renderer.renderPixelsForTesting(RenderRequest(snapshot: snapshot, width: 24, height: 16, inset: 0,
-      cellWidth: 8, cellHeight: 8, fontSize: 8, focused: false, marked: "", linkUnderline: [])) { captured.set($0) }
+      cellWidth: 8, cellHeight: 8, fontSize: 8, focused: false, linkUnderline: [])) { captured.set($0) }
     #expect(await TestEnvironment.wait { captured.pixels != nil })
     let pixels = try #require(captured.pixels)
     func bgra(_ x: Int, _ y: Int) -> [UInt8] { Array(pixels[((y * 24 + x) * 4)..<((y * 24 + x) * 4 + 4)]) }

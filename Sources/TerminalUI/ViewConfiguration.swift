@@ -73,8 +73,6 @@ package enum TerminalResources {
 /// the renderer never read the host's arguments themselves. Set before the
 /// renderer is created.
 package enum RenderingDiagnostics {
-  /// A small glyph atlas, so that a smoke run fills it.
-  nonisolated(unsafe) package static var atlasPressure = false
   /// No budget for glyphs outside the atlas, so that a smoke run exhausts it.
   nonisolated(unsafe) package static var atlasFallbackBudget = false
   /// Draw a window that other windows cover completely, so that a smoke run

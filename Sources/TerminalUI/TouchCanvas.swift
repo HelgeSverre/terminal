@@ -154,7 +154,7 @@ public final class TerminalCanvasView: UIView, UITextInput {
     rendering?.request(surface, latest: RenderRequest(
       snapshot: snapshot, width: Int(bounds.width * scale), height: Int(bounds.height * scale),
       inset: insetPixels, cellWidth: cellWidth, cellHeight: cellHeight, fontSize: configuration.fontSize * scale,
-      focused: isFirstResponder, marked: composition.text, linkUnderline: [], colors: configuration.session.colors,
+      focused: isFirstResponder, linkUnderline: [], colors: configuration.session.colors,
       fontFamily: configuration.fontFamily, ligatures: configuration.ligatures,
       backingScale: max(1, Int(scale.rounded())), cursorVisible: blink.cursorVisible,
       textVisible: blink.textVisible, preedit: preeditPresentation))
