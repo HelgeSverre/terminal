@@ -2,44 +2,42 @@ import AppKit
 import TerminalUI
 
 /// A press that becomes a pane move once the pointer has travelled far
-/// enough. The pane's grab handle and its header both feed one of these, so
-/// a plain click on either stays a click.
+/// enough, so that a plain click on a pane's grip stays a click.
 struct PaneGrabGesture {
   static let threshold: CGFloat = 4
-  private var origin: NSPoint?
+  private let origin: NSPoint
   private(set) var isMoving = false
 
-  enum Step { case none, began, moved }
+  init(pressedAt origin: NSPoint) { self.origin = origin }
 
-  mutating func press(at point: NSPoint) {
-    origin = point
-    isMoving = false
-  }
-  mutating func drag(to point: NSPoint) -> Step {
-    guard let origin else { return .none }
-    if isMoving { return .moved }
-    guard hypot(point.x - origin.x, point.y - origin.y) >= Self.threshold else { return .none }
+  /// True the one time the pointer first gets far enough from the press.
+  mutating func begins(at point: NSPoint) -> Bool {
+    guard !isMoving, hypot(point.x - origin.x, point.y - origin.y) >= Self.threshold else { return false }
     isMoving = true
-    return .began
-  }
-  /// True when the press had become a move.
-  mutating func release() -> Bool {
-    defer {
-      origin = nil
-      isMoving = false
-    }
-    return isMoving
+    return true
   }
 }
 
-/// What a pane reports while it is being dragged. Points are in window
-/// coordinates.
-struct PaneMoveCallbacks {
-  var began: (() -> Void)?
-  var moved: ((NSPoint) -> Void)?
-  var ended: ((NSPoint) -> Void)?
-  /// A press on the grip that was released without moving.
-  var released: (() -> Void)?
+extension PaneEdge {
+  /// The edge of `rect` closest to `point`, measured as a share of the
+  /// rect's width and height so that a wide pane does not favour its top
+  /// and bottom. `rect` is in a flipped coordinate system: `minY` is the top.
+  static func nearest(to point: CGPoint, in rect: CGRect) -> PaneEdge {
+    guard rect.width > 0, rect.height > 0 else { return .right }
+    let x = (point.x - rect.minX) / rect.width
+    let y = (point.y - rect.minY) / rect.height
+    let distances: [(PaneEdge, CGFloat)] = [(.left, x), (.right, 1 - x), (.top, y), (.bottom, 1 - y)]
+    return distances.min { $0.1 < $1.1 }!.0
+  }
+  /// The half of a flipped `rect` on this edge.
+  func half(of rect: CGRect) -> CGRect {
+    switch self {
+    case .left: return CGRect(x: rect.minX, y: rect.minY, width: rect.width / 2, height: rect.height)
+    case .right: return CGRect(x: rect.midX, y: rect.minY, width: rect.width / 2, height: rect.height)
+    case .top: return CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height / 2)
+    case .bottom: return CGRect(x: rect.minX, y: rect.midY, width: rect.width, height: rect.height / 2)
+    }
+  }
 }
 
 /// The pill at the top of a pane that starts a move. It is larger than the
@@ -47,10 +45,8 @@ struct PaneMoveCallbacks {
 final class PaneGrabHandle: NSView {
   static let size = NSSize(width: 56, height: 16)
   private static let pill = NSSize(width: 36, height: 5)
-  private var gesture = PaneGrabGesture()
-  var callbacks = PaneMoveCallbacks()
-  /// True from a press on the handle until its release.
-  private(set) var isPressed = false
+  /// A press on the handle. What it becomes is the drag controller's business.
+  var onPress: ((NSEvent) -> Void)?
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -82,30 +78,7 @@ final class PaneGrabHandle: NSView {
   /// A press on an unfocused window's handle starts the move at once.
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-  /// The move ended without this view seeing the release.
-  func endPress() {
-    isPressed = false
-    _ = gesture.release()
-  }
-  override func mouseDown(with event: NSEvent) {
-    isPressed = true
-    gesture.press(at: event.locationInWindow)
-  }
-  override func mouseDragged(with event: NSEvent) {
-    switch gesture.drag(to: event.locationInWindow) {
-    case .none: return
-    case .began: callbacks.began?()
-    case .moved: break
-    }
-    callbacks.moved?(event.locationInWindow)
-  }
-  override func mouseUp(with event: NSEvent) {
-    isPressed = false
-    // A press that never became a move still ends here, so that the pane
-    // can put the handle away.
-    let moved = gesture.release()
-    if moved { callbacks.ended?(event.locationInWindow) } else { callbacks.released?() }
-  }
+  override func mouseDown(with event: NSEvent) { onPress?(event) }
 }
 
 /// Drawn over the window's panes for the length of a move: it shades the
@@ -169,15 +142,23 @@ final class PaneDragController {
     let host: NSView
     let id: PaneID
   }
+  /// A press on a pane's grip, from the press to the release. The monitor
+  /// follows the mouse for that long: a lifted pane leaves the window's view
+  /// tree, and the view that took the press stops getting the drag.
+  private struct Press {
+    let pane: TerminalCanvasView
+    var gesture: PaneGrabGesture
+    let monitor: Any?
+  }
   private struct Drag {
     let pane: TerminalCanvasView
     let overlay: PaneDropOverlay
     let escapeMonitor: Any?
-    let mouseMonitor: Any?
     var lift: Lift?
     var drop: (target: TerminalCanvasView, edge: PaneEdge)?
   }
   private weak var window: TerminalWindow?
+  private var press: Press?
   private var drag: Drag?
   var isDragging: Bool { drag != nil }
   /// Where the pane would land if released now.
@@ -186,6 +167,45 @@ final class PaneDragController {
   var lift: Lift? { drag?.lift }
 
   init(window: TerminalWindow) { self.window = window }
+
+  /// A grip of `pane` was pressed at `point` (window coordinates). The press
+  /// becomes a move once the pointer has travelled past the threshold.
+  func press(_ pane: TerminalCanvasView, at point: NSPoint) {
+    release()
+    guard drag == nil, let window, window.panes.count > 1 else { return }
+    let monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
+      guard let self else { return event }
+      return self.follow(event)
+    }
+    press = Press(pane: pane, gesture: PaneGrabGesture(pressedAt: point), monitor: monitor)
+  }
+
+  /// Nil when the event belonged to a move; the event itself when it is an
+  /// ordinary drag or release that its view should still get.
+  private func follow(_ event: NSEvent) -> NSEvent? {
+    guard var current = press, event.window === window?.window else { return event }
+    let point = event.locationInWindow
+    if event.type == .leftMouseUp {
+      let moved = isDragging
+      if moved { end(at: point) }
+      release()
+      return moved ? nil : event
+    }
+    if isDragging {
+      move(to: point)
+      return nil
+    }
+    guard current.gesture.begins(at: point) else { return event }
+    press = current
+    begin(current.pane)
+    move(to: point)
+    return nil
+  }
+
+  private func release() {
+    if let monitor = press?.monitor { NSEvent.removeMonitor(monitor) }
+    press = nil
+  }
 
   func begin(_ pane: TerminalCanvasView) {
     guard drag == nil, let window, window.panes.count > 1 else { return }
@@ -200,37 +220,23 @@ final class PaneDragController {
       self.cancel()
       return nil
     }
-    // The lifted pane leaves the window's view tree for a moment, and the
-    // view that took the press stops getting the drag. Follow the mouse here.
-    let mouse = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
-      guard let self, self.isDragging, event.window === self.window?.window else { return event }
-      if event.type == .leftMouseUp {
-        self.end(at: event.locationInWindow)
-      } else {
-        self.move(to: event.locationInWindow)
-      }
-      return nil
-    }
     NSCursor.closedHand.push()
     drag = Drag(
       pane: pane,
       overlay: overlay,
       escapeMonitor: escape,
-      mouseMonitor: mouse,
       lift: lift(presentation, of: pane, into: overlay),
       drop: nil
     )
-    if let point = window.window?.mouseLocationOutsideOfEventStream { move(to: point) }
   }
 
   private func lift(
     _ presentation: TerminalPanePresentationView, of pane: TerminalCanvasView, into overlay: PaneDropOverlay
   ) -> Lift? {
-    guard let parent = presentation.superview, let id = UUID(uuidString: pane.automationID) else { return nil }
     let size = presentation.frame.size
-    let placeholder = NSView(frame: presentation.frame)
-    placeholder.autoresizingMask = presentation.autoresizingMask
-    parent.replaceSubview(presentation, with: placeholder)
+    guard let id = UUID(uuidString: pane.automationID), let placeholder = presentation.leavePlaceholder() else {
+      return nil
+    }
     let host = NSView(frame: NSRect(origin: .zero, size: size))
     host.wantsLayer = true
     let shadow = NSShadow()
@@ -249,10 +255,7 @@ final class PaneDragController {
   }
 
   private func putBack(_ lift: Lift) {
-    lift.presentation.removeFromSuperview()
-    lift.placeholder.superview?.replaceSubview(lift.placeholder, with: lift.presentation)
-    lift.presentation.frame = lift.placeholder.frame
-    lift.presentation.autoresizingMask = [.width, .height]
+    lift.presentation.takePlace(of: lift.placeholder)
     lift.host.removeFromSuperview()
   }
 
@@ -305,11 +308,8 @@ final class PaneDragController {
     guard let current = drag else { return }
     drag = nil
     if let lift = current.lift { putBack(lift) }
-    // The monitor took the release, so the grip never saw it.
-    window?.panePresentation(for: current.pane)?.moveEnded()
     current.overlay.removeFromSuperview()
     if let monitor = current.escapeMonitor { NSEvent.removeMonitor(monitor) }
-    if let monitor = current.mouseMonitor { NSEvent.removeMonitor(monitor) }
     NSCursor.pop()
   }
 }

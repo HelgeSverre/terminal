@@ -620,13 +620,9 @@ import TerminalUI
       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
       context: nil, eventNumber: mouseEventNumber, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
     else { return false }
-    // Once a drag is under way the controller follows the mouse through the
+    // From the press on, the drag controller follows the mouse through the
     // application's event monitors, which only see events the app dispatches.
-    if type != .leftMouseDown && controller.paneDrag.isDragging {
-      NSApp.sendEvent(event)
-    } else {
-      window.sendEvent(event)
-    }
+    if type == .leftMouseDown { window.sendEvent(event) } else { NSApp.sendEvent(event) }
     return true
   }
 

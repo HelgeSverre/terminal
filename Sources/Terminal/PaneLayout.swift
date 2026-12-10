@@ -91,26 +91,6 @@ enum PaneEdge: CaseIterable {
   var splitsVertically: Bool { self == .left || self == .right }
   /// Whether the moved pane is the first child of the new split.
   var comesFirst: Bool { self == .left || self == .top }
-
-  /// The edge of `rect` closest to `point`, measured as a share of the
-  /// rect's width and height so that a wide pane does not favour its top
-  /// and bottom. `rect` is in a flipped coordinate system: `minY` is the top.
-  static func nearest(to point: CGPoint, in rect: CGRect) -> PaneEdge {
-    guard rect.width > 0, rect.height > 0 else { return .right }
-    let x = (point.x - rect.minX) / rect.width
-    let y = (point.y - rect.minY) / rect.height
-    let distances: [(PaneEdge, CGFloat)] = [(.left, x), (.right, 1 - x), (.top, y), (.bottom, 1 - y)]
-    return distances.min { $0.1 < $1.1 }!.0
-  }
-  /// The half of a flipped `rect` on this edge.
-  func half(of rect: CGRect) -> CGRect {
-    switch self {
-    case .left: return CGRect(x: rect.minX, y: rect.minY, width: rect.width / 2, height: rect.height)
-    case .right: return CGRect(x: rect.midX, y: rect.minY, width: rect.width / 2, height: rect.height)
-    case .top: return CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height / 2)
-    case .bottom: return CGRect(x: rect.minX, y: rect.midY, width: rect.width, height: rect.height / 2)
-    }
-  }
 }
 
 struct PaneState: Equatable, Codable {

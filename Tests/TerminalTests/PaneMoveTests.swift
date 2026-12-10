@@ -120,21 +120,19 @@ import Testing
   }
 
   @Test func aPressBecomesAMoveOnlyPastTheThreshold() {
-    var gesture = PaneGrabGesture()
-    let beforePress = gesture.drag(to: NSPoint(x: 50, y: 50))
-    #expect(beforePress == .none)
-    gesture.press(at: NSPoint(x: 10, y: 10))
-    let short = gesture.drag(to: NSPoint(x: 12, y: 11))
-    #expect(short == .none)
+    var gesture = PaneGrabGesture(pressedAt: NSPoint(x: 10, y: 10))
+    let short = gesture.begins(at: NSPoint(x: 12, y: 11))
+    #expect(!short)
     #expect(!gesture.isMoving)
-    let far = gesture.drag(to: NSPoint(x: 10 + PaneGrabGesture.threshold, y: 10))
-    #expect(far == .began)
-    let back = gesture.drag(to: NSPoint(x: 11, y: 10))
-    #expect(back == .moved)
-    let moved = gesture.release()
-    #expect(moved)
-    let again = gesture.release()
-    #expect(!again)
+    let far = gesture.begins(at: NSPoint(x: 10 + PaneGrabGesture.threshold, y: 10))
+    #expect(far)
+    #expect(gesture.isMoving)
+    // It begins once; coming back near the press does not end or restart it.
+    let back = gesture.begins(at: NSPoint(x: 11, y: 10))
+    let farAgain = gesture.begins(at: NSPoint(x: 40, y: 10))
+    #expect(!back)
+    #expect(!farAgain)
+    #expect(gesture.isMoving)
   }
 
   /// The handle is the grip only for a pane that can move and has no header.
@@ -164,9 +162,10 @@ import Testing
     #expect(presentation.grabHandle.isHidden)
   }
 
-  /// A click on the handle moves nothing; a drag reports its start, every
-  /// point and its end, and the handle stays out while it is held.
-  @Test func handleReportsADragAndIgnoresAClick() {
+  /// The handle and the header report a press and nothing else: what the
+  /// press becomes is decided by the drag controller. A header reports it
+  /// only for a pane that can move.
+  @Test func gripsReportTheirPress() {
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
       styleMask: [.borderless],
@@ -176,35 +175,44 @@ import Testing
     let presentation = TerminalPanePresentationView(canvas: NSView())
     presentation.frame = window.contentView!.bounds
     window.contentView!.addSubview(presentation)
+    var presses: [NSPoint] = []
+    presentation.onGripPress = { presses.append($0.locationInWindow) }
+
+    presentation.grabHandle.mouseDown(with: mouse(.leftMouseDown, 200, 290, in: window))
+    #expect(presses == [NSPoint(x: 200, y: 290)])
+
+    presentation.configure(showHeader: true, active: true, inactiveDim: .five, defaultColor: .standard)
+    presentation.layoutSubtreeIfNeeded()
+    let header = try! #require(presentation.subviews.first { $0.accessibilityIdentifier() == "no.helgesverre.terminal.pane.header" })
+    header.mouseDown(with: mouse(.leftMouseDown, 40, 290, in: window))
+    #expect(presses.count == 1)
+
     presentation.configure(
-      showHeader: false, active: true, inactiveDim: .five, defaultColor: .standard, canMove: true)
-    presentation.pointerEnteredGrabBand(true)
-    var began = 0
-    var points: [NSPoint] = []
-    var ended: [NSPoint] = []
-    presentation.onMove = PaneMoveCallbacks(
-      began: { began += 1 },
-      moved: { points.append($0) },
-      ended: { ended.append($0) }
-    )
-    let handle = presentation.grabHandle
+      showHeader: true, active: true, inactiveDim: .five, defaultColor: .standard, canMove: true)
+    header.mouseDown(with: mouse(.leftMouseDown, 40, 290, in: window))
+    #expect(presses == [NSPoint(x: 200, y: 290), NSPoint(x: 40, y: 290)])
+  }
 
-    handle.mouseDown(with: mouse(.leftMouseDown, 200, 290, in: window))
-    handle.mouseDragged(with: mouse(.leftMouseDragged, 201, 290, in: window))
-    handle.mouseUp(with: mouse(.leftMouseUp, 201, 290, in: window))
-    #expect(began == 0)
-    #expect(points.isEmpty)
-    #expect(ended.isEmpty)
+  /// Zoom and a drag take a pane out and put it back through its placeholder.
+  @Test func aPaneReturnsToItsPlaceholder() {
+    let parent = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+    let presentation = TerminalPanePresentationView(canvas: NSView())
+    presentation.frame = NSRect(x: 10, y: 20, width: 200, height: 150)
+    presentation.autoresizingMask = [.width]
+    parent.addSubview(presentation)
+    let placeholder = presentation.leavePlaceholder()
+    #expect(presentation.superview == nil)
+    #expect(placeholder?.superview === parent)
+    #expect(placeholder?.frame == NSRect(x: 10, y: 20, width: 200, height: 150))
+    #expect(placeholder?.autoresizingMask == [.width])
 
-    handle.mouseDown(with: mouse(.leftMouseDown, 200, 290, in: window))
-    presentation.pointerEnteredGrabBand(false)
-    #expect(!handle.isHidden)
-    handle.mouseDragged(with: mouse(.leftMouseDragged, 210, 280, in: window))
-    handle.mouseDragged(with: mouse(.leftMouseDragged, 300, 100, in: window))
-    handle.mouseUp(with: mouse(.leftMouseUp, 300, 100, in: window))
-    #expect(began == 1)
-    #expect(points == [NSPoint(x: 210, y: 280), NSPoint(x: 300, y: 100)])
-    #expect(ended == [NSPoint(x: 300, y: 100)])
-    #expect(handle.isHidden)
+    let elsewhere = NSView(frame: NSRect(x: 0, y: 0, width: 80, height: 60))
+    elsewhere.addSubview(presentation)
+    presentation.frame = elsewhere.bounds
+    placeholder?.frame = NSRect(x: 30, y: 40, width: 220, height: 160)
+    if let placeholder { presentation.takePlace(of: placeholder) }
+    #expect(presentation.superview === parent)
+    #expect(placeholder?.superview == nil)
+    #expect(presentation.frame == NSRect(x: 30, y: 40, width: 220, height: 160))
   }
 }

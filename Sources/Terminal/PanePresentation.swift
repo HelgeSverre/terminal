@@ -56,8 +56,8 @@ final class TerminalPanePresentationView: NSView {
   var onSelect: (() -> Void)?
   var onClose: (() -> Void)?
   var onColorChanged: (() -> Void)?
-  /// Reports a drag of this pane by its handle or header.
-  var onMove = PaneMoveCallbacks()
+  /// A press on this pane's grip: its handle, or its header when one shows.
+  var onGripPress: ((NSEvent) -> Void)?
   var savedColor: String? { chosenColor?.hex }
   var isChoosingColor: Bool { colorPopover.isShown }
   func dismissColorPopover() { colorPopover.dismiss() }
@@ -78,17 +78,8 @@ final class TerminalPanePresentationView: NSView {
     resumeStrip.onDismiss = { [weak self] in self?.needsLayout = true }
     addSubview(downloadOffer)
     addSubview(grabHandle)
-    let move = PaneMoveCallbacks(
-      began: { [weak self] in self?.onMove.began?() },
-      moved: { [weak self] point in self?.onMove.moved?(point) },
-      ended: { [weak self] point in
-        self?.onMove.ended?(point)
-        self?.updateGrabHandle()
-      },
-      released: { [weak self] in self?.updateGrabHandle() }
-    )
-    grabHandle.callbacks = move
-    header.onMove = move
+    grabHandle.onPress = { [weak self] event in self?.onGripPress?(event) }
+    header.onGripPress = { [weak self] event in self?.onGripPress?(event) }
     header.onSelect = { [weak self] in self?.onSelect?() }
     header.onChooseColor = { [weak self] point in self?.showColorPopover(at: point) }
     header.onClose = { [weak self] in self?.onClose?() }
@@ -100,6 +91,24 @@ final class TerminalPanePresentationView: NSView {
 
   required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
   override var isFlipped: Bool { true }
+
+  /// Takes this pane out of its parent and leaves an empty view with its
+  /// frame there. Zoom and a drag both hold a pane's place this way.
+  func leavePlaceholder() -> NSView? {
+    guard let parent = superview else { return nil }
+    let placeholder = NSView(frame: frame)
+    placeholder.autoresizingMask = autoresizingMask
+    parent.replaceSubview(self, with: placeholder)
+    return placeholder
+  }
+  /// Puts this pane back where `placeholder` held its place.
+  func takePlace(of placeholder: NSView) {
+    let frame = placeholder.frame
+    removeFromSuperview()
+    placeholder.superview?.replaceSubview(placeholder, with: self)
+    self.frame = frame
+    autoresizingMask = [.width, .height]
+  }
 
   /// The pane whose canvas or chrome holds `responder`. Focus in a pane is
   /// not always its canvas: the find bar's query field belongs to it too.
@@ -181,12 +190,6 @@ final class TerminalPanePresentationView: NSView {
     )
   }
 
-  /// A move of this pane ended, however its release was delivered.
-  func moveEnded() {
-    grabHandle.endPress()
-    updateGrabHandle()
-  }
-
   /// The pointer entered or left the strip along the top of the pane.
   func pointerEnteredGrabBand(_ inside: Bool) {
     pointerInGrabBand = inside
@@ -194,9 +197,8 @@ final class TerminalPanePresentationView: NSView {
   }
 
   /// The handle shows while the pointer is in the top strip of a pane that
-  /// can move and has no header to drag, and for as long as it is held.
+  /// can move and has no header to drag.
   private func updateGrabHandle() {
-    guard !grabHandle.isPressed else { return }
     let hidden = !(canMove && !showsHeader && pointerInGrabBand)
     if grabHandle.isHidden != hidden { grabHandle.isHidden = hidden }
   }
@@ -289,10 +291,9 @@ private final class PaneHeaderView: NSView {
   /// when opened through accessibility.
   var onChooseColor: ((NSPoint?) -> Void)?
   var onClose: (() -> Void)?
-  /// Dragging the header moves the pane, when the window has another pane.
-  var onMove = PaneMoveCallbacks()
+  /// A press on the header of a pane that can move; a drag from it moves the pane.
+  var onGripPress: ((NSEvent) -> Void)?
   var canMove = false
-  private var gesture = PaneGrabGesture()
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -370,22 +371,8 @@ private final class PaneHeaderView: NSView {
 
   override func mouseDown(with event: NSEvent) {
     onSelect?()
-    if canMove { gesture.press(at: event.locationInWindow) }
+    if canMove { onGripPress?(event) }
     super.mouseDown(with: event)
-  }
-
-  override func mouseDragged(with event: NSEvent) {
-    switch gesture.drag(to: event.locationInWindow) {
-    case .none: return super.mouseDragged(with: event)
-    case .began: onMove.began?()
-    case .moved: break
-    }
-    onMove.moved?(event.locationInWindow)
-  }
-
-  override func mouseUp(with event: NSEvent) {
-    guard gesture.release() else { return super.mouseUp(with: event) }
-    onMove.ended?(event.locationInWindow)
   }
 
   override func rightMouseDown(with event: NSEvent) {

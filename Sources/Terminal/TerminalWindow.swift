@@ -255,18 +255,10 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
       owner.selectActivePane(pane)
       owner.window?.makeFirstResponder(pane)
     }
-    presentation.onMove = PaneMoveCallbacks(
-      began: { [weak pane] in
-        guard let pane else { return }
-        (pane.window?.windowController as? TerminalWindow)?.paneDrag.begin(pane)
-      },
-      moved: { [weak pane] point in
-        (pane?.window?.windowController as? TerminalWindow)?.paneDrag.move(to: point)
-      },
-      ended: { [weak pane] point in
-        (pane?.window?.windowController as? TerminalWindow)?.paneDrag.end(at: point)
-      }
-    )
+    presentation.onGripPress = { [weak pane] event in
+      guard let pane, let owner = pane.window?.windowController as? TerminalWindow else { return }
+      owner.paneDrag.press(pane, at: event.locationInWindow)
+    }
     presentation.onClose = { [weak pane] in
       guard let pane, let owner = pane.window?.windowController as? TerminalWindow else { return }
       owner.window?.makeFirstResponder(pane)
@@ -589,10 +581,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
   @objc func togglePaneZoom(_ sender: Any?) {
     if paneZoom != nil { endPaneZoom(); return }
     guard panes.count > 1, let pane = focusedPane, let presentation = panePresentation(for: pane),
-      let root, let tree = layoutTree(root), let parent = presentation.superview else { return }
-    let placeholder = NSView(frame: presentation.frame)
-    placeholder.autoresizingMask = presentation.autoresizingMask
-    parent.replaceSubview(presentation, with: placeholder)
+      let root, let tree = layoutTree(root), let placeholder = presentation.leavePlaceholder() else { return }
     paneZoom = PaneZoomState(pane: pane, presentation: presentation, placeholder: placeholder, tree: tree)
     root.isHidden = true
     container.addSubview(presentation)
@@ -607,11 +596,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
     paneDrag.cancel()
     guard let zoom = paneZoom else { return }
     paneZoom = nil
-    let frame = zoom.placeholder.frame
-    zoom.presentation.removeFromSuperview()
-    zoom.placeholder.superview?.replaceSubview(zoom.placeholder, with: zoom.presentation)
-    zoom.presentation.frame = frame
-    zoom.presentation.autoresizingMask = [.width, .height]
+    zoom.presentation.takePlace(of: zoom.placeholder)
     root?.isHidden = false
     reconcileLayout()
     if let root { applyRatios(zoom.tree, to: root); reconcileLayout() }
