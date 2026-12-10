@@ -66,6 +66,7 @@ do {
   SessionDiagnostics.collectsStreamStatistics = arguments.contains("--session-statistics-file")
   RenderingDiagnostics.atlasPressure = CommandLine.arguments.contains("--atlas-pressure-smoke")
   RenderingDiagnostics.atlasFallbackBudget = CommandLine.arguments.contains("--atlas-fallback-budget-smoke")
+  RenderingDiagnostics.drawsWhenOccluded = arguments.contains("--glyph-smoke")
   if let index = arguments.firstIndex(of: "--first-frame-file"), index + 1 < arguments.count {
     RenderingDiagnostics.firstFrameFile = arguments[index + 1]
   }

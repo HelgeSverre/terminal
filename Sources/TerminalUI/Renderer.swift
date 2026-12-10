@@ -144,7 +144,9 @@ public final class TerminalRendering: @unchecked Sendable {
     func requestFrame() {
       let resume: @Sendable () -> Void = { [weak self] in
         guard let self, !self.invalidated else { return }
-        if !self.suppliedFirstDrawable {
+        // The link does not tick for a window other windows cover, so a
+        // diagnostic run that draws there takes every drawable from the layer.
+        if !self.suppliedFirstDrawable || RenderingDiagnostics.drawsWhenOccluded {
           self.suppliedFirstDrawable = true
           if let layer = self.layer, layer.drawableSize.width > 0, let drawable = layer.nextDrawable() {
             let now = CACurrentMediaTime()

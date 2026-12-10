@@ -77,6 +77,9 @@ package enum RenderingDiagnostics {
   nonisolated(unsafe) package static var atlasPressure = false
   /// No budget for glyphs outside the atlas, so that a smoke run exhausts it.
   nonisolated(unsafe) package static var atlasFallbackBudget = false
+  /// Draw a window that other windows cover completely, so that a smoke run
+  /// launched behind them still renders its frames.
+  nonisolated(unsafe) package static var drawsWhenOccluded = false
   /// Where to write the time of the first presented frame, as "frame <ns>".
   nonisolated(unsafe) package static var firstFrameFile: String?
 }

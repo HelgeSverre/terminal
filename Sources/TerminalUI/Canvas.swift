@@ -455,6 +455,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     let awaitsFirstFrame = !requestedFirstFrame && window?.isVisible == true
     guard let value = presentationSnapshot, !isHiddenOrHasHiddenAncestor, window?.isMiniaturized != true,
       window?.occlusionState.contains(.visible) == true || awaitsFirstFrame
+        || RenderingDiagnostics.drawsWhenOccluded
     else { scheduleBlink(nil); return }
     let shape = configuration.cursorStyle.flatMap {
       (1...6).contains(Int($0)) ? Int($0) : nil
