@@ -98,6 +98,20 @@ private struct LinkDown: Error {}
     #expect(await TestEnvironment.wait { transport.sent.contains("]11;rgb:fdfd/f6f6/e3e3") }, "\(transport.sent.debugDescription)")
   }
 
+  @Test func truncatedSearchReportsTheLimitToTheHost() async throws {
+    let transport = RecordingTransport()
+    let session = TerminalSession(transport: transport)
+    defer { session.close() }
+    let screen = text(of: session)
+    try #require(await TestEnvironment.wait { transport.connection != nil })
+    transport.connection?.receive(Data((String(repeating: "a", count: 4096) + "b").utf8))
+    try #require(await TestEnvironment.wait { screen().contains("b") })
+    var outcome: HistorySearchOutcome?
+    session.search("^a+b$", options: .init(regularExpression: true)) { result, _ in outcome = result }
+    try #require(await TestEnvironment.wait { outcome != nil })
+    #expect(outcome == .resourceLimit)
+  }
+
   @Test func aResizeReachesTheTransport() async {
     let transport = RecordingTransport()
     let session = TerminalSession(transport: transport)

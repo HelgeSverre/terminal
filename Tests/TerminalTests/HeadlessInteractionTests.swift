@@ -67,6 +67,19 @@ import TerminalEngine
     #expect(viewport.rows == ["before", ""])
   }
 
+  @Test func truncatedRegexCannotProveAMiss() throws {
+    let regex = TerminalSearchOptions(regularExpression: true)
+    let terminal = try #require(HeadlessTerminal(columns: 128, rows: 34))
+    terminal.feed(String(repeating: "a", count: 4096) + "b")
+    #expect(search(terminal, "^a+b$", options: regex) == .resourceLimit)
+    #expect(search(terminal, "^z+$", options: regex) == .missing)
+    guard case .found(let position) = search(terminal, "^a+b$|b", options: regex) else {
+      Issue.record("A shorter hit should survive truncation")
+      return
+    }
+    #expect(position.total == 1 && position.capped)
+  }
+
   @Test func searchAdmissionCancellationAndLiveEdits() throws {
     let terminal = try #require(HeadlessTerminal(columns: 100, rows: 2))
     terminal.feed(String(repeating: "a", count: 90))
