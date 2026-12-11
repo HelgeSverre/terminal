@@ -680,6 +680,20 @@ import TerminalInterop
     feed(skipping, "\u{1b}[2;1HX")
     #expect(navigate(skipping, older: true) == [3, 3])
 
+    // Trimming shifts the surviving history and screen hits. Skip both
+    // evicted rows and wrap to the newest live match.
+    let shifted = helge_terminal_create(8, 2)!
+    defer { helge_terminal_destroy(shifted) }
+    feed(shifted, "hit0\r\nhit1\r\nhit2\r\nhit3\r\nhit4")
+    #expect(run(shifted, "hit") == 5 && position(shifted) == [1, 5])
+    helge_terminal_set_history_limit(shifted, 1)
+    #expect(navigate(shifted, older: true) == [2, 5])
+    #expect(navigate(shifted, older: true) == [3, 5])
+    #expect(navigate(shifted, older: true) == [1, 5])
+    #expect(navigate(shifted, older: false) == [3, 5])
+    feed(shifted, "\r\nnew\r\nnew\r\nnew")
+    #expect(navigate(shifted, older: true) == nil)
+
     let alternate = helge_terminal_create(8, 2)!
     defer { helge_terminal_destroy(alternate) }
     feed(alternate, "needle")
