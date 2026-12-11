@@ -51,7 +51,7 @@ extension TerminalEmulator {
     return TerminalHandoffState.Screen(
       cursorRow: screen.cursorRow, cursorColumn: screen.cursorColumn, pendingWrap: screen.pendingWrap,
       savedRow: screen.savedRow, savedColumn: screen.savedColumn, savedPendingWrap: screen.savedPendingWrap,
-      savedOrigin: saved.origin, savedStyle: .init(saved.style), savedLink: saved.link,
+      savedOrigin: saved.origin, savedStyle: .init(saved.style), savedLink: saved.link, savedLinkID: saved.linkID,
       savedProtected: saved.protected, savedCharsetSpecial: saved.charsetSpecial, savedCharsetSlot: saved.charsetSlot,
       keyboardFlags: screen.keyboardFlags, keyboardStack: screen.keyboardStack,
       cursorVisible: screen.cursorVisible, cursorShape: screen.cursorShape,
@@ -66,7 +66,7 @@ extension TerminalEmulator {
     screen.savedRow = row(state.savedRow); screen.savedColumn = column(state.savedColumn)
     screen.savedPendingWrap = state.savedPendingWrap
     screen.savedRendition = SavedRendition(
-      origin: state.savedOrigin, style: state.savedStyle.style, link: state.savedLink, linkID: nil,
+      origin: state.savedOrigin, style: state.savedStyle.style, link: state.savedLink, linkID: state.savedLinkID,
       protected: state.savedProtected,
       charsetSpecial: state.savedCharsetSpecial.count == 2 ? state.savedCharsetSpecial : [false, false],
       charsetSlot: state.savedCharsetSlot == 1 ? 1 : 0)
@@ -91,7 +91,8 @@ extension TerminalEmulator {
     state.usingAlternate = usingAlternate
     state.primary = handoffScreen(primary)
     state.alternate = handoffScreen(alternate)
-    state.pen = .init(attributes.style); state.penLink = attributes.link; state.penProtected = attributes.protected
+    state.pen = .init(attributes.style); state.penProtected = attributes.protected
+    state.penLink = attributes.link; state.penLinkID = attributes.linkID
     state.charsetSpecial = charsetSpecial; state.charsetSlot = charsetSlot
     for entry in Self.handoffSwitches { state.modes[entry.name] = self[keyPath: entry.value] ? 1 : 0 }
     for entry in Self.handoffNumbers { state.modes[entry.name] = self[keyPath: entry.value] }
@@ -126,7 +127,8 @@ extension TerminalEmulator {
     usingAlternate = state.usingAlternate
     var screen = primary; restore(state.primary, into: &screen); primary = screen
     screen = alternate; restore(state.alternate, into: &screen); alternate = screen
-    attributes = TerminalDocument.PrintAttributes(style: state.pen.style, link: state.penLink, protected: state.penProtected)
+    attributes = TerminalDocument.PrintAttributes(style: state.pen.style, link: state.penLink,
+      linkID: state.penLinkID, protected: state.penProtected)
     if state.charsetSpecial.count == 2 { charsetSpecial = state.charsetSpecial }
     charsetSlot = state.charsetSlot == 1 ? 1 : 0
     for entry in Self.handoffSwitches {
