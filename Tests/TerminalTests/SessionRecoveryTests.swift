@@ -210,6 +210,26 @@ import Darwin
     await clean(store)
   }
 
+  @Test func historyBudgetCountsOnlyEmittedTextAndKeepsLineBreaks() throws {
+    func read(_ input: String, width: Int, bytes: Int) throws -> String {
+      let terminal = try #require(HeadlessTerminal(columns: width, rows: 2))
+      terminal.feed(input)
+      let capture = terminal.core.recoveryCapture(maximumBytes: bytes)
+      for _ in 0..<100 {
+        if let text = capture.advance() { return text }
+      }
+      Issue.record("History capture did not complete")
+      return ""
+    }
+    #expect(try read("one\r\ntwo", width: 80, bytes: 8) == "one\ntwo\n")
+    #expect(try read("ABCD\r\nEFGH", width: 4, bytes: 8) == "CD\nEFGH\n")
+    #expect(try read("a   b", width: 4, bytes: 6) == "a   b\n")
+    #expect(try read("x\r\n猫b", width: 80, bytes: 4) == "b\n")
+    #expect(try read("x\r\n猫b", width: 80, bytes: 5) == "猫b\n")
+    #expect(try read("a\r\nb", width: 80, bytes: 1) == "\n")
+    #expect(try read("a\r\nb", width: 80, bytes: 0) == "")
+  }
+
   @Test func checkpointKeepsTheScreenWhenScrollbackIsDisabled() throws {
     let source = try #require(helge_terminal_create(8, 3))
     defer { helge_terminal_destroy(source) }
