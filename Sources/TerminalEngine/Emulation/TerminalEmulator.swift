@@ -795,34 +795,39 @@ package final class TerminalEmulator {
   private func applyCompleteSGR(_ bytes: UnsafePointer<UInt8>, offset: Int, limit: Int) -> Int? {
     let maximumValues = 32
     guard offset + 2 < limit, bytes[offset + 1] == 0x5b else { return nil }
+    // A styled span often ends in CSI m or CSI 0 m. Reset through the
+    // normal pen setter so REP retains the last glyph's original style.
+    let first = bytes[offset + 2]
+    if first == 0x6d || (first == 0x30 && offset + 3 < limit && bytes[offset + 3] == 0x6d) {
+      pen = TerminalStyle()
+      changed()
+      return first == 0x6d ? 3 : 4
+    }
     return withUnsafeTemporaryAllocation(of: Int.self, capacity: maximumValues) { values -> Int? in
       var count = 0
       // Nine digits cannot overflow; a longer field goes to the streaming
       // parser, which owns the exact UInt32 overflow rule.
-      var value = 0, digits = 0
       var index = offset + 2
       let end = min(limit, offset + 96)
-      while index < end {
-        let byte = bytes[index]
-        let digit = Int(byte &- 0x30)
-        if digit < 10 {
-          guard digits < 9 else { return nil }
-          value = value * 10 + digit
-          digits += 1
-        } else if byte == 0x3b || byte == 0x6d {
-          guard count < maximumValues else { return nil }
-          values[count] = value
-          count += 1
-          value = 0
-          digits = 0
-          if byte == 0x6d {
-            applySGR(UnsafeBufferPointer(rebasing: values[..<count]))
-            changed()
-            return index + 1 - offset
-          }
-        } else {
-          return nil
+      while count < maximumValues {
+        let start = index
+        var value = 0
+        while index < end {
+          let digit = bytes[index] &- 0x30
+          if digit >= 10 { break }
+          guard index - start < 9 else { return nil }
+          value = value &* 10 &+ Int(digit)
+          index += 1
         }
+        guard index < end else { return nil }
+        values[count] = value
+        count += 1
+        if bytes[index] == 0x6d {
+          applySGR(UnsafeBufferPointer(rebasing: values[..<count]))
+          changed()
+          return index + 1 - offset
+        }
+        guard bytes[index] == 0x3b else { return nil }
         index += 1
       }
       return nil
