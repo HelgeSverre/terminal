@@ -189,6 +189,30 @@ import Darwin
     #expect(store?.restored == nil)
     await clean(store)
   }
+  @Test func fullHistoryAndPrimaryScreenRoundTripTogether() async throws {
+    let terminal = try #require(HeadlessTerminal(columns: 8, rows: 3))
+    terminal.feed(String(repeating: "x\r\n", count: 50_002) + "last")
+    let capture = terminal.core.recoveryCapture(maximumBytes: 16 * 1024 * 1024)
+    var result: String?
+    for _ in 0..<10_000 {
+      if let text = capture.advance() { result = text; break }
+    }
+    let text = try #require(result)
+    #expect(capture.capturedRows == 50_003)
+    #expect(text.hasSuffix("last\n"))
+    let dir = try directory(), layout = fixture()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = try open(dir), pane = layout.windows[0].panes[0].id
+    store.saveScrollback(text, rows: capture.capturedRows, pane: pane)
+    var complete = false
+    store.save(layout) { complete = true }
+    try #require(await TestEnvironment.wait { complete })
+    let restored = store.scrollback(pane)
+    try #require(!restored.unavailable)
+    #expect(restored.text == text)
+    await clean(store)
+  }
+
   @Test func checkpointChecksumAndPrivatePermissions() async throws {
     let dir = try directory(), layout = fixture()
     defer { try? FileManager.default.removeItem(at: dir) }
