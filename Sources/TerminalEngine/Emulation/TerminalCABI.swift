@@ -206,15 +206,35 @@ package func swiftTerminalSetIdentity(_ pointer: OpaquePointer?, identity: Termi
   return OpaquePointer(Unmanaged.passRetained(token).toOpaque())
 }
 @_cdecl("helge_terminal_search_destroy") func swift_terminal_search_destroy(_ pointer: OpaquePointer?) { if let pointer { Unmanaged<TerminalSearchToken>.fromOpaque(UnsafeMutableRawPointer(pointer)).release() } }
+// Only the C interface uses the numeric status codes in Bridge.h.
+private func searchStatusCode(_ status: TerminalSearchStatus) -> UInt32 {
+  switch status {
+  case .working: return 0
+  case .needsPage: return 1
+  case .complete: return 2
+  case .changed, .cancelled: return 3
+  case .resourceLimit: return 4
+  }
+}
 @_cdecl("helge_terminal_search_fill") func swift_terminal_search_fill(_ pointer: OpaquePointer?, _ task: OpaquePointer?) -> UInt32 {
   guard let terminal = core(pointer), let task else { return 3 }
-  return terminal.fillSearch(Unmanaged<TerminalSearchToken>.fromOpaque(UnsafeMutableRawPointer(task)).takeUnretainedValue())
+  let token = Unmanaged<TerminalSearchToken>.fromOpaque(UnsafeMutableRawPointer(task)).takeUnretainedValue()
+  return searchStatusCode(terminal.fillSearch(token))
 }
 @_cdecl("helge_terminal_search_step") func swift_terminal_search_step(_ pointer: OpaquePointer?) -> UInt32 {
   guard let pointer else { return 3 }
-  return TerminalEmulator.stepSearch(Unmanaged<TerminalSearchToken>.fromOpaque(UnsafeMutableRawPointer(pointer)).takeUnretainedValue())
+  let token = Unmanaged<TerminalSearchToken>.fromOpaque(UnsafeMutableRawPointer(pointer)).takeUnretainedValue()
+  return searchStatusCode(TerminalEmulator.stepSearch(token))
 }
 @_cdecl("helge_terminal_search_accept") func swift_terminal_search_accept(_ pointer: OpaquePointer?, _ task: OpaquePointer?) -> UInt32 {
   guard let terminal = core(pointer), let task else { return 3 }
-  return terminal.acceptSearch(Unmanaged<TerminalSearchToken>.fromOpaque(UnsafeMutableRawPointer(task)).takeUnretainedValue())
+  let token = Unmanaged<TerminalSearchToken>.fromOpaque(UnsafeMutableRawPointer(task)).takeUnretainedValue()
+  switch terminal.acceptSearch(token) {
+  case .working: return 0
+  case .needsPage: return 1
+  case .missing: return 2
+  case .changed, .cancelled: return 3
+  case .resourceLimit: return 4
+  case .found: return 5
+  }
 }
