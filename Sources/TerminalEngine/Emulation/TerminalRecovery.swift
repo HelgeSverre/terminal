@@ -7,7 +7,7 @@ package final class TerminalRecoveryCapture: @unchecked Sendable {
   private let primary: [TerminalRow]
   private let first: Int
   private var row: Int
-  private var column: Int
+  private var column = -1
   private var cellParts: [String] = []
   private var lines: [String] = []
   private var byteCount = 0
@@ -25,11 +25,22 @@ package final class TerminalRecoveryCapture: @unchecked Sendable {
     // The limit bounds history; the screen itself is always captured.
     first = max(0, history.count - limit)
     row = total - 1
-    column = -1
-    if row >= first { column = source(row).count - 1 }
+    beginRow()
   }
   private func source(_ index: Int) -> TerminalRow {
     index < history.count ? history[index] : primary[index - history.count]
+  }
+
+  private func beginRow() {
+    guard row >= first, byteCount < maximumBytes else { exhausted = true; return }
+    let current = source(row)
+    column = current.count - 1
+    // Capture runs backwards. The line break is newer than every cell in
+    // this row, so it gets the first byte even if only a suffix will fit.
+    if !current.softWrapped {
+      cellParts.append("\n")
+      byteCount += 1
+    }
   }
 
   /// At most 512 cells and approximately one millisecond per owner turn.
@@ -41,17 +52,21 @@ package final class TerminalRecoveryCapture: @unchecked Sendable {
       if units.isMultiple(of: 32), DispatchTime.now().uptimeNanoseconds >= deadline { return nil }
       units += 1
       if column >= 0 {
-        let cell = source(row).cell(column)
+        let current = source(row)
+        let cell = current.cell(column)
         column -= 1
         if cell.kind == 3 || cell.kind == 4 { continue }
         let value = cell.kind == 0 ? " " : cell.text
+        // Only the newline has been kept so far. Padding at a hard end
+        // costs nothing. A soft wrap keeps every space in the logical line.
+        if !current.softWrapped, cellParts.count == 1, value == " " { continue }
         guard value.utf8.count <= maximumBytes - byteCount else { exhausted = true; break }
         cellParts.append(value)
         byteCount += value.utf8.count
       } else {
         finishRow()
         row -= 1
-        column = row >= first ? source(row).count - 1 : -1
+        beginRow()
       }
     }
     guard row < first || exhausted else { return nil }
@@ -60,13 +75,7 @@ package final class TerminalRecoveryCapture: @unchecked Sendable {
   }
 
   private func finishRow() {
-    var text = cellParts.reversed().joined()
-    if !source(row).softWrapped {
-      while text.last == " " { text.removeLast() }
-      if byteCount < maximumBytes { text += "\n"; byteCount += 1 }
-      else { exhausted = true }
-    }
-    lines.append(text)
+    lines.append(cellParts.reversed().joined())
     cellParts.removeAll(keepingCapacity: true)
     capturedRows += 1
   }
