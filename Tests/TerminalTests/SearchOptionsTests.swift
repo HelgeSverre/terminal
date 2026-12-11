@@ -69,6 +69,12 @@ import Testing
     let found = try matches("1.1", in: document(["v1.1.1"]), options: whole)
     #expect(found.count == 1)
     #expect(found.first?.spans.first?.span.start == 3 && found.first?.spans.first?.span.end == 6)
+    // The first occurrence has a good left boundary but a bad right one.
+    // Its final 1 is the first character of the valid occurrence.
+    let suffix = try matches("12.1", in: document(["12.12.1"]), options: whole)
+    #expect(suffix.count == 1)
+    #expect(suffix.first?.spans.first?.span.start == 3 && suffix.first?.spans.first?.span.end == 7)
+    #expect(try matches("1.1", in: document(["1.1.1"]), options: whole).count == 1)
     #expect(try matches("1\\.1", in: document(["v1.1.1"]), options: .init(wholeWord: true, regularExpression: true)).count == 1,
       "literal and regex modes agree")
     #expect(try matches("aa", in: document(["aaaa"])).count == 2, "plain matches stay nonoverlapping")

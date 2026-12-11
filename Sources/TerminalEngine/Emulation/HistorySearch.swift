@@ -418,7 +418,12 @@ struct TerminalSearchTask {
   private mutating func finishCandidate(next: Unicode.Scalar?, span: TerminalSearchSpan? = nil) {
     guard let candidate else { return }
     self.candidate = nil
-    if options.wholeWord, let next, next.isSearchWord { return }
+    if let next, next.isSearchWord {
+      // The literal was only provisional. Its suffix can start another
+      // occurrence, and the caller is about to consume the next scalar.
+      matched = failure[pattern.count - 1]
+      return
+    }
     var spans = candidate
     if let span, spans.last?.proof != span.proof {
       spans.append(TerminalSearchSpan(proof: span.proof, start: span.start, end: span.start, isBoundaryOnly: true))
