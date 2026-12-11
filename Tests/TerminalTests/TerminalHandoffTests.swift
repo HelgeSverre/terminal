@@ -77,6 +77,24 @@ import TerminalInterop
     }
   }
 
+  @Test func alternateSearchKeepsSoftWrapsAndHardBreaks() throws {
+    let source = try terminal(columns: 4, rows: 3)
+    source.feed("main\u{1b}[?1049habcdef\r\ngh")
+    let copy = try handedOff(source, columns: 4, rows: 3)
+    #expect(picture(copy) == picture(source))
+    for target in [source, copy] {
+      for query in ["cde", "fg", "f\ng"] {
+        var result = target.beginSearch(query)
+        for _ in 0..<20 where result == .working { result = target.advanceSearch() }
+        if query == "fg" { #expect(result == .missing) }
+        else if case .found(let position) = result { #expect(position.total == 1) }
+        else { Issue.record("Expected one match for \(query), got \(result)") }
+      }
+      target.feed("\u{1b}[?1049l")
+      #expect(target.screen()?.rows.first == "main")
+    }
+  }
+
   @Test func alternateScreenModesAndSavedCursorSurvive() throws {
     let source = try terminal()
     source.feed("shell prompt\r\n$ vim\u{1b}7")
