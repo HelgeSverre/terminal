@@ -47,6 +47,19 @@ import TerminalInterop
     #expect(copy.core.captureHandoff() == source.core.captureHandoff())
   }
 
+  @Test func linksRetainTheirIdentityInCellsAndBothPens() throws {
+    let source = try terminal()
+    let uri = "https://example.com"
+    source.feed("\u{1b}]8;id=first;\(uri)\u{7}X\u{1b}7\u{1b}]8;id=second;\(uri)\u{7}Y")
+    let copy = try handedOff(source)
+    copy.feed("Z")
+    let cells = try #require(copy.screen()).cells[0].prefix(3)
+    #expect(cells.map(\.linkID) == ["first", "second", "second"])
+    #expect(cells.allSatisfy { $0.link == uri })
+    copy.feed("\u{1b}8R")
+    #expect(copy.screen()?.cells[0][1].linkID == "first")
+  }
+
   /// zsh marks a missing final newline by filling the line, wrapping, and
   /// erasing what it wrapped onto: a wrapped row followed by an empty one.
   @Test func aWrappedRowFollowedByAnEmptyOneKeepsItsLineBreak() throws {

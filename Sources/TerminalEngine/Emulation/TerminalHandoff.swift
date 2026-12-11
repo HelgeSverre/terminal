@@ -34,6 +34,7 @@ struct TerminalHandoffState: Codable, Equatable {
     var cursorRow = 0, cursorColumn = 0, pendingWrap = false
     var savedRow = 0, savedColumn = 0, savedPendingWrap = false
     var savedOrigin = false, savedStyle = Style(TerminalStyle()), savedLink: String?
+    var savedLinkID: String?
     var savedProtected = false, savedCharsetSpecial = [false, false], savedCharsetSlot = 0
     var keyboardFlags: UInt32 = 0, keyboardStack: [UInt32] = []
     var cursorVisible = true, cursorShape: UInt8 = 0
@@ -45,6 +46,7 @@ struct TerminalHandoffState: Codable, Equatable {
   var alternate = Screen()
   var pen = Style(TerminalStyle())
   var penLink: String?
+  var penLinkID: String?
   var penProtected = false
   var charsetSpecial = [false, false]
   var charsetSlot = 0
@@ -67,6 +69,7 @@ struct TerminalHandoffContent {
   private(set) var bytes = Data()
   private var style = TerminalStyle()
   private var link: String?
+  private var linkID: String?
   private var protected = false
 
   /// History and the primary screen, oldest row first. The rows scroll into
@@ -137,7 +140,7 @@ struct TerminalHandoffContent {
       default:
         flush(&skipped)
         set(cell.style)
-        setLink(cell.link)
+        setLink(cell.link, id: cell.linkID)
         setProtected(cell.protected)
         let text = cell.kind == 0 ? " " : cell.text
         // Text another build may measure differently cannot shift the rest
@@ -157,10 +160,12 @@ struct TerminalHandoffContent {
     style = next
     append("\u{1b}[\(TerminalQueries.sgr(next))m")
   }
-  private mutating func setLink(_ next: String?) {
-    guard next != link else { return }
+  private mutating func setLink(_ next: String?, id: String? = nil) {
+    guard next != link || id != linkID else { return }
     link = next
-    append("\u{1b}]8;;\(next ?? "")\u{1b}\\")
+    linkID = id
+    let parameters = id.map { "id=" + $0 } ?? ""
+    append("\u{1b}]8;\(parameters);\(next ?? "")\u{1b}\\")
   }
   private mutating func setProtected(_ next: Bool) {
     guard next != protected else { return }
