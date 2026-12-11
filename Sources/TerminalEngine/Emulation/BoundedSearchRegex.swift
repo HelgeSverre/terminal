@@ -60,21 +60,23 @@ struct BoundedSearchRegex {
     /// `{n}`, `{n,}` and `{n,m}` after the opening brace, written out as
     /// copies. The instruction limit bounds what a count can expand to.
     mutating func counted(_ node: Node) throws -> Node {
-      func number() -> Int? {
-        var value: Int?
-        while index < input.count, let digit = input[index].properties.numericType == .decimal && input[index].isASCII
-          ? Int(input[index].value) - 48 : nil {
-          value = (value ?? 0) * 10 + digit; index += 1
-          if value! > 256 { return nil }
+      func number() throws -> Int {
+        let start = index
+        var value = 0
+        while index < input.count, (48...57).contains(input[index].value) {
+          value = value * 10 + Int(input[index].value - 48)
+          guard value <= 256 else { throw TerminalSearchAdmissionError.query }
+          index += 1
         }
+        guard index > start else { throw TerminalSearchAdmissionError.query }
         return value
       }
-      guard let minimum = number(), index < input.count else { throw TerminalSearchAdmissionError.query }
+      let minimum = try number()
+      guard index < input.count else { throw TerminalSearchAdmissionError.query }
       var maximum: Int? = minimum
       if input[index] == "," {
         index += 1
-        maximum = index < input.count && input[index] == "}" ? nil : number()
-        guard maximum != nil || (index < input.count && input[index] == "}") else { throw TerminalSearchAdmissionError.query }
+        maximum = index < input.count && input[index] == "}" ? nil : try number()
       }
       guard index < input.count, input[index] == "}", maximum.map({ $0 >= minimum && $0 > 0 }) ?? true else {
         throw TerminalSearchAdmissionError.query

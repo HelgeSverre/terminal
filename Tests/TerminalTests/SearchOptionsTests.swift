@@ -105,6 +105,12 @@ import Testing
     #expect(try matches("(ab){2}", in: document(["ababab"]), options: regex).first?.spans.first?.span.end == 4)
     #expect(try matches("a{0,2}b", in: document(["aaab b"]), options: regex).map { $0.spans.first?.span.start } == [1, 5])
     #expect(try matches("x{1}", in: document(["xx"]), options: regex).count == 2)
+    for query in ["a{1,257}", "a{0,999}", "a{2,0257}", "a{1,x}"] {
+      #expect(throws: TerminalSearchAdmissionError.query) {
+        _ = try TerminalSearchTask(query: query, source: rows.source, options: regex)
+      }
+    }
+    #expect(try matches("a{1,}", in: document(["aaa"]), options: regex).first?.spans.first?.span.end == 3)
     #expect(try matches("a\\{2\\}", in: document(["a{2}"]), options: regex).count == 1, "an escaped brace is literal")
   }
 
