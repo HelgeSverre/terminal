@@ -184,12 +184,18 @@ extension TerminalEmulator {
   }
   /// Resolves a retained match against the live document, following history
   /// eviction. Nil means a contributing row changed or left the document.
-  private func liveSearchAnchor(_ match: TerminalSearchMatch, in source: TerminalSearchSource) -> Int? {
+  private func liveSearchAnchor(_ match: TerminalSearchMatch, in source: TerminalSearchSource,
+    lookup: inout TerminalSelectionLookup?) -> Int? {
     guard let first = match.spans.first?.span.proof.id else { return nil }
     let anchor: Int
     if source.rowIDAt(match.anchor) == first { anchor = match.anchor }
-    else if let found = (0..<source.rowCount).first(where: { source.rowIDAt($0) == first }) { anchor = found }
-    else { return nil }
+    else {
+      // Eviction can shift every match. Reuse the history index and build
+      // the screen indexes at most once for this navigation request.
+      if lookup == nil { lookup = TerminalSelectionLookup(document) }
+      guard let found = lookup?.index(first, screen: selectionScreen, in: document) else { return nil }
+      anchor = found
+    }
     for (offset, resolved) in match.spans.enumerated() {
       guard source.rowIDAt(anchor + offset) == resolved.span.proof.id,
             source.proofAt(anchor + offset) == resolved.span.proof
@@ -210,9 +216,10 @@ extension TerminalEmulator {
     guard hits.stamp == source.stamp else { searchHits = nil; return nil }
     let count = hits.matches.count
     var index = hits.current
+    var lookup: TerminalSelectionLookup?
     for _ in 0..<count {
       index = (index + (older ? count - 1 : 1)) % count
-      guard let anchor = liveSearchAnchor(hits.matches[index], in: source) else { continue }
+      guard let anchor = liveSearchAnchor(hits.matches[index], in: source, lookup: &lookup) else { continue }
       hits.matches[index].anchor = anchor
       hits.current = index
       searchHits = hits
