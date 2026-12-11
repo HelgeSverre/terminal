@@ -93,14 +93,12 @@ struct TerminalHandoffContent {
     }
   }
 
-  /// The alternate screen, row by row at its own position.
+  /// Start at the top of the fresh alternate screen. Replay the same
+  /// logical lines as on the primary screen, without any history.
   mutating func paint(alternate rows: [TerminalRow]) {
     finish()
-    append("\u{1b}[?47h")
-    for (index, row) in rows.enumerated() {
-      append("\u{1b}[\(index + 1);1H")
-      paint(row, wraps: false)
-    }
+    append("\u{1b}[?47h\u{1b}[H")
+    paint(history: TerminalHistory(), screen: rows)
   }
 
   mutating func finish() {
