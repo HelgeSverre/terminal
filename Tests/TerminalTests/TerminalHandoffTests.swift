@@ -121,6 +121,32 @@ import TerminalInterop
     }
   }
 
+  @Test func missingHandoffFieldsKeepDefaultsAndOtherState() throws {
+    let source = try terminal()
+    source.feed("\u{1b}[?1049hhello\u{1b}[?2004h\u{1b}[31m")
+    var handoff = source.core.captureHandoff()
+    var state = try #require(JSONSerialization.jsonObject(with: handoff.state) as? [String: Any])
+    state.removeValue(forKey: "iconTitle")
+    var alternate = try #require(state["alternate"] as? [String: Any])
+    alternate.removeValue(forKey: "cursorVisible")
+    state["alternate"] = alternate
+    var pen = try #require(state["pen"] as? [String: Any])
+    pen.removeValue(forKey: "underlineKind")
+    state["pen"] = pen
+    state["futureField"] = "ignore"
+    handoff.state = try JSONSerialization.data(withJSONObject: state)
+    let copy = try terminal()
+    #expect(copy.core.restoreHandoff(handoff, now: 0))
+    #expect(copy.screen()?.isAlternateScreen == true)
+    #expect(ask(copy, Self.questions) == ask(source, Self.questions))
+    #expect(copy.core.captureHandoff() == source.core.captureHandoff())
+
+    state["iconTitle"] = 123
+    handoff.state = try JSONSerialization.data(withJSONObject: state)
+    let malformed = try terminal()
+    #expect(!malformed.core.restoreHandoff(handoff, now: 0))
+  }
+
   @Test func rowsSurviveStateThisBuildCannotRead() throws {
     let source = try terminal()
     source.feed("kept\r\n\u{1b}[?1049halt")
