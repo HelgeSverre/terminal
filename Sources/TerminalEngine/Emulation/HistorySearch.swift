@@ -343,6 +343,12 @@ struct TerminalSearchTask {
         }
       }
     } else { self.page = page }
+    // The last path may be cut by finish() at end of input. With hits,
+    // report an incomplete count. Without hits there is no count to mark.
+    if status == .complete, regex?.truncated == true {
+      if matches.isEmpty { status = .resourceLimit }
+      else { dropped = true }
+    }
     if matches.count >= 2 * Self.maxMatches {
       let remove = matches.count - Self.maxMatches
       retainedSpanCount -= matches.prefix(remove).reduce(0) { $0 + $1.count }
@@ -435,8 +441,6 @@ struct TerminalSearchTask {
                             previousWord: wordBeforeRecent[index], lineStart: recentLineStarts[index],
                             wholeWord: options.wholeWord)
     if regex!.exceeded { status = .resourceLimit; return false }
-    // A path cut at the match-length bound makes the result incomplete, not void.
-    if regex!.truncated { dropped = true }
     if let range { storeRegexMatch(range); return true }
     return false
   }

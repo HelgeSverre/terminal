@@ -46,7 +46,8 @@ Each worker turn processes at most 64 input or replayed scalars, or
 empty/continuation cells. Each call performs bounded work, including for adversarial patterns.
 Active matches may consume at most 4096 scalars. A path that reaches this
 bound is dropped and the search continues; the result is then reported as
-`capped`, because a longer match may have been missed. An unbalanced quote
+`capped`, because a longer match may have been missed. If no hits remain,
+the result is `resourceLimit` because the scan cannot establish a miss. An unbalanced quote
 before `"[^"]*"` therefore costs one candidate, not the search.
 Greedy lookahead is replayed from a bounded scalar window after a hit.
 A query also has an evaluation budget (instruction visits, class-range tests
