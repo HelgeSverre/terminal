@@ -448,6 +448,12 @@ import TerminalInterop
         strike: false, overline: false, blink: blink)
     }
     var fixtures: [(String, String, [CellStyle])] = [
+      ("bare and explicit resets preserve the previous glyph for REP",
+        "\u{1b}[1;31mA\u{1b}[m\u{1b}[1bB\u{1b}[44mC\u{1b}[0m\u{1b}[1bD",
+        [style(0x0100_0001, bold: true), style(0x0100_0001, bold: true), style(),
+         style(0, 0x0100_0004), style(0, 0x0100_0004), style()]),
+      ("a leading zero can start a longer SGR", "\u{1b}[01mA\u{1b}[0;44mB",
+        [style(bold: true), style(0, 0x0100_0004)]),
       ("empty parameter resets before colon color", "\u{1b}[31;44;1mA\u{1b}[;38:2::10:20:30mB",
         [style(0x0100_0001, 0x0100_0004, bold: true), style(0x020a_141e)]),
       ("SGR 28 reveals", "\u{1b}[8mA\u{1b}[28mB", [style(conceal: true), style()]),
@@ -524,7 +530,8 @@ import TerminalInterop
     for (name, wire, expected) in fixtures {
       let terminal = helge_terminal_create(32, 2)!
       defer { helge_terminal_destroy(terminal) }
-      feed(terminal, wire)
+      // REP can yield before the remaining bytes of a fixture.
+      feed(terminal, bytes: Data(wire.utf8), partitions: [])
       guard let direct = swiftTerminalSnapshot(terminal, scroll: 0, now: 0).snapshot else {
         Issue.record("missing direct SGR snapshot: \(name)"); return
       }
@@ -541,7 +548,7 @@ import TerminalInterop
       "\u{1b}[1;2;4294967296;3mB" + // invalid after partial scratch values
       "\u{1b}[2;4H\u{1b}[32mC" +
       "\u{1b}[38:2::255:1:2;48;5;7;4:3mD" +
-      "\u{1b}[0mE\u{1b}[5n"
+      "\u{1b}[0mE\u{1b}[31mF\u{1b}[mG\u{1b}[5n"
     let payload = Data(text.utf8)
     let whole = helge_terminal_create(8, 3)!, bytewise = helge_terminal_create(8, 3)!, irregular = helge_terminal_create(8, 3)!
     defer { helge_terminal_destroy(whole); helge_terminal_destroy(bytewise); helge_terminal_destroy(irregular) }
@@ -568,6 +575,22 @@ import TerminalInterop
     #expect((styled[5]["style"] as? [String: Any])?["foreground"] as? String == "Default")
     let expectedReplies = replies(whole)
     #expect(replies(bytewise) == expectedReplies && replies(irregular) == expectedReplies)
+  }
+  @Test static func completeSGRMatchesStreamingAtBounds() {
+    // A byte per feed always takes the streaming CSI path. Check both
+    // sides of the fast path's digit, parameter and total length limits.
+    let fields = String(repeating: "1;", count: 31)
+    let padded = String(repeating: "00000001;", count: 10)
+    let parameters = ["", "0", "0;1", "1;;44", "31;", "000000031", "0000000031",
+                      fields + "32", fields + "0;32", padded + "031", padded + "0031",
+                      "38;2;99;0;255", "1;48:2::12:34:56", "0;4294967296"]
+    let wire = parameters.map { "\u{1b}[1;44m\u{1b}[\($0)mX" }.joined()
+    let data = Data(wire.utf8)
+    let whole = helge_terminal_create(24, 2)!, split = helge_terminal_create(24, 2)!
+    defer { helge_terminal_destroy(whole); helge_terminal_destroy(split) }
+    feed(whole, bytes: data, partitions: [])
+    feed(split, bytes: data, partitions: Array(repeating: 1, count: data.count))
+    #expect(stableSnapshot(whole) == stableSnapshot(split))
   }
   @Test static func carriageReturnEquivalence() {
     let text = "\u{1b}[?69h\u{1b}[3;6s\u{1b}[4GQ\rR\r\nS" +
