@@ -108,7 +108,7 @@ struct TerminalSearchHighlight: Equatable {
   let end: Int
 }
 
-enum TerminalSearchStatus: Equatable {
+package enum TerminalSearchStatus: Equatable {
   case working, needsPage, complete, changed, resourceLimit, cancelled
 }
 
@@ -116,12 +116,12 @@ enum TerminalSearchAdmissionError: Error, Equatable { case query }
 
 /// One accepted match. `anchor` is the first physical source row, including
 /// zero-width newline spans that intentionally have no drawable highlight.
-struct TerminalSearchMatch: Equatable {
+package struct TerminalSearchMatch: Equatable {
   var anchor: Int
   let spans: [TerminalSearchResolvedSpan]
 }
 
-enum TerminalSearchAcceptance: Equatable {
+package enum TerminalSearchAcceptance: Equatable {
   /// Matches in document order, oldest first. `capped` reports that older
   /// matches beyond the retention bound were discarded.
   case found(matches: [TerminalSearchMatch], capped: Bool)
