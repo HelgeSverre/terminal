@@ -212,7 +212,7 @@ private func searchStatusCode(_ status: TerminalSearchStatus) -> UInt32 {
   case .working: return 0
   case .needsPage: return 1
   case .complete: return 2
-  case .changed, .cancelled: return 3
+  case .changed: return 3
   case .resourceLimit: return 4
   }
 }
@@ -233,7 +233,7 @@ private func searchStatusCode(_ status: TerminalSearchStatus) -> UInt32 {
   case .working: return 0
   case .needsPage: return 1
   case .missing: return 2
-  case .changed, .cancelled: return 3
+  case .changed: return 3
   case .resourceLimit: return 4
   case .found: return 5
   }

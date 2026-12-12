@@ -109,7 +109,7 @@ struct TerminalSearchHighlight: Equatable {
 }
 
 package enum TerminalSearchStatus: Equatable {
-  case working, needsPage, complete, changed, resourceLimit, cancelled
+  case working, needsPage, complete, changed, resourceLimit
 }
 
 enum TerminalSearchAdmissionError: Error, Equatable { case query }
@@ -130,7 +130,6 @@ package enum TerminalSearchAcceptance: Equatable {
   case needsPage
   case changed
   case resourceLimit
-  case cancelled
 }
 
 struct TerminalSearchProof: Equatable {
@@ -352,11 +351,6 @@ struct TerminalSearchTask {
     return status
   }
 
-  mutating func cancel() {
-    status = .cancelled; page = nil; matches.removeAll(); recent.removeAll()
-    wordBeforeRecent.removeAll(); recentScalars.removeAll(); recentLineStarts.removeAll(); replayPosition = nil; candidate = nil; regex?.reset()
-  }
-
   /// Owner-only acceptance. It rechecks epochs and per-row proofs, so a stale
   /// worker result can never navigate/highlight unrelated output.
   func accept(in source: TerminalSearchSource) -> TerminalSearchAcceptance {
@@ -364,7 +358,6 @@ struct TerminalSearchTask {
     switch status {
     case .changed: return .changed
     case .resourceLimit: return .resourceLimit
-    case .cancelled: return .cancelled
     case .working: return .working
     case .needsPage: return .needsPage
     case .complete: break
