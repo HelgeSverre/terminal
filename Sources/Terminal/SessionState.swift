@@ -45,8 +45,6 @@ final class SessionStateStore: @unchecked Sendable {
   private let runStarted = Date()
   private var wroteRunMetadata = false
   private static let maximumTextBytes = 16 * 1024 * 1024
-  // Version 1 counts the entire primary screen in addition to retained history.
-  private static let checkpointRows = 0...(50_000 + 4096)
 
   static func open(directory: URL?) -> SessionStateStore? {
     guard let directory else { return nil }
@@ -131,7 +129,7 @@ final class SessionStateStore: @unchecked Sendable {
 
   func saveScrollback(_ text: String, rows: Int, pane: PaneID) {
     queue.async { [self] in
-      guard !isStopping, Self.checkpointRows.contains(rows), text.utf8.count <= Self.maximumTextBytes else { return }
+      guard !isStopping, text.utf8.count <= Self.maximumTextBytes else { return }
       do {
         let body = Data(text.utf8)
         let header = ScrollbackHeader(rows: rows, bytes: body.count, capturedAt: Date(), checksum: Self.checksum(body))
@@ -149,7 +147,7 @@ final class SessionStateStore: @unchecked Sendable {
       guard let newline = data.firstIndex(of: 10), newline < 4096 else { throw POSIXError(.EINVAL) }
       let header = try JSONDecoder().decode(ScrollbackHeader.self, from: data[..<newline])
       let body = Data(data[(newline + 1)...])
-      guard header.version == 1, header.bytes == body.count, Self.checkpointRows.contains(header.rows),
+      guard header.version == 1, header.bytes == body.count, header.rows >= 0,
         header.checksum == Self.checksum(body), let text = String(data: body, encoding: .utf8)
       else { throw POSIXError(.EINVAL) }
       return Scrollback(text: text, capturedAt: header.capturedAt, unavailable: false)
