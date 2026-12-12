@@ -104,13 +104,11 @@ extension TerminalSession {
         case .found: finish(.found)
         case .missing: finish(.missing)
         case .changed: retryOrFinish()
-        case .cancelled: finish(.cancelled)
         case .resourceLimit: finish(.resourceLimit)
         case .working, .needsPage: schedule()
         }
       case .needsPage: schedule()
       case .changed: retryOrFinish()
-      case .cancelled: finish(.cancelled)
       case .resourceLimit: finish(.resourceLimit)
       }
     }

@@ -121,12 +121,10 @@ extension HeadlessTerminal {
       case .missing: searchResult = .missing
       case .resourceLimit: searchResult = .resourceLimit
       case .changed: searchResult = .changed
-      case .cancelled: searchResult = .cancelled
       case .working, .needsPage: return .working
       }
     case .resourceLimit: searchResult = .resourceLimit
     case .changed: searchResult = .changed
-    case .cancelled: searchResult = .cancelled
     }
     searchToken = nil
     return searchResult

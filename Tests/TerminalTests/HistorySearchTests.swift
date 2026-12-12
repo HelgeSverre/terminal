@@ -73,11 +73,7 @@ import Testing
     #expect(relinked.accept(in: newSuccessor.source) == .changed)
   }
 
-  @Test static func cancellationAndStaleness() throws {
-    var cancellation = try TerminalSearchTask(query: "abc", source: joined.source)
-    cancellation.cancel()
-    #expect(cancellation.accept(in: joined.source) == .cancelled)
-
+  @Test static func staleness() throws {
     var stale = try TerminalSearchTask(query: "abcd", source: joined.source)
     #expect(stale.fill(from: joined.source) == .working)
     _ = stale.step()
