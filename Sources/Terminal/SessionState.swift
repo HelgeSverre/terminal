@@ -147,7 +147,7 @@ final class SessionStateStore: @unchecked Sendable {
       guard let newline = data.firstIndex(of: 10), newline < 4096 else { throw POSIXError(.EINVAL) }
       let header = try JSONDecoder().decode(ScrollbackHeader.self, from: data[..<newline])
       let body = Data(data[(newline + 1)...])
-      guard header.version == 1, header.bytes == body.count, header.rows >= 0, header.rows <= 50_000,
+      guard header.version == 1, header.bytes == body.count, header.rows >= 0,
         header.checksum == Self.checksum(body), let text = String(data: body, encoding: .utf8)
       else { throw POSIXError(.EINVAL) }
       return Scrollback(text: text, capturedAt: header.capturedAt, unavailable: false)

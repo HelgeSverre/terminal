@@ -33,6 +33,10 @@ import Darwin
       store.cleanExit { continuation.resume() }
     }
   }
+  private func drain(_ capture: TerminalRecoveryCapture) -> String? {
+    for _ in 0..<10_000 { if let text = capture.advance() { return text } }
+    return nil
+  }
 
   @Test func locationDoesNotUseBundleIdentifier() {
     let home = URL(fileURLWithPath: "/Users/test")
@@ -189,6 +193,27 @@ import Darwin
     #expect(store?.restored == nil)
     await clean(store)
   }
+
+  @Test func fullHistoryAndPrimaryScreenRoundTripTogether() async throws {
+    let terminal = try #require(HeadlessTerminal(columns: 8, rows: 3))
+    terminal.feed(String(repeating: "x\r\n", count: 50_002) + "last")
+    let capture = terminal.core.recoveryCapture(maximumBytes: 16 * 1024 * 1024)
+    let text = try #require(drain(capture))
+    #expect(capture.capturedRows == 50_003)
+    #expect(text.hasSuffix("last\n"))
+    let dir = try directory(), layout = fixture()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = try open(dir), pane = layout.windows[0].panes[0].id
+    store.saveScrollback(text, rows: capture.capturedRows, pane: pane)
+    var complete = false
+    store.save(layout) { complete = true }
+    try #require(await TestEnvironment.wait { complete })
+    let restored = store.scrollback(pane)
+    try #require(!restored.unavailable)
+    #expect(restored.text == text)
+    await clean(store)
+  }
+
   @Test func checkpointChecksumAndPrivatePermissions() async throws {
     let dir = try directory(), layout = fixture()
     defer { try? FileManager.default.removeItem(at: dir) }
@@ -216,8 +241,7 @@ import Darwin
     helge_terminal_set_history_limit(source, 0)
     TerminalSelectionTests.feed(source, "old\r\nkept\r\nrows\r\nhere")
     let capture = TerminalRecoveryBridge.capture(core: source)
-    var text: String?
-    for _ in 0..<10_000 { if let result = capture.advance() { text = result; break } }
+    let text = drain(capture)
     #expect(text?.contains("kept") == true && text?.contains("here") == true)
     #expect(text?.contains("old") == false, "the row that left the screen had no history to go to")
   }
@@ -228,8 +252,7 @@ import Darwin
     defer { helge_terminal_destroy(source); helge_terminal_destroy(target) }
     TerminalSelectionTests.feed(source, "one-two-three\r\nprimary\u{1b}[?1049hALTERNATE")
     let capture = TerminalRecoveryBridge.capture(core: source)
-    var text: String?
-    for _ in 0..<10_000 { if let result = capture.advance() { text = result; break } }
+    let text = drain(capture)
     #expect(text?.contains("one-two-three") == true, "soft wraps join")
     #expect(text?.contains("ALTERNATE") == false)
     // Even a tampered checkpoint cannot dispatch an OSC or change a mode.
