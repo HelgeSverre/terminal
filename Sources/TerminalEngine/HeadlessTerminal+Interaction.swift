@@ -112,19 +112,19 @@ extension HeadlessTerminal {
   @discardableResult public func advanceSearch() -> SearchResult {
     guard let token = searchToken else { return searchResult }
     var status = core.fillSearch(token)
-    if status == 0 { status = TerminalEmulator.stepSearch(token) }
+    if status == .working { status = TerminalEmulator.stepSearch(token) }
     switch status {
-    case 0, 1: return .working
-    case 2:
-      let accepted = core.acceptSearch(token)
-      switch accepted {
-      case 5: searchResult = searchPosition.map(SearchResult.found) ?? .changed
-      case 2: searchResult = .missing
-      case 4: searchResult = .resourceLimit
-      default: searchResult = .changed
+    case .working, .needsPage: return .working
+    case .complete:
+      switch core.acceptSearch(token) {
+      case .found: searchResult = searchPosition.map(SearchResult.found) ?? .changed
+      case .missing: searchResult = .missing
+      case .resourceLimit: searchResult = .resourceLimit
+      case .changed: searchResult = .changed
+      case .working, .needsPage: return .working
       }
-    case 4: searchResult = .resourceLimit
-    default: searchResult = .changed
+    case .resourceLimit: searchResult = .resourceLimit
+    case .changed: searchResult = .changed
     }
     searchToken = nil
     return searchResult

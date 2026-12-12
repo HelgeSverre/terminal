@@ -127,33 +127,18 @@ extension TerminalEmulator {
     searchHits = nil
     return try? TerminalSearchToken(TerminalSearchTask(query: query, source: searchSource(), options: options))
   }
-  private func searchStatus(_ status: TerminalSearchStatus) -> UInt32 {
-    switch status {
-    case .working: return 0
-    case .needsPage: return 1
-    case .complete: return 2
-    case .changed, .cancelled: return 3
-    case .resourceLimit: return 4
-    }
+  package func fillSearch(_ token: TerminalSearchToken) -> TerminalSearchStatus {
+    token.task.fill(from: searchSource())
   }
-  package func fillSearch(_ token: TerminalSearchToken) -> UInt32 {
-    searchStatus(token.task.fill(from: searchSource()))
-  }
-  package static func stepSearch(_ token: TerminalSearchToken) -> UInt32 {
+  package static func stepSearch(_ token: TerminalSearchToken) -> TerminalSearchStatus {
     // No core/document access: Session explicitly migrates this token to its
     // utility worker before calling this function.
-    switch token.task.step() {
-    case .working: return 0
-    case .needsPage: return 1
-    case .complete: return 2
-    case .changed, .cancelled: return 3
-    case .resourceLimit: return 4
-    }
+    token.task.step()
   }
-  package func acceptSearch(_ token: TerminalSearchToken) -> UInt32 {
+  package func acceptSearch(_ token: TerminalSearchToken) -> TerminalSearchAcceptance {
     let source = searchSource()
-    switch token.task.accept(in: source) {
-    case .found(let matches, let capped):
+    let result = token.task.accept(in: source)
+    if case .found(let matches, let capped) = result {
       var byRow: [UInt64: [(match: Int, span: Int)]] = [:]
       for (matchIndex, match) in matches.enumerated() {
         for (spanIndex, resolved) in match.spans.enumerated() where resolved.span.start < resolved.span.end {
@@ -164,13 +149,8 @@ extension TerminalEmulator {
       searchHits = SearchHits(stamp: source.stamp, matches: matches, current: matches.count - 1,
                               capped: capped, byRow: byRow)
       revealSearchMatch(matches[matches.count - 1])
-      return 5
-    case .missing: return 2
-    case .working: return 0
-    case .needsPage: return 1
-    case .changed, .cancelled: return 3
-    case .resourceLimit: return 4
     }
+    return result
   }
   /// Centers the match. A find bar docked over the first rows would cover a
   /// match pinned to the top of the viewport.

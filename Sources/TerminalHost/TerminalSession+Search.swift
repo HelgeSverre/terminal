@@ -86,8 +86,8 @@ extension TerminalSession {
         job = Job(token, generation: generation)
       }
       guard let job else { return }
-      let status = core.fillSearch(job.token)
-      if status == 0 {
+      switch core.fillSearch(job.token) {
+      case .working:
         working = true
         let owner = session.readBroker!
         Self.worker.async { [weak self, job] in
@@ -99,12 +99,18 @@ extension TerminalSession {
             schedule()
           }
         }
-      } else if status == 2 {
-        let accepted = core.acceptSearch(job.token)
-        if accepted == 3 { retryOrFinish() }
-        else { finish(accepted == 5 ? .found : .missing) }
-      } else if status == 3 { retryOrFinish() }
-      else { finish(.resourceLimit) }
+      case .complete:
+        switch core.acceptSearch(job.token) {
+        case .found: finish(.found)
+        case .missing: finish(.missing)
+        case .changed: retryOrFinish()
+        case .resourceLimit: finish(.resourceLimit)
+        case .working, .needsPage: schedule()
+        }
+      case .needsPage: schedule()
+      case .changed: retryOrFinish()
+      case .resourceLimit: finish(.resourceLimit)
+      }
     }
     private func retryOrFinish() {
       guard var current = request else { return }
