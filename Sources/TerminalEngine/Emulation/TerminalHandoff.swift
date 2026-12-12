@@ -63,6 +63,22 @@ struct TerminalHandoffState: Codable, Equatable {
   var colors: [[String]] = []
 }
 
+// Fields an older build did not write keep their declared defaults: the
+// state is laid over an encoded default state, so a new field needs no
+// decoder code. The version is required. A wrong type still fails the decode.
+extension TerminalHandoffState {
+  static func decode(_ data: Data) throws -> Self {
+    func merge(_ base: Any, _ new: Any) -> Any {
+      guard let base = base as? [String: Any], let new = new as? [String: Any] else { return new }
+      return base.merging(new) { merge($0, $1) }
+    }
+    let state = try JSONSerialization.jsonObject(with: data)
+    guard (state as? [String: Any])?["version"] != nil else { throw CocoaError(.coderValueNotFound) }
+    let defaults = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Self()))
+    return try JSONDecoder().decode(Self.self, from: JSONSerialization.data(withJSONObject: merge(defaults, state)))
+  }
+}
+
 /// Paints rows as terminal output. A fresh terminal of the same width that
 /// reads it holds the same cells, styles, links and wrapping.
 struct TerminalHandoffContent {
