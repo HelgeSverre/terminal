@@ -145,6 +145,12 @@ import TerminalInterop
     handoff.state = try JSONSerialization.data(withJSONObject: state)
     let malformed = try terminal()
     #expect(!malformed.core.restoreHandoff(handoff, now: 0))
+
+    state["iconTitle"] = "icon"
+    state.removeValue(forKey: "version")
+    handoff.state = try JSONSerialization.data(withJSONObject: state)
+    let unversioned = try terminal()
+    #expect(!unversioned.core.restoreHandoff(handoff, now: 0), "a missing version is not version 1")
   }
 
   @Test func rowsSurviveStateThisBuildCannotRead() throws {

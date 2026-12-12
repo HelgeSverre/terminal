@@ -120,7 +120,7 @@ extension TerminalEmulator {
     replies.removeAll(keepingCapacity: true)
     bells = 0
     defer { forgetLastPrinted(); changed(history: true) }
-    guard let state = try? JSONDecoder().decode(TerminalHandoffState.self, from: handoff.state), state.version == 1 else {
+    guard let state = try? TerminalHandoffState.decode(handoff.state), state.version == 1 else {
       if usingAlternate { usingAlternate = false }
       return false
     }

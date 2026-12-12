@@ -63,70 +63,19 @@ struct TerminalHandoffState: Codable, Equatable {
   var colors: [[String]] = []
 }
 
-// Keep the declared defaults for fields an older build did not write.
-// The version is required. Wrong types still fail the entire state decode.
+// Fields an older build did not write keep their declared defaults: the
+// state is laid over an encoded default state, so a new field needs no
+// decoder code. The version is required. A wrong type still fails the decode.
 extension TerminalHandoffState {
-  init(from decoder: Decoder) throws {
-    self.init()
-    let fields = try decoder.container(keyedBy: CodingKeys.self)
-    version = try fields.decode(Int.self, forKey: .version)
-    usingAlternate = try fields.decodeIfPresent(Bool.self, forKey: .usingAlternate) ?? usingAlternate
-    primary = try fields.decodeIfPresent(Screen.self, forKey: .primary) ?? primary
-    alternate = try fields.decodeIfPresent(Screen.self, forKey: .alternate) ?? alternate
-    pen = try fields.decodeIfPresent(Style.self, forKey: .pen) ?? pen
-    penLink = try fields.decodeIfPresent(String.self, forKey: .penLink)
-    penLinkID = try fields.decodeIfPresent(String.self, forKey: .penLinkID)
-    penProtected = try fields.decodeIfPresent(Bool.self, forKey: .penProtected) ?? penProtected
-    charsetSpecial = try fields.decodeIfPresent([Bool].self, forKey: .charsetSpecial) ?? charsetSpecial
-    charsetSlot = try fields.decodeIfPresent(Int.self, forKey: .charsetSlot) ?? charsetSlot
-    modes = try fields.decodeIfPresent([String: Int].self, forKey: .modes) ?? modes
-    savedPrivateModes = try fields.decodeIfPresent([String: Bool].self, forKey: .savedPrivateModes) ?? savedPrivateModes
-    tabs = try fields.decodeIfPresent([Bool].self, forKey: .tabs) ?? tabs
-    tabsCleared = try fields.decodeIfPresent(Bool.self, forKey: .tabsCleared) ?? tabsCleared
-    title = try fields.decodeIfPresent(String.self, forKey: .title) ?? title
-    iconTitle = try fields.decodeIfPresent(String.self, forKey: .iconTitle) ?? iconTitle
-    directory = try fields.decodeIfPresent(String.self, forKey: .directory)
-    colors = try fields.decodeIfPresent([[String]].self, forKey: .colors) ?? colors
-  }
-}
-
-extension TerminalHandoffState.Screen {
-  init(from decoder: Decoder) throws {
-    self.init()
-    let fields = try decoder.container(keyedBy: CodingKeys.self)
-    cursorRow = try fields.decodeIfPresent(Int.self, forKey: .cursorRow) ?? cursorRow
-    cursorColumn = try fields.decodeIfPresent(Int.self, forKey: .cursorColumn) ?? cursorColumn
-    pendingWrap = try fields.decodeIfPresent(Bool.self, forKey: .pendingWrap) ?? pendingWrap
-    savedRow = try fields.decodeIfPresent(Int.self, forKey: .savedRow) ?? savedRow
-    savedColumn = try fields.decodeIfPresent(Int.self, forKey: .savedColumn) ?? savedColumn
-    savedPendingWrap = try fields.decodeIfPresent(Bool.self, forKey: .savedPendingWrap) ?? savedPendingWrap
-    savedOrigin = try fields.decodeIfPresent(Bool.self, forKey: .savedOrigin) ?? savedOrigin
-    savedStyle = try fields.decodeIfPresent(TerminalHandoffState.Style.self, forKey: .savedStyle) ?? savedStyle
-    savedLink = try fields.decodeIfPresent(String.self, forKey: .savedLink)
-    savedLinkID = try fields.decodeIfPresent(String.self, forKey: .savedLinkID)
-    savedProtected = try fields.decodeIfPresent(Bool.self, forKey: .savedProtected) ?? savedProtected
-    savedCharsetSpecial = try fields.decodeIfPresent([Bool].self, forKey: .savedCharsetSpecial) ?? savedCharsetSpecial
-    savedCharsetSlot = try fields.decodeIfPresent(Int.self, forKey: .savedCharsetSlot) ?? savedCharsetSlot
-    keyboardFlags = try fields.decodeIfPresent(UInt32.self, forKey: .keyboardFlags) ?? keyboardFlags
-    keyboardStack = try fields.decodeIfPresent([UInt32].self, forKey: .keyboardStack) ?? keyboardStack
-    cursorVisible = try fields.decodeIfPresent(Bool.self, forKey: .cursorVisible) ?? cursorVisible
-    cursorShape = try fields.decodeIfPresent(UInt8.self, forKey: .cursorShape) ?? cursorShape
-    top = try fields.decodeIfPresent(Int.self, forKey: .top) ?? top
-    bottom = try fields.decodeIfPresent(Int.self, forKey: .bottom) ?? bottom
-    left = try fields.decodeIfPresent(Int.self, forKey: .left) ?? left
-    right = try fields.decodeIfPresent(Int.self, forKey: .right) ?? right
-  }
-}
-
-extension TerminalHandoffState.Style {
-  init(from decoder: Decoder) throws {
-    self.init(TerminalStyle())
-    let fields = try decoder.container(keyedBy: CodingKeys.self)
-    foreground = try fields.decodeIfPresent(UInt32.self, forKey: .foreground) ?? foreground
-    background = try fields.decodeIfPresent(UInt32.self, forKey: .background) ?? background
-    underline = try fields.decodeIfPresent(UInt32.self, forKey: .underline) ?? underline
-    flags = try fields.decodeIfPresent(UInt16.self, forKey: .flags) ?? flags
-    underlineKind = try fields.decodeIfPresent(UInt8.self, forKey: .underlineKind) ?? underlineKind
+  static func decode(_ data: Data) throws -> Self {
+    func merge(_ base: Any, _ new: Any) -> Any {
+      guard let base = base as? [String: Any], let new = new as? [String: Any] else { return new }
+      return base.merging(new) { merge($0, $1) }
+    }
+    let state = try JSONSerialization.jsonObject(with: data)
+    guard (state as? [String: Any])?["version"] != nil else { throw CocoaError(.coderValueNotFound) }
+    let defaults = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Self()))
+    return try JSONDecoder().decode(Self.self, from: JSONSerialization.data(withJSONObject: merge(defaults, state)))
   }
 }
 
