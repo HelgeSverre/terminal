@@ -298,7 +298,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
       panePresentation(for: pane)?.setTitle(title)
       panePresentation(for: pane)?.configure(
         showHeader: showHeader, active: pane === activePane, inactiveDim: preferences.inactivePaneDim,
-        defaultColor: preferences.defaultPaneColor, canMove: panes.count > 1)
+        defaultColor: preferences.defaultPaneColor, canMove: panes.count > 1 && paneZoom == nil)
     }
     guard let previousMinimum, let root else { return false }
     let currentMinimum = terminalMinimumSize(root)
@@ -506,11 +506,19 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
       $0.refresh()
     }
   }
-  func windowDidResize(_ notification: Notification) { reconcileLayout(); recoveryChanged() }
+  func windowDidResize(_ notification: Notification) {
+    paneDrag.cancel()
+    reconcileLayout()
+    recoveryChanged()
+  }
   func windowDidMove(_ notification: Notification) { recoveryChanged() }
-  func windowDidResignKey(_ notification: Notification) { panes.forEach { $0.updateFocus() } }
+  func windowDidResignKey(_ notification: Notification) {
+    paneDrag.cancel()
+    panes.forEach { $0.updateFocus() }
+  }
   func windowDidDeminiaturize(_ notification: Notification) { panes.forEach { $0.refresh() } }
   func windowWillClose(_ notification: Notification) {
+    paneDrag.cancel()
     panes.forEach {
       panePresentation(for: $0)?.downloadOffer.dismiss()
       $0.session.close()
@@ -579,8 +587,11 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
     applyRatios(first, to: split.arrangedSubviews[0]); applyRatios(second, to: split.arrangedSubviews[1])
   }
 
+  var isPaneZoomed: Bool { paneZoom != nil }
+
   @objc func togglePaneZoom(_ sender: Any?) {
     if paneZoom != nil { endPaneZoom(); return }
+    paneDrag.cancel()
     guard panes.count > 1, let pane = focusedPane, let presentation = panePresentation(for: pane),
       let root, let tree = layoutTree(root), let placeholder = presentation.leavePlaceholder() else { return }
     paneZoom = PaneZoomState(pane: pane, presentation: presentation, placeholder: placeholder, tree: tree)
@@ -588,6 +599,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
     container.addSubview(presentation)
     presentation.frame = container.bounds
     presentation.autoresizingMask = [.width, .height]
+    updatePanePresentation()
     reconcileLayout()
     window?.makeFirstResponder(pane)
   }
@@ -599,6 +611,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
     paneZoom = nil
     zoom.presentation.takePlace(of: zoom.placeholder)
     root?.isHidden = false
+    updatePanePresentation()
     reconcileLayout()
     if let root { applyRatios(zoom.tree, to: root); reconcileLayout() }
     window?.makeFirstResponder(zoom.pane)

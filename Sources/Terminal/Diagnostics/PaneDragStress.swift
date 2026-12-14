@@ -343,7 +343,7 @@ extension PaneLayout {
   /// coordinates) puts it.
   private func follows(_ point: NSPoint) -> Bool {
     guard let host = controller.paneDrag.lift?.host, let overlay = host.superview else { return false }
-    let bounds = overlay.bounds.insetBy(dx: 6, dy: 6)
+    let bounds = overlay.bounds.insetBy(dx: PaneDragController.edgeInset, dy: PaneDragController.edgeInset)
     let expected = max(
       bounds.minX,
       min(bounds.maxX - host.frame.width, overlay.convert(point, from: nil).x - host.frame.width / 2)
@@ -379,7 +379,9 @@ extension PaneLayout {
       case .miss:
         guard pending == nil else { return fail("a release away from every other pane found a target") }
         send(.leftMouseUp, at: point, in: window)
-      case .drop, .click:
+      case .click:
+        break
+      case .drop:
         guard let pending,
           let expected = drag.before.moving(Self.id(pane), to: pending.edge, of: Self.id(pending.target))
         else {
@@ -405,7 +407,6 @@ extension PaneLayout {
         return fail("the layout changed without a drop")
       }
     }
-    controller.panePresentation(for: pane)?.pointerEnteredGrabBand(false)
     if let problem = leftovers(in: window) { return fail(problem) }
     current = nil
     kinds[drag.kind, default: 0] += 1

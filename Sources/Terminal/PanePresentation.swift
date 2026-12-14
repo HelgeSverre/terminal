@@ -96,6 +96,11 @@ final class TerminalPanePresentationView: NSView {
   /// frame there. Zoom and a drag both hold a pane's place this way.
   func leavePlaceholder() -> NSView? {
     guard let parent = superview else { return nil }
+    // Reparenting can swallow mouseExited; clear hover state before leaving.
+    pointerInGrabBand = false
+    isHovered = false
+    updateGrabHandle()
+    updateHeader()
     let placeholder = NSView(frame: frame)
     placeholder.autoresizingMask = autoresizingMask
     parent.replaceSubview(self, with: placeholder)
@@ -103,11 +108,13 @@ final class TerminalPanePresentationView: NSView {
   }
   /// Puts this pane back where `placeholder` held its place.
   func takePlace(of placeholder: NSView) {
+    guard let parent = placeholder.superview else { return }
     let frame = placeholder.frame
+    let mask = placeholder.autoresizingMask
     removeFromSuperview()
-    placeholder.superview?.replaceSubview(placeholder, with: self)
+    parent.replaceSubview(placeholder, with: self)
     self.frame = frame
-    autoresizingMask = [.width, .height]
+    autoresizingMask = mask
   }
 
   /// The pane whose canvas or chrome holds `responder`. Focus in a pane is

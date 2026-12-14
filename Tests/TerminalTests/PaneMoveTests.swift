@@ -193,15 +193,22 @@ import Testing
     #expect(presses == [NSPoint(x: 200, y: 290), NSPoint(x: 40, y: 290)])
   }
 
-  /// Zoom and a drag take a pane out and put it back through its placeholder.
+  /// Zoom and a drag take a pane out and put it back through its placeholder,
+  /// clearing hover state on exit and restoring the placeholder's autoresizing mask.
   @Test func aPaneReturnsToItsPlaceholder() {
     let parent = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
     let presentation = TerminalPanePresentationView(canvas: NSView())
     presentation.frame = NSRect(x: 10, y: 20, width: 200, height: 150)
     presentation.autoresizingMask = [.width]
+    presentation.configure(
+      showHeader: false, active: true, inactiveDim: .five, defaultColor: .standard, canMove: true)
+    presentation.pointerEnteredGrabBand(true)
+    #expect(!presentation.grabHandle.isHidden)
     parent.addSubview(presentation)
+
     let placeholder = presentation.leavePlaceholder()
     #expect(presentation.superview == nil)
+    #expect(presentation.grabHandle.isHidden)
     #expect(placeholder?.superview === parent)
     #expect(placeholder?.frame == NSRect(x: 10, y: 20, width: 200, height: 150))
     #expect(placeholder?.autoresizingMask == [.width])
@@ -209,10 +216,12 @@ import Testing
     let elsewhere = NSView(frame: NSRect(x: 0, y: 0, width: 80, height: 60))
     elsewhere.addSubview(presentation)
     presentation.frame = elsewhere.bounds
+    presentation.autoresizingMask = []
     placeholder?.frame = NSRect(x: 30, y: 40, width: 220, height: 160)
     if let placeholder { presentation.takePlace(of: placeholder) }
     #expect(presentation.superview === parent)
     #expect(placeholder?.superview == nil)
     #expect(presentation.frame == NSRect(x: 30, y: 40, width: 220, height: 160))
+    #expect(presentation.autoresizingMask == [.width])
   }
 }

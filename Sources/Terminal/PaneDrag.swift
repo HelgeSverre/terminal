@@ -132,6 +132,8 @@ final class PaneDropOverlay: NSView {
 final class PaneDragController {
   /// The share of its size at which a dragged pane follows the pointer.
   static let liftScale: CGFloat = 0.4
+  /// Margin kept between the lifted miniature and the window's edges.
+  static let edgeInset: CGFloat = 6
 
   /// A pane taken out of the split tree to follow the pointer. Its
   /// placeholder keeps its place, and its frame keeps its size, so the
@@ -142,92 +144,122 @@ final class PaneDragController {
     let host: NSView
     let id: PaneID
   }
-  /// A press on a pane's grip, from the press to the release. The monitor
-  /// follows the mouse for that long: a lifted pane leaves the window's view
-  /// tree, and the view that took the press stops getting the drag.
+  /// A press on a pane's grip before the pointer travels past the threshold.
   private struct Press {
     let pane: TerminalCanvasView
     var gesture: PaneGrabGesture
-    let monitor: Any?
+    let mouseMonitor: Any?
   }
   private struct Drag {
     let pane: TerminalCanvasView
     let overlay: PaneDropOverlay
+    let mouseMonitor: Any?
     let escapeMonitor: Any?
+    let previousFirstResponder: NSResponder?
     var lift: Lift?
     var drop: (target: TerminalCanvasView, edge: PaneEdge)?
   }
+  private enum State {
+    case idle
+    case pressed(Press)
+    case dragging(Drag)
+  }
+
   private weak var window: TerminalWindow?
-  private var press: Press?
-  private var drag: Drag?
-  var isDragging: Bool { drag != nil }
+  private var state: State = .idle
+  var isDragging: Bool {
+    if case .dragging = state { return true }
+    return false
+  }
+  var hasActivePress: Bool {
+    if case .idle = state { return false }
+    return true
+  }
   /// Where the pane would land if released now.
-  var pendingDrop: (target: TerminalCanvasView, edge: PaneEdge)? { drag?.drop }
+  var pendingDrop: (target: TerminalCanvasView, edge: PaneEdge)? {
+    if case .dragging(let drag) = state { return drag.drop }
+    return nil
+  }
   /// The pane that is out of the tree while it is dragged.
-  var lift: Lift? { drag?.lift }
+  var lift: Lift? {
+    if case .dragging(let drag) = state { return drag.lift }
+    return nil
+  }
 
   init(window: TerminalWindow) { self.window = window }
 
   /// A grip of `pane` was pressed at `point` (window coordinates). The press
   /// becomes a move once the pointer has travelled past the threshold.
   func press(_ pane: TerminalCanvasView, at point: NSPoint) {
-    release()
-    guard drag == nil, let window, window.panes.count > 1 else { return }
+    cancel()
+    guard let window, window.panes.count > 1, !window.isPaneZoomed else { return }
     let monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
       guard let self else { return event }
       return self.follow(event)
     }
-    press = Press(pane: pane, gesture: PaneGrabGesture(pressedAt: point), monitor: monitor)
+    state = .pressed(Press(pane: pane, gesture: PaneGrabGesture(pressedAt: point), mouseMonitor: monitor))
   }
 
   /// Nil when the event belonged to a move; the event itself when it is an
   /// ordinary drag or release that its view should still get.
   private func follow(_ event: NSEvent) -> NSEvent? {
-    guard var current = press, event.window === window?.window else { return event }
-    let point = event.locationInWindow
-    if event.type == .leftMouseUp {
-      let moved = isDragging
-      if moved { end(at: point) }
-      release()
-      return moved ? nil : event
+    guard event.window === window?.window else {
+      if event.type == .leftMouseUp { cancel() }
+      return event
     }
-    if isDragging {
+    let point = event.locationInWindow
+    switch state {
+    case .idle:
+      return event
+    case .pressed(var press):
+      if event.type == .leftMouseUp {
+        finish(restoreFocus: false)
+        return event
+      }
+      guard press.gesture.begins(at: point) else { return event }
+      state = .pressed(press)
+      begin(press)
+      move(to: point)
+      return nil
+    case .dragging:
+      if event.type == .leftMouseUp {
+        end(at: point)
+        return nil
+      }
       move(to: point)
       return nil
     }
-    guard current.gesture.begins(at: point) else { return event }
-    press = current
-    begin(current.pane)
-    move(to: point)
-    return nil
   }
 
-  private func release() {
-    if let monitor = press?.monitor { NSEvent.removeMonitor(monitor) }
-    press = nil
-  }
-
-  func begin(_ pane: TerminalCanvasView) {
-    guard drag == nil, let window, window.panes.count > 1 else { return }
-    window.endPaneZoom()
-    guard let presentation = window.panePresentation(for: pane) else { return }
+  private func begin(_ press: Press) {
+    guard let window, window.panes.count > 1, !window.isPaneZoomed,
+      let presentation = window.panePresentation(for: press.pane)
+    else {
+      finish(restoreFocus: false)
+      return
+    }
+    let previousFirstResponder = window.window?.firstResponder
     let overlay = PaneDropOverlay(frame: window.container.bounds)
     overlay.autoresizingMask = [.width, .height]
     window.container.addSubview(overlay)
     overlay.source = overlay.convert(presentation.bounds, from: presentation)
     let escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-      guard event.keyCode == 53, let self, self.isDragging else { return event }
+      guard let self, event.keyCode == 53, event.window === self.window?.window, self.isDragging else {
+        return event
+      }
       self.cancel()
       return nil
     }
     NSCursor.closedHand.push()
-    drag = Drag(
-      pane: pane,
+    state = .dragging(Drag(
+      pane: press.pane,
       overlay: overlay,
+      mouseMonitor: press.mouseMonitor,
       escapeMonitor: escape,
-      lift: lift(presentation, of: pane, into: overlay),
+      previousFirstResponder: previousFirstResponder,
+      lift: lift(presentation, of: press.pane, into: overlay),
       drop: nil
-    )
+    ))
   }
 
   private func lift(
@@ -237,7 +269,9 @@ final class PaneDragController {
     guard let id = UUID(uuidString: pane.automationID), let placeholder = presentation.leavePlaceholder() else {
       return nil
     }
-    let host = NSView(frame: NSRect(origin: .zero, size: size))
+    let scaled = NSSize(width: size.width * Self.liftScale, height: size.height * Self.liftScale)
+    let host = NSView(frame: NSRect(origin: .zero, size: scaled))
+    host.bounds = NSRect(origin: .zero, size: size)
     host.wantsLayer = true
     let shadow = NSShadow()
     shadow.shadowColor = NSColor.black.withAlphaComponent(0.6)
@@ -260,8 +294,8 @@ final class PaneDragController {
   }
 
   /// `point` is in window coordinates.
-  func move(to point: NSPoint) {
-    guard var current = drag, let window else { return }
+  private func move(to point: NSPoint) {
+    guard case .dragging(var current) = state, let window else { return }
     current.drop = nil
     var destination: NSRect?
     for target in window.panes where target !== current.pane {
@@ -277,39 +311,51 @@ final class PaneDragController {
     if let lift = current.lift {
       // Hung from the pointer by its top edge, and kept inside the window.
       let cursor = current.overlay.convert(point, from: nil)
-      let full = lift.presentation.frame.size
-      let size = NSSize(width: full.width * Self.liftScale, height: full.height * Self.liftScale)
-      let bounds = current.overlay.bounds.insetBy(dx: 6, dy: 6)
-      lift.host.frame = NSRect(
+      let size = lift.host.frame.size
+      let bounds = current.overlay.bounds.insetBy(dx: Self.edgeInset, dy: Self.edgeInset)
+      lift.host.frame.origin = NSPoint(
         x: max(bounds.minX, min(bounds.maxX - size.width, cursor.x - size.width / 2)),
-        y: max(bounds.minY, min(bounds.maxY - size.height, cursor.y - size.height + 10)),
-        width: size.width,
-        height: size.height
+        y: max(bounds.minY, min(bounds.maxY - size.height, cursor.y - size.height + 10))
       )
-      lift.host.bounds = NSRect(origin: .zero, size: full)
     }
-    drag = current
+    state = .dragging(current)
   }
 
   /// Drops the pane where `point` (window coordinates) puts it, or leaves
   /// the layout alone when that is not over another pane.
-  func end(at point: NSPoint) {
-    guard drag != nil else { return }
+  private func end(at point: NSPoint) {
+    guard case .dragging = state else { return }
     move(to: point)
-    let drop = drag?.drop
-    let pane = drag?.pane
-    finish()
-    if let drop, let pane { window?.movePane(pane, to: drop.edge, of: drop.target) }
+    guard case .dragging(let current) = state else { return }
+    let drop = current.drop
+    let pane = current.pane
+    finish(restoreFocus: drop == nil)
+    if let drop { window?.movePane(pane, to: drop.edge, of: drop.target) }
   }
 
-  func cancel() { finish() }
+  func cancel() { finish(restoreFocus: true) }
 
-  private func finish() {
-    guard let current = drag else { return }
-    drag = nil
-    if let lift = current.lift { putBack(lift) }
-    current.overlay.removeFromSuperview()
-    if let monitor = current.escapeMonitor { NSEvent.removeMonitor(monitor) }
-    NSCursor.pop()
+  private func finish(restoreFocus: Bool) {
+    let previous = state
+    state = .idle
+    switch previous {
+    case .idle:
+      return
+    case .pressed(let press):
+      if let monitor = press.mouseMonitor { NSEvent.removeMonitor(monitor) }
+    case .dragging(let current):
+      if let lift = current.lift { putBack(lift) }
+      current.overlay.removeFromSuperview()
+      if let monitor = current.mouseMonitor { NSEvent.removeMonitor(monitor) }
+      if let monitor = current.escapeMonitor { NSEvent.removeMonitor(monitor) }
+      NSCursor.pop()
+      if restoreFocus, let nsWindow = window?.window {
+        let target = current.previousFirstResponder ?? window?.activePane
+        if let target, nsWindow.firstResponder !== target {
+          nsWindow.makeFirstResponder(target)
+        }
+        window?.panes.forEach { $0.updateFocus() }
+      }
+    }
   }
 }
