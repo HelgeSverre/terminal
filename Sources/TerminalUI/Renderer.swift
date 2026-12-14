@@ -195,7 +195,36 @@ public final class TerminalRendering: @unchecked Sendable {
     let defaultBg: [Int]
     let reverseVideo: Bool
   }
+  private struct RowCacheContextKey: Equatable {
+    let inset: Int
+    let cellWidth: Int
+    let cellHeight: Int
+    let fontSize: CGFloat
+    let fontFamily: String?
+    let ligatures: Bool
+    let backingScale: Int
+    let textVisible: Bool
+    let paletteKey: PaletteCacheKey
+    let evictionGeneration: UInt64
+  }
+  private struct CachedRowGlyphRun {
+    let texture: MTLTexture
+    let allocation: UUID?
+    var quads: [Quad]
+  }
+  private struct CachedRow {
+    let revision: UInt64
+    var backgrounds: [Quad]
+    var textQuads: [Quad]
+    var decorations: [Quad]
+    var glyphRuns: [CachedRowGlyphRun]
+  }
+  private struct SurfaceRowCache {
+    var context: RowCacheContextKey
+    var rows: [UInt64: CachedRow] = [:]
+  }
   private var cachedPalette: (key: PaletteCacheKey, value: CellPalette)?
+  private var rowCaches: [UUID: SurfaceRowCache] = [:]
   private var submissions: UInt64 = 0
   // Quad storage for frames, on the render queue. Creating a Metal buffer
   // costs far more than filling one: with a buffer per quad list per frame,
@@ -299,6 +328,7 @@ public final class TerminalRendering: @unchecked Sendable {
     surface?.displayLink.invalidate()
     executor.async { [weak self] in
       self?.imageTextures = self?.imageTextures.filter { $0.key.surface != lease.id } ?? [:]
+      self?.rowCaches[lease.id] = nil
       self?.glyphResidency.detachSurface(lease.id)
     }
   }
@@ -585,6 +615,9 @@ public final class TerminalRendering: @unchecked Sendable {
     let selectionForegroundLinear = TerminalTheme.linear(request.colors.selectionForeground)
     let nonBaseCharacters = CharacterSet.nonBaseCharacters
     var buildingOverlay = false
+    var recordingRowCache = false
+    var currentRowY: Float = 0
+    var currentRowGlyphRuns: [CachedRowGlyphRun] = []
     func rect(_ x: Int, _ y: Int, _ w: Int, _ h: Int, _ color: SIMD4<Float>) {
       let quad = Quad(rect: SIMD4(Float(x), Float(y), Float(w), Float(h)), uv: .zero, color: color)
       if buildingOverlay { scratchOverlayQuads.append(quad) }
@@ -614,6 +647,34 @@ public final class TerminalRendering: @unchecked Sendable {
       }
       count += 1
     }
+    func appendBucketSlice(
+      _ quads: [Quad], yOffset: Float, texture: MTLTexture,
+      buckets: inout [GlyphTextureBucket], count: inout Int
+    ) {
+      guard !quads.isEmpty else { return }
+      let id = ObjectIdentifier(texture)
+      var targetIndex = -1
+      for i in 0..<count where buckets[i].id == id {
+        targetIndex = i
+        break
+      }
+      if targetIndex < 0 {
+        targetIndex = count
+        if count < buckets.count {
+          buckets[count].id = id
+          buckets[count].texture = texture
+        } else {
+          var list: [Quad] = []
+          list.reserveCapacity(max(64, quads.count))
+          buckets.append(GlyphTextureBucket(id: id, texture: texture, quads: list))
+        }
+        count += 1
+      }
+      for var q in quads {
+        q.rect.y += yOffset
+        buckets[targetIndex].quads.append(q)
+      }
+    }
     func appendGlyph(_ quad: Quad, _ glyph: GlyphLease) {
       var quad = quad
       quad.material = SIMD4(glyph.kind == .mask ? 0 : 1, 0, 0, 0)
@@ -621,16 +682,71 @@ public final class TerminalRendering: @unchecked Sendable {
         appendBucket(quad, texture: glyph.texture, buckets: &scratchOverlayGlyphBuckets, count: &scratchOverlayGlyphBucketCount)
       } else {
         appendBucket(quad, texture: glyph.texture, buckets: &scratchTextGlyphBuckets, count: &scratchTextGlyphBucketCount)
+        if recordingRowCache {
+          var relative = quad
+          relative.rect.y -= currentRowY
+          if let idx = currentRowGlyphRuns.firstIndex(where: { $0.texture === glyph.texture }) {
+            currentRowGlyphRuns[idx].quads.append(relative)
+          } else {
+            currentRowGlyphRuns.append(CachedRowGlyphRun(texture: glyph.texture, allocation: glyph.allocation, quads: [relative]))
+          }
+        }
       }
     }
     scratchTextQuads.removeAll(keepingCapacity: true)
     scratchBackgrounds.removeAll(keepingCapacity: true)
     scratchDecorations.removeAll(keepingCapacity: true)
+    let rowCacheContext = RowCacheContextKey(
+      inset: request.inset, cellWidth: request.cellWidth, cellHeight: request.cellHeight,
+      fontSize: request.fontSize, fontFamily: request.fontFamily, ligatures: request.ligatures,
+      backingScale: request.backingScale, textVisible: request.textVisible,
+      paletteKey: paletteKey, evictionGeneration: glyphResidency.evictionGeneration)
+    var surfaceRowCache = rowCaches[surface.id] ?? SurfaceRowCache(context: rowCacheContext)
+    if surfaceRowCache.context != rowCacheContext {
+      surfaceRowCache.context = rowCacheContext
+      surfaceRowCache.rows.removeAll(keepingCapacity: true)
+    }
     var linkSegment = 0
     var selectionSegment = 0
     for (r, row) in snap.rows.enumerated() {
         let currentSearch = currentSearchRows.isEmpty ? nil : currentSearchRows[r]
         let otherSearch = otherSearchRows.isEmpty ? nil : otherSearchRows[r]
+        while selectionSegment < snap.selection.segments.count,
+              snap.selection.segments[selectionSegment].row < r {
+          selectionSegment += 1
+        }
+        let rowHasSelection = selectionSegment < snap.selection.segments.count
+          && snap.selection.segments[selectionSegment].row == r
+        let rowGridStart = r * snap.cols
+        let rowGridEnd = rowGridStart + snap.cols
+        while linkSegment < request.linkUnderline.count,
+              request.linkUnderline[linkSegment].upperBound <= rowGridStart {
+          linkSegment += 1
+        }
+        let rowHasLink = linkSegment < request.linkUnderline.count
+          && request.linkUnderline[linkSegment].lowerBound < rowGridEnd
+        let rowY = Float(request.inset + r * request.cellHeight)
+        let canUseCache = row.id != 0 && currentSearch == nil && otherSearch == nil
+          && !rowHasSelection && !rowHasLink
+        if canUseCache, let cached = surfaceRowCache.rows[row.id], cached.revision == row.revision {
+          for var q in cached.backgrounds { q.rect.y += rowY; scratchBackgrounds.append(q) }
+          for var q in cached.textQuads { q.rect.y += rowY; scratchTextQuads.append(q) }
+          for var q in cached.decorations { q.rect.y += rowY; scratchDecorations.append(q) }
+          for run in cached.glyphRuns {
+            if let allocation = run.allocation { glyphResidency.pinAllocation(allocation) }
+            appendBucketSlice(
+              run.quads, yOffset: rowY, texture: run.texture,
+              buckets: &scratchTextGlyphBuckets, count: &scratchTextGlyphBucketCount)
+          }
+          continue
+        }
+        let bgStart = scratchBackgrounds.count
+        let textStart = scratchTextQuads.count
+        let decStart = scratchDecorations.count
+        recordingRowCache = canUseCache
+        currentRowY = rowY
+        if !currentRowGlyphRuns.isEmpty { currentRowGlyphRuns.removeAll(keepingCapacity: true) }
+        var rowComplete = canUseCache
         // The column after the ligature run being drawn; its later cells
         // draw no glyph of their own.
         var ligatureEnd = 0
@@ -725,11 +841,14 @@ public final class TerminalRendering: @unchecked Sendable {
                     ligatureEnd = end
                     break ligatureCell
                   case .inFlight:
+                    rowComplete = false
                     RendererMetrics.recordInFlightGlyph()
                     ligatureEnd = end
                     break ligatureCell
                   // Without room for the run, its cells are drawn one by one.
-                  case .unavailable: break
+                  case .unavailable:
+                    rowComplete = false
+                    break
                   }
                 }
               }
@@ -746,8 +865,10 @@ public final class TerminalRendering: @unchecked Sendable {
                     rect: SIMD4(Float(x), Float(y), Float(glyph.width), Float(request.cellHeight)),
                     uv: glyph.uv, color: glyph.kind == .color ? SIMD4(1, 1, 1, 1) : fg), glyph)
               case .inFlight:
+                rowComplete = false
                 RendererMetrics.recordInFlightGlyph()
               case .unavailable:
+                rowComplete = false
                 // Budget exhaustion must not turn terminal text into a blank
                 // cell. This outline uses the already-bound solid texel and
                 // allocates nothing, while preserving the cell span.
@@ -784,7 +905,39 @@ public final class TerminalRendering: @unchecked Sendable {
             }
           }
         }
+        if rowComplete {
+          var cachedBg: [Quad] = []
+          if scratchBackgrounds.count > bgStart {
+            cachedBg.reserveCapacity(scratchBackgrounds.count - bgStart)
+            for i in bgStart..<scratchBackgrounds.count {
+              var q = scratchBackgrounds[i]; q.rect.y -= rowY; cachedBg.append(q)
+            }
+          }
+          var cachedText: [Quad] = []
+          if scratchTextQuads.count > textStart {
+            cachedText.reserveCapacity(scratchTextQuads.count - textStart)
+            for i in textStart..<scratchTextQuads.count {
+              var q = scratchTextQuads[i]; q.rect.y -= rowY; cachedText.append(q)
+            }
+          }
+          var cachedDec: [Quad] = []
+          if scratchDecorations.count > decStart {
+            cachedDec.reserveCapacity(scratchDecorations.count - decStart)
+            for i in decStart..<scratchDecorations.count {
+              var q = scratchDecorations[i]; q.rect.y -= rowY; cachedDec.append(q)
+            }
+          }
+          surfaceRowCache.rows[row.id] = CachedRow(
+            revision: row.revision, backgrounds: cachedBg, textQuads: cachedText,
+            decorations: cachedDec, glyphRuns: currentRowGlyphRuns)
+        }
       }
+    recordingRowCache = false
+    if surfaceRowCache.rows.count > max(256, snap.rows.count * 2) {
+      let visibleIDs = Set(snap.rows.map(\.id))
+      surfaceRowCache.rows = surfaceRowCache.rows.filter { visibleIDs.contains($0.key) }
+    }
+    rowCaches[surface.id] = surfaceRowCache
     buildingOverlay = true
     scratchOverlayQuads.removeAll(keepingCapacity: true)
     if snap.cursor.visible && snap.following_tail && request.cursorVisible {
@@ -1043,6 +1196,7 @@ public final class TerminalRendering: @unchecked Sendable {
       let submitted = draw(request, texture: target, drawable: nil, surface: lease, generation: 0) { [self] success in
         defer {
           imageTextures = imageTextures.filter { $0.key.surface != lease.id }
+          rowCaches[lease.id] = nil
           glyphResidency.detachSurface(lease.id)
         }
         guard success else { completion(nil); return }

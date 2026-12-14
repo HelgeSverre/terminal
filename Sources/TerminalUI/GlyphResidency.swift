@@ -24,7 +24,7 @@ struct GlyphLease {
   let width: Int
   let texture: MTLTexture
   let kind: Kind
-  fileprivate let allocation: UUID?
+  let allocation: UUID?
   fileprivate let allocationGeneration: UInt64?
 }
 
@@ -81,6 +81,7 @@ final class GlyphResidency: @unchecked Sendable {
   private var currentDemand: Set<GlyphRasterRecipe> = []
   private var surfaceDemand: [UUID: Set<GlyphRasterRecipe>] = [:]
   private var activeSurface: UUID?
+  private(set) var evictionGeneration: UInt64 = 0
   private var suppressedForDemand: Set<GlyphRasterRecipe> = []
   private var failed: Set<GlyphRasterRecipe> = []
   private var failedOrder: [GlyphRasterRecipe] = []
@@ -141,6 +142,12 @@ final class GlyphResidency: @unchecked Sendable {
       ? requirement.size
       : requirement.size + (granularity - remainder)
     return capacity
+  }
+
+  /// Pins an allocation used by a cached row so it cannot be evicted while the
+  /// current frame is being prepared or executed by the GPU.
+  func pinAllocation(_ allocation: UUID) {
+    preparedPins.insert(allocation)
   }
 
   func beginFrame(surface: UUID? = nil) {
@@ -358,6 +365,7 @@ final class GlyphResidency: @unchecked Sendable {
     }) else { return false }
     directResident.removeValue(forKey: victim.allocation.id)
     entries.removeValue(forKey: victim.recipe)
+    evictionGeneration &+= 1
     directFallbackBytes -= victim.allocation.capacity
     releaseLegacyTexture(victim.allocation.id)
     // The local heap/texture reference dies when this helper returns, before
@@ -545,6 +553,7 @@ final class GlyphResidency: @unchecked Sendable {
     page.y = 0
     page.shelf = 0
     page.generation &+= 1
+    evictionGeneration &+= 1
     // Keep the allocation-free visible fallback valid when its page is the
     // chosen victim: it always samples the rewritten opaque texel.
     if page.kind == .mask {
