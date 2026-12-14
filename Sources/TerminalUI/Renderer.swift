@@ -39,24 +39,10 @@ private struct Quad {
   // x == 0 denotes R8 coverage, x == 1 denotes premultiplied linear RGBA.
   var material: SIMD4<Float> = SIMD4(1, 0, 0, 0)
 }
-// Transitional drawing record. Residency owns admission and texture lifetime;
-// frame assembly retains only this resolved lease shape.
-struct GlyphKey: Hashable {
-  let text: String
-  let cells: Int
-  let bold: Bool
-  let italic: Bool
-  let width: Int
-  let height: Int
-  let pointSize: Int
-  let fontIdentity: String
-  var ligatures = false
-}
-struct Glyph {
-  let uv: SIMD4<Float>
-  let width: Int
-  let texture: MTLTexture
-  let kind: GlyphLease.Kind
+private struct GlyphTextureBucket {
+  var id: ObjectIdentifier?
+  var texture: MTLTexture?
+  var quads: [Quad]
 }
 private struct SurfaceImageKey: Hashable {
   let surface: UUID
@@ -181,6 +167,7 @@ public final class TerminalRendering: @unchecked Sendable {
   let device: MTLDevice
   private let commands: MTLCommandQueue
   private let pipeline: MTLRenderPipelineState
+  private let solidPipeline: MTLRenderPipelineState
   private let imagePipeline: MTLRenderPipelineState
   private var imageTextures: [SurfaceImageKey: MTLTexture] = [:]
   // All Metal encoding and all shared residency mutation happen here. A
@@ -195,15 +182,9 @@ public final class TerminalRendering: @unchecked Sendable {
   private var drainScheduled = false
   private var gpuBusy = false
   let glyphResidency: GlyphResidency
-  private let whiteTexture: MTLTexture
-  private let whiteHeap: MTLHeap?
   var metrics = SIMD2<Int>(0, 0)
   var fontSize: CGFloat = 0
   var fontFamily: String?
-  var font: CTFont
-  var boldFont: CTFont
-  var italicFont: CTFont
-  var boldItalicFont: CTFont
   var fontIdentity: String
   var boldFontIdentity: String
   var italicFontIdentity: String
@@ -225,9 +206,11 @@ public final class TerminalRendering: @unchecked Sendable {
   private var scratchBackgrounds: [Quad] = []
   private var scratchDecorations: [Quad] = []
   private var scratchTextQuads: [Quad] = []
-  private var scratchTextGlyphQuads: [(quad: Quad, texture: MTLTexture)] = []
+  private var scratchTextGlyphBuckets: [GlyphTextureBucket] = []
+  private var scratchTextGlyphBucketCount = 0
   private var scratchOverlayQuads: [Quad] = []
-  private var scratchOverlayGlyphQuads: [(quad: Quad, texture: MTLTexture)] = []
+  private var scratchOverlayGlyphBuckets: [GlyphTextureBucket] = []
+  private var scratchOverlayGlyphBucketCount = 0
 
   private func takeQuadBuffer(bytes: Int) -> MTLBuffer? {
     guard bytes > 0 else { return nil }
@@ -267,32 +250,15 @@ public final class TerminalRendering: @unchecked Sendable {
     descriptor.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
     descriptor.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
     pipeline = try gpu.makeRenderPipelineState(descriptor: descriptor)
+    descriptor.fragmentFunction = library.makeFunction(name: "terminal_solid_fragment")
+    solidPipeline = try gpu.makeRenderPipelineState(descriptor: descriptor)
     descriptor.fragmentFunction = library.makeFunction(name: "terminal_image_fragment")
     imagePipeline = try gpu.makeRenderPipelineState(descriptor: descriptor)
-    let whiteDescriptor = MTLTextureDescriptor.texture2DDescriptor(
-      pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
-    whiteDescriptor.storageMode = TextureStorage.mode(for: device); whiteDescriptor.usage = .shaderRead
-    // The denial smoke leaves room for only the 1x1 solid-white texture
-    // that keeps allocation-free outlines visible. It deliberately leaves
-    // no native mask/direct heap capacity, so its result is a real global
-    // budget denial rather than a solid-texture initialization failure.
-    let sharedBudget = fallbackBudgetSmoke
-      ? GlyphResidency.heapCapacity(device: gpu, descriptor: whiteDescriptor)
-      : 64 * 1024 * 1024
+    // The denial smoke gives glyph residency zero budget so every glyph falls
+    // back to the solid-pipeline outline without allocating textures.
+    let sharedBudget = fallbackBudgetSmoke ? 0 : 64 * 1024 * 1024
     glyphResidency = GlyphResidency(device: gpu, owner: executor, budget: sharedBudget) {}
-    guard let whiteAllocation = glyphResidency.makeLegacyTexture(whiteDescriptor) else { throw RendererError.noMemory }
-    whiteTexture = whiteAllocation.texture
-    whiteHeap = whiteAllocation.heap
-    var white: [UInt8] = [255, 255, 255, 255]
-    white.withUnsafeMutableBytes {
-      whiteAllocation.texture.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 4)
-    }
-    RendererMetrics.recordAtlasPages(1)
-    font = TerminalFont.core(size: 14)
-    boldFont = font
-    italicFont = font
-    boldItalicFont = font
-    fontIdentity = CTFontCopyPostScriptName(font) as String
+    fontIdentity = CTFontCopyPostScriptName(TerminalFont.core(size: 14)) as String
     boldFontIdentity = fontIdentity
     italicFontIdentity = fontIdentity
     boldItalicFontIdentity = fontIdentity
@@ -554,10 +520,22 @@ public final class TerminalRendering: @unchecked Sendable {
     glyphResidency.beginFrame(surface: surface.id)
     var residencySubmitted = false
     defer {
-      // Release glyph texture references immediately while keeping array
+      // Release glyph texture references immediately while keeping bucket
       // capacities warm for the next frame.
-      scratchTextGlyphQuads.removeAll(keepingCapacity: true)
-      scratchOverlayGlyphQuads.removeAll(keepingCapacity: true)
+      for i in 0..<scratchTextGlyphBucketCount {
+        scratchTextGlyphBuckets[i].id = nil
+        scratchTextGlyphBuckets[i].texture = nil
+        scratchTextGlyphBuckets[i].quads.removeAll(keepingCapacity: true)
+      }
+      scratchTextGlyphBucketCount = 0
+      if scratchTextGlyphBuckets.count > 16 { scratchTextGlyphBuckets.removeSubrange(16...) }
+      for i in 0..<scratchOverlayGlyphBucketCount {
+        scratchOverlayGlyphBuckets[i].id = nil
+        scratchOverlayGlyphBuckets[i].texture = nil
+        scratchOverlayGlyphBuckets[i].quads.removeAll(keepingCapacity: true)
+      }
+      scratchOverlayGlyphBucketCount = 0
+      if scratchOverlayGlyphBuckets.count > 16 { scratchOverlayGlyphBuckets.removeSubrange(16...) }
       if !residencySubmitted {
         glyphResidency.abandonedPreparedFrame()
       }
@@ -567,14 +545,14 @@ public final class TerminalRendering: @unchecked Sendable {
       metrics = SIMD2(request.cellWidth, request.cellHeight)
       fontSize = request.fontSize
       fontFamily = request.fontFamily
-      font = TerminalFont.core(size: fontSize, family: fontFamily)
-      boldFont = TerminalFont.core(size: fontSize, bold: true, family: fontFamily)
-      italicFont = TerminalFont.core(size: fontSize, italic: true, family: fontFamily)
-      boldItalicFont = TerminalFont.core(size: fontSize, bold: true, italic: true, family: fontFamily)
-      fontIdentity = CTFontCopyPostScriptName(font) as String
-      boldFontIdentity = CTFontCopyPostScriptName(boldFont) as String
-      italicFontIdentity = CTFontCopyPostScriptName(italicFont) as String
-      boldItalicFontIdentity = CTFontCopyPostScriptName(boldItalicFont) as String
+      fontIdentity = CTFontCopyPostScriptName(
+        TerminalFont.core(size: fontSize, family: fontFamily)) as String
+      boldFontIdentity = CTFontCopyPostScriptName(
+        TerminalFont.core(size: fontSize, bold: true, family: fontFamily)) as String
+      italicFontIdentity = CTFontCopyPostScriptName(
+        TerminalFont.core(size: fontSize, italic: true, family: fontFamily)) as String
+      boldItalicFontIdentity = CTFontCopyPostScriptName(
+        TerminalFont.core(size: fontSize, bold: true, italic: true, family: fontFamily)) as String
       // Glyph keys include metrics and font identity, so a pane changing font
       // no longer invalidates resident glyphs used by other panes.
     }
@@ -605,30 +583,49 @@ public final class TerminalRendering: @unchecked Sendable {
     let chromeBackgroundLinear = TerminalTheme.linear(chrome.background)
     let selectionBackgroundLinear = TerminalTheme.linear(request.colors.selectionBackground)
     let selectionForegroundLinear = TerminalTheme.linear(request.colors.selectionForeground)
-    let whiteUV = SIMD4<Float>(0.5, 0.5, 0, 0)
+    let nonBaseCharacters = CharacterSet.nonBaseCharacters
     var buildingOverlay = false
     func rect(_ x: Int, _ y: Int, _ w: Int, _ h: Int, _ color: SIMD4<Float>) {
-      let quad = Quad(rect: SIMD4(Float(x), Float(y), Float(w), Float(h)), uv: whiteUV, color: color)
+      let quad = Quad(rect: SIMD4(Float(x), Float(y), Float(w), Float(h)), uv: .zero, color: color)
       if buildingOverlay { scratchOverlayQuads.append(quad) }
       else { scratchTextQuads.append(quad) }
     }
     func decoration(_ x: Int, _ y: Int, _ w: Int, _ h: Int, _ color: SIMD4<Float>) {
       scratchDecorations.append(
-        Quad(rect: SIMD4(Float(x), Float(y), Float(w), Float(h)), uv: whiteUV, color: color))
+        Quad(rect: SIMD4(Float(x), Float(y), Float(w), Float(h)), uv: .zero, color: color))
     }
-    func appendGlyph(_ quad: Quad, _ glyph: Glyph) {
+    func appendBucket(
+      _ quad: Quad, texture: MTLTexture, buckets: inout [GlyphTextureBucket], count: inout Int
+    ) {
+      let id = ObjectIdentifier(texture)
+      for i in 0..<count where buckets[i].id == id {
+        buckets[i].quads.append(quad)
+        return
+      }
+      if count < buckets.count {
+        buckets[count].id = id
+        buckets[count].texture = texture
+        buckets[count].quads.append(quad)
+      } else {
+        var quads: [Quad] = []
+        quads.reserveCapacity(64)
+        quads.append(quad)
+        buckets.append(GlyphTextureBucket(id: id, texture: texture, quads: quads))
+      }
+      count += 1
+    }
+    func appendGlyph(_ quad: Quad, _ glyph: GlyphLease) {
       var quad = quad
       quad.material = SIMD4(glyph.kind == .mask ? 0 : 1, 0, 0, 0)
       if buildingOverlay {
-        scratchOverlayGlyphQuads.append((quad, glyph.texture))
+        appendBucket(quad, texture: glyph.texture, buckets: &scratchOverlayGlyphBuckets, count: &scratchOverlayGlyphBucketCount)
       } else {
-        scratchTextGlyphQuads.append((quad, glyph.texture))
+        appendBucket(quad, texture: glyph.texture, buckets: &scratchTextGlyphBuckets, count: &scratchTextGlyphBucketCount)
       }
     }
     scratchTextQuads.removeAll(keepingCapacity: true)
     scratchBackgrounds.removeAll(keepingCapacity: true)
     scratchDecorations.removeAll(keepingCapacity: true)
-    scratchTextGlyphQuads.removeAll(keepingCapacity: true)
     var linkSegment = 0
     var selectionSegment = 0
     for (r, row) in snap.rows.enumerated() {
@@ -668,7 +665,7 @@ public final class TerminalRendering: @unchecked Sendable {
               Quad(
                 rect: SIMD4(
                   Float(x), Float(y), Float(request.cellWidth), Float(request.cellHeight)),
-                uv: whiteUV, color: bg))
+                uv: .zero, color: bg))
           }
           // A Kitty image placeholder shows its image, never a glyph of its own.
           let scalars = cell.text.unicodeScalars
@@ -715,12 +712,11 @@ public final class TerminalRendering: @unchecked Sendable {
                   end += 1
                 }
                 if end - c > 1 {
-                  let joined = GlyphKey(
+                  switch glyph(
                     text: run, cells: end - c, bold: cell.style.bold, italic: cell.style.italic,
-                    width: request.cellWidth * (end - c), height: request.cellHeight,
-                    pointSize: pointSize,
-                    fontIdentity: cellFontIdentity, ligatures: true)
-                  switch glyph(joined, cells: end - c, request: request) {
+                    pointSize: pointSize, fontIdentity: cellFontIdentity, ligatures: true,
+                    request: request)
+                  {
                   case .resident(let glyph):
                     appendGlyph(
                       Quad(
@@ -738,13 +734,12 @@ public final class TerminalRendering: @unchecked Sendable {
                 }
               }
               let displayText =
-                CharacterSet.nonBaseCharacters.contains(firstScalar) ? "◌" + cell.text : cell.text
-              let key = GlyphKey(
+                firstScalar.value >= 0x0300 && nonBaseCharacters.contains(firstScalar)
+                ? "◌" + cell.text : cell.text
+              switch glyph(
                 text: displayText, cells: cells, bold: cell.style.bold, italic: cell.style.italic,
-                width: request.cellWidth * cells, height: request.cellHeight,
-                pointSize: pointSize,
-                fontIdentity: cellFontIdentity)
-              switch glyph(key, cells: cells, request: request) {
+                pointSize: pointSize, fontIdentity: cellFontIdentity, request: request)
+              {
               case .resident(let glyph):
                 appendGlyph(
                   Quad(
@@ -792,7 +787,6 @@ public final class TerminalRendering: @unchecked Sendable {
       }
     buildingOverlay = true
     scratchOverlayQuads.removeAll(keepingCapacity: true)
-    scratchOverlayGlyphQuads.removeAll(keepingCapacity: true)
     if snap.cursor.visible && snap.following_tail && request.cursorVisible {
       let x = request.inset + snap.cursor.col * request.cellWidth
       let y = request.inset + snap.cursor.row * request.cellHeight
@@ -810,12 +804,12 @@ public final class TerminalRendering: @unchecked Sendable {
       for span in preedit.spans {
         let x = request.inset + span.column * request.cellWidth
         let y = request.inset + span.row * request.cellHeight
-        let key = GlyphKey(text: span.text, cells: span.cells, bold: false, italic: false,
-          width: request.cellWidth * span.cells, height: request.cellHeight,
-          pointSize: pointSize, fontIdentity: fontIdentity)
         rect(x, y, request.cellWidth * span.cells, request.cellHeight,
           TerminalTheme.linear(span.selected ? chrome.accent : chrome.raised))
-        switch glyph(key, cells: span.cells, request: request) {
+        switch glyph(
+          text: span.text, cells: span.cells, bold: false, italic: false,
+          pointSize: pointSize, fontIdentity: fontIdentity, request: request)
+        {
         case .resident(let glyph):
           appendGlyph(Quad(rect: SIMD4(Float(x), Float(y), Float(glyph.width), Float(request.cellHeight)),
             uv: glyph.uv, color: glyph.kind == .color ? SIMD4(1, 1, 1, 1)
@@ -839,7 +833,6 @@ public final class TerminalRendering: @unchecked Sendable {
         request.inset + preedit.caret.row * request.cellHeight, max(1, request.backingScale),
         request.cellHeight, TerminalTheme.linear(chrome.text))
     }
-    RendererMetrics.recordGlyphFallbackFrame(bytes: 0, count: 0)
     if !imageTextures.isEmpty {
       if snap.images.isEmpty {
         imageTextures = imageTextures.filter { $0.key.surface != surface.id }
@@ -898,19 +891,28 @@ public final class TerminalRendering: @unchecked Sendable {
     guard let encoder = command.makeRenderCommandEncoder(descriptor: descriptor) else {
       return .failed
     }
-    encoder.setRenderPipelineState(pipeline)
+    var activePipeline: MTLRenderPipelineState?
+    func usePipeline(_ state: MTLRenderPipelineState) {
+      guard activePipeline !== state else { return }
+      encoder.setRenderPipelineState(state)
+      activePipeline = state
+    }
     var extent = SIMD2<Float>(Float(drawableWidth), Float(drawableHeight))
     encoder.setVertexBytes(&extent, length: MemoryLayout<SIMD2<Float>>.stride, index: 1)
     // Every quad of the frame goes into one buffer, taken from the frame
     // buffers and returned when the GPU has finished the frame. Each image is
     // drawn in exactly one of the three image passes.
+    var textGlyphQuadCount = 0
+    for i in 0..<scratchTextGlyphBucketCount { textGlyphQuadCount += scratchTextGlyphBuckets[i].quads.count }
+    var overlayGlyphQuadCount = 0
+    for i in 0..<scratchOverlayGlyphBucketCount { overlayGlyphQuadCount += scratchOverlayGlyphBuckets[i].quads.count }
     let frameQuadCount =
-      scratchBackgrounds.count + scratchTextQuads.count + scratchTextGlyphQuads.count
+      scratchBackgrounds.count + scratchTextQuads.count + textGlyphQuadCount
       + scratchDecorations.count
-      + scratchOverlayQuads.count + scratchOverlayGlyphQuads.count + snap.images.count
+      + scratchOverlayQuads.count + overlayGlyphQuadCount + snap.images.count
     let frameQuads = takeQuadBuffer(bytes: MemoryLayout<Quad>.stride * frameQuadCount)
     var frameQuadOffset = 0
-    func drawQuads(_ items: [Quad], texture: MTLTexture, state: MTLRenderPipelineState) {
+    func drawQuads(_ items: [Quad], texture: MTLTexture?, state: MTLRenderPipelineState) {
       guard !items.isEmpty else { return }
       let length = MemoryLayout<Quad>.stride * items.count
       guard let frameQuads, frameQuadOffset + length <= frameQuads.length else {
@@ -929,45 +931,17 @@ public final class TerminalRendering: @unchecked Sendable {
           typed[i] = item
         }
       }
-      encoder.setRenderPipelineState(state)
+      usePipeline(state)
       encoder.setVertexBuffer(frameQuads, offset: frameQuadOffset, index: 0)
-      encoder.setFragmentTexture(texture, index: 0)
+      if let texture { encoder.setFragmentTexture(texture, index: 0) }
       encoder.drawPrimitives(
         type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: items.count)
       frameQuadOffset += length
     }
-    func drawBatchedGlyphQuads(_ items: [(quad: Quad, texture: MTLTexture)], state: MTLRenderPipelineState) {
-      guard !items.isEmpty else { return }
-      let stride = MemoryLayout<Quad>.stride
-      let scrollOffset = request.scrollOffsetPixels
-      var index = 0
-      while index < items.count {
-        let texture = items[index].texture
-        var end = index + 1
-        while end < items.count && items[end].texture === texture { end += 1 }
-        let count = end - index
-        let length = stride * count
-        guard let frameQuads, frameQuadOffset + length <= frameQuads.length else {
-          RendererMetrics.recordQuadBufferDrop(count)
-          index = end
-          continue
-        }
-        let typed = (frameQuads.contents() + frameQuadOffset).bindMemory(to: Quad.self, capacity: count)
-        if scrollOffset == 0 {
-          for i in 0..<count { typed[i] = items[index + i].quad }
-        } else {
-          for i in 0..<count {
-            var item = items[index + i].quad
-            item.rect.y += scrollOffset
-            typed[i] = item
-          }
-        }
-        encoder.setRenderPipelineState(state)
-        encoder.setVertexBuffer(frameQuads, offset: frameQuadOffset, index: 0)
-        encoder.setFragmentTexture(texture, index: 0)
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: count)
-        frameQuadOffset += length
-        index = end
+    func drawGlyphBuckets(_ buckets: [GlyphTextureBucket], count: Int) {
+      for i in 0..<count {
+        guard let texture = buckets[i].texture else { continue }
+        drawQuads(buckets[i].quads, texture: texture, state: pipeline)
       }
     }
     func drawQuad(_ item: Quad, texture: MTLTexture, state: MTLRenderPipelineState) {
@@ -979,18 +953,13 @@ public final class TerminalRendering: @unchecked Sendable {
       var adjusted = item
       adjusted.rect.y += request.scrollOffsetPixels
       (frameQuads.contents() + frameQuadOffset).storeBytes(of: adjusted, as: Quad.self)
-      encoder.setRenderPipelineState(state)
+      usePipeline(state)
       encoder.setVertexBuffer(frameQuads, offset: frameQuadOffset, index: 0)
       encoder.setFragmentTexture(texture, index: 0)
       encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: 1)
       frameQuadOffset += length
     }
     func drawImages(_ accepts: (Int) -> Bool) {
-      let clipWidth = min(drawableWidth - request.inset, snap.cols * request.cellWidth)
-      let clipHeight = min(drawableHeight - request.inset, (request.viewportRows ?? snap.rows.count) * request.cellHeight + max(0, request.viewportOverscanPixels))
-      guard clipWidth > 0, clipHeight > 0 else { return }
-      encoder.setScissorRect(
-        MTLScissorRect(x: request.inset, y: request.inset, width: clipWidth, height: clipHeight))
       for p in snap.images where accepts(p.z) {
         guard let texture = imageTextures[SurfaceImageKey(surface: surface.id, image: p.key)] else {
           continue
@@ -1012,21 +981,20 @@ public final class TerminalRendering: @unchecked Sendable {
             sourceW / Float(p.width), sourceH / Float(p.height)), color: SIMD4(1, 1, 1, 1))
         drawQuad(quad, texture: texture, state: imagePipeline)
       }
-      // Keep the same viewport clip for text, backgrounds, and decorations.
     }
     encoder.setScissorRect(MTLScissorRect(x: request.inset, y: request.inset, width: clipWidth, height: clipHeight))
     drawImages { $0 < -1_073_741_824 }
-    drawQuads(scratchBackgrounds, texture: whiteTexture, state: pipeline)
+    drawQuads(scratchBackgrounds, texture: nil, state: solidPipeline)
     drawImages { $0 < 0 && $0 >= -1_073_741_824 }
-    drawQuads(scratchTextQuads, texture: whiteTexture, state: pipeline)
-    drawBatchedGlyphQuads(scratchTextGlyphQuads, state: pipeline)
+    drawQuads(scratchTextQuads, texture: nil, state: solidPipeline)
+    drawGlyphBuckets(scratchTextGlyphBuckets, count: scratchTextGlyphBucketCount)
     // Glyph descenders and antialias coverage can overlap decorations. Draw
     // the requested solid ink after every glyph representation so its color
     // and shape do not depend on font coverage or asynchronous residency.
-    drawQuads(scratchDecorations, texture: whiteTexture, state: pipeline)
+    drawQuads(scratchDecorations, texture: nil, state: solidPipeline)
     drawImages { $0 >= 0 }
-    drawQuads(scratchOverlayQuads, texture: whiteTexture, state: pipeline)
-    drawBatchedGlyphQuads(scratchOverlayGlyphQuads, state: pipeline)
+    drawQuads(scratchOverlayQuads, texture: nil, state: solidPipeline)
+    drawGlyphBuckets(scratchOverlayGlyphBuckets, count: scratchOverlayGlyphBucketCount)
     encoder.endEncoding()
     RendererMetrics.recordPresentation(
       requestWidth: request.width, requestHeight: request.height,

@@ -13,6 +13,9 @@ fragment float4 terminal_fragment(Vertex in [[stage_in]],texture2d<float> atlas 
     if (in.material.x < 0.5) { float coverage=sampled.r; return float4(tint.rgb*coverage*tint.a,coverage*tint.a); }
     return float4(sampled.rgb*tint.rgb*tint.a,sampled.a*tint.a);
 }
+fragment float4 terminal_solid_fragment(Vertex in [[stage_in]]) {
+    return float4(in.color.rgb*in.color.a,in.color.a);
+}
 fragment float4 terminal_image_fragment(Vertex in [[stage_in]],texture2d<float> image [[texture(0)]]) {
     constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear);
     float4 rgba=image.sample(s,in.uv); // sRGB texture sampling decodes RGB to linear.

@@ -9,21 +9,23 @@ import TerminalEngine
 
 extension TerminalRendering {
   enum GlyphLookup {
-    case resident(Glyph)
+    case resident(GlyphLease)
     // The worker is rasterizing this glyph; a redraw follows its upload.
     case inFlight
     // Failed, suppressed under pressure, or rejected by the bounded worker.
     case unavailable
   }
 
-  func glyph(_ key: GlyphKey, cells: Int, request: RenderRequest) -> GlyphLookup {
-    let recipe = GlyphRasterRecipe(text: key.text, width: request.cellWidth * cells,
-      height: request.cellHeight, pointSize: key.pointSize, bold: key.bold, italic: key.italic,
-      fontIdentity: key.fontIdentity, backingScale: 1, family: request.fontFamily,
-      ligatures: key.ligatures)
+  func glyph(
+    text: String, cells: Int, bold: Bool, italic: Bool, pointSize: Int,
+    fontIdentity: String, ligatures: Bool = false, request: RenderRequest
+  ) -> GlyphLookup {
+    let recipe = GlyphRasterRecipe(text: text, width: request.cellWidth * cells,
+      height: request.cellHeight, pointSize: pointSize, bold: bold, italic: italic,
+      fontIdentity: fontIdentity, backingScale: 1, family: request.fontFamily,
+      ligatures: ligatures)
     if let resident = glyphResidency.resolve(recipe) {
-      return .resident(Glyph(uv: resident.uv, width: resident.width,
-        texture: resident.texture, kind: resident.kind))
+      return .resident(resident)
     }
     // Raster misses never synchronously call CoreText/CoreGraphics on the
     // render owner. An in-flight miss stays blank for the few frames until
