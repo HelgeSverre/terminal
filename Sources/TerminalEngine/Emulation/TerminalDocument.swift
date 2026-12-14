@@ -96,6 +96,8 @@ struct TerminalDocument {
     var runClusters: [PrintedCluster] = []
     // Scratch for the precomputed cell widths (1 or 2) of scalars in the run being admitted.
     var runWidths: [UInt8] = []
+    /// Direct-mapped cache keyed by raw UTF-8 bytes for single-pass UTF-8 printing.
+    var utf8Clusters = UTF8ClusterCache()
     /// Whether text is laid out by code point width (mode 2027 reset).
     var legacy = false
 
@@ -200,6 +202,91 @@ struct TerminalDocument {
       // cluster: adding the lowest wide bit carries out past the last scalar.
       let wide = widePrefixes[slot] >> 1
       return wide == 0 || wide &+ (wide & (0 &- wide)) == UInt32(1) << UInt32(counts[slot])
+    }
+  }
+  /// Direct-mapped cluster cache keyed by raw UTF-8 bytes for single-pass
+  /// UTF-8 printing. Stored as a reference so `PrintState` stays compact.
+  final class UTF8ClusterCache {
+    static let maximumBytes = 64
+    private static let slotCount = 256
+    struct Entry {
+      let text: String
+      let width: Int
+      let onlyWidens: Bool
+    }
+    private var keys: [UInt8] = []
+    private var byteCounts: [UInt8] = []
+    private var texts: [String] = []
+    private var flags: [UInt8] = [] // bit 0: wide (width == 2), bit 1: onlyWidens
+
+    func lookup(_ bytes: UnsafePointer<UInt8>, count: Int, scalarScratch: inout [Unicode.Scalar]) -> Entry? {
+      guard count > 0, count <= Self.maximumBytes else { return nil }
+      var hash: UInt32 = 2_166_136_261
+      for index in 0..<count { hash = (hash ^ UInt32(bytes[index])) &* 16_777_619 }
+      let slot = Int((hash ^ hash >> 16) & 255)
+      let base = slot &* Self.maximumBytes
+      if !keys.isEmpty {
+        if Int(byteCounts[slot]) == count {
+          let matches = keys.withUnsafeBufferPointer { keys in
+            var index = 0
+            while index < count, keys[base &+ index] == bytes[index] { index &+= 1 }
+            return index == count
+          }
+          if matches {
+            let f = flags[slot]
+            return Entry(text: texts[slot], width: (f & 1) != 0 ? 2 : 1, onlyWidens: (f & 2) != 0)
+          }
+        }
+      } else {
+        keys = Array(repeating: 0, count: Self.slotCount * Self.maximumBytes)
+        byteCounts = Array(repeating: 0, count: Self.slotCount)
+        texts = Array(repeating: "", count: Self.slotCount)
+        flags = Array(repeating: 0, count: Self.slotCount)
+      }
+      // Miss: decode scalars once to compute prefix widths and onlyWidens.
+      scalarScratch.removeAll(keepingCapacity: true)
+      var offset = 0
+      while offset < count {
+        let lead = bytes[offset]
+        if lead < 0x80 {
+          scalarScratch.append(Unicode.Scalar(lead))
+          offset += 1
+        } else if lead < 0xe0 {
+          let v = UInt32(lead & 0x1f) << 6 | UInt32(bytes[offset + 1] & 0x3f)
+          scalarScratch.append(Unicode.Scalar(v).unsafelyUnwrapped)
+          offset += 2
+        } else if lead < 0xf0 {
+          let v = UInt32(lead & 0x0f) << 12 | UInt32(bytes[offset + 1] & 0x3f) << 6
+            | UInt32(bytes[offset + 2] & 0x3f)
+          scalarScratch.append(Unicode.Scalar(v).unsafelyUnwrapped)
+          offset += 3
+        } else {
+          let v = UInt32(lead & 0x07) << 18 | UInt32(bytes[offset + 1] & 0x3f) << 12
+            | UInt32(bytes[offset + 2] & 0x3f) << 6 | UInt32(bytes[offset + 3] & 0x3f)
+          scalarScratch.append(Unicode.Scalar(v).unsafelyUnwrapped)
+          offset += 4
+        }
+      }
+      let scalarCount = scalarScratch.count
+      guard scalarCount > 0, scalarCount <= ClusterCache.maximumScalars else { return nil }
+      var wideBits: UInt32 = 0
+      scalarScratch.withUnsafeBufferPointer { scalars in
+        for prefixCount in 1...scalarCount
+        where TerminalWidth.width(of: UnsafeBufferPointer(rebasing: scalars[..<prefixCount])) >= 2 {
+          wideBits |= 1 << UInt32(prefixCount)
+        }
+      }
+      let isWide = (wideBits & (1 << UInt32(scalarCount))) != 0
+      let shifted = wideBits >> 1
+      let onlyWidens = shifted == 0 || shifted &+ (shifted & (0 &- shifted)) == UInt32(1) << UInt32(scalarCount)
+      let text = String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
+      keys.withUnsafeMutableBufferPointer { keys in
+        for index in 0..<count { keys[base &+ index] = bytes[index] }
+      }
+      byteCounts[slot] = UInt8(count)
+      texts[slot] = text
+      flags[slot] = (isWide ? 1 : 0) | (onlyWidens ? 2 : 0)
+      return Entry(text: text, width: isWide ? 2 : 1, onlyWidens: onlyWidens)
     }
   }
   private(set) var columns: Int; private(set) var rowCount: Int
@@ -432,6 +519,78 @@ struct TerminalDocument {
                            leftRightMargins: leftRightMargins, autoWrap: autoWrap,
                            insertMode: insertMode, attributes: attributes, history: &history,
                            retainHistory: true, state: &printState, nextRowID: &nextRowID)
+  }
+
+  struct UTF8PrintResult {
+    var consumedBytes: Int
+    var mutationCount: Int
+    var effect: PrintEffect
+  }
+
+  /// Single-pass UTF-8 printer for common ground-state text (no active link,
+  /// no insert mode, mode 2027 clustering active). Decodes UTF-8 directly into
+  /// row slots while at least two cells remain on the current row, stopping
+  /// cleanly before controls, invalid/incomplete UTF-8, or the right edge.
+  mutating func printUTF8(_ bytes: UnsafeBufferPointer<UInt8>, usingAlternate: Bool,
+                          leftRightMargins: Bool, autoWrap: Bool, insertMode: Bool,
+                          attributes: borrowing PrintAttributes) -> UTF8PrintResult {
+    if usingAlternate {
+      return Self.printUTF8(bytes, in: &alternate, columns: columns, blankCellCapacity: blankCellCapacity,
+                            leftRightMargins: leftRightMargins, autoWrap: autoWrap, insertMode: insertMode,
+                            attributes: attributes, history: &history, retainHistory: false,
+                            state: &printState, nextRowID: &nextRowID)
+    }
+    return Self.printUTF8(bytes, in: &primary, columns: columns, blankCellCapacity: blankCellCapacity,
+                          leftRightMargins: leftRightMargins, autoWrap: autoWrap, insertMode: insertMode,
+                          attributes: attributes, history: &history, retainHistory: true,
+                          state: &printState, nextRowID: &nextRowID)
+  }
+
+  private static func printUTF8(_ bytes: UnsafeBufferPointer<UInt8>, in screen: inout TerminalScreen,
+                                columns: Int, blankCellCapacity: Int, leftRightMargins: Bool,
+                                autoWrap: Bool, insertMode: Bool,
+                                attributes: borrowing PrintAttributes,
+                                history: inout TerminalHistory, retainHistory: Bool,
+                                state: inout PrintState, nextRowID: inout UInt64) -> UTF8PrintResult {
+    var effect = PrintEffect(appendedHistoryCount: 0, lastPrinted: nil, repeatAttributes: nil)
+    guard !insertMode, !state.legacy, attributes.link == nil, !bytes.isEmpty,
+          !(screen.pendingWrap && autoWrap),
+          screen.rows.indices.contains(screen.cursorRow),
+          (0..<columns).contains(screen.cursorColumn) else {
+      return UTF8PrintResult(consumedBytes: 0, mutationCount: 0, effect: effect)
+    }
+    let horizontal = leftRightMargins ? (screen.leftMargin, screen.rightMargin) : (0, columns - 1)
+    let row = screen.cursorRow
+    let column = screen.cursorColumn
+    let right = column <= horizontal.1 ? horizontal.1 : columns - 1
+    let maxCol = autoWrap ? right : right - 1
+    guard column < maxCol, screen.rows[row].hasEmptyPayloads else {
+      return UTF8PrintResult(consumedBytes: 0, mutationCount: 0, effect: effect)
+    }
+    let outcome = screen.rows[row].writeUTF8(
+      bytes, at: column, maxColumn: maxCol, style: attributes.style,
+      protected: attributes.protected, isoProtected: attributes.isoProtected,
+      segmenter: &state.segmenter, utf8Clusters: state.utf8Clusters,
+      clusterScalars: &state.clusterScalars)
+    guard outcome.consumedBytes > 0 else {
+      return UTF8PrintResult(consumedBytes: 0, mutationCount: 0, effect: effect)
+    }
+    state.openCluster = (row, outcome.endColumn - outcome.lastWidth)
+    state.capped = false
+    if let clusterText = outcome.lastClusterText {
+      state.retainedScalars = outcome.lastClusterScalarCount
+      effect.lastPrinted = .cluster(clusterText)
+      effect.repeatAttributes = PrintAttributes(
+        style: attributes.style, link: nil, linkID: nil,
+        protected: attributes.protected, isoProtected: attributes.isoProtected)
+    } else {
+      state.retainedScalars = 1
+      effect.lastPrinted = .scalar(Unicode.Scalar(outcome.lastScalar).unsafelyUnwrapped)
+      effect.repeatAttributes = nil
+    }
+    screen.cursorColumn = min(right, outcome.endColumn)
+    screen.pendingWrap = outcome.endColumn > right && autoWrap
+    return UTF8PrintResult(consumedBytes: outcome.consumedBytes, mutationCount: outcome.mutationCount, effect: effect)
   }
 
   struct ASCIIPrintResult {

@@ -256,6 +256,13 @@ private struct TerminalRowPayloads: Equatable {
     }
   }
   @inline(__always)
+  mutating func appendTextOnly(column: Int, text: String, utf8ByteCount: Int) {
+    texts.append(TextEntry(column: column, text: text))
+    utf8Bytes &+= UInt64(utf8ByteCount)
+    count &+= 1
+    grewCapacity()
+  }
+  @inline(__always)
   mutating func append(column: Int, text: String, link: String?, linkID: String?) {
     if link == nil && links.isEmpty {
       if texts.isEmpty || texts[texts.count - 1].column < column {
@@ -925,6 +932,239 @@ struct TerminalRow: Equatable {
       slot.write(ascii: bytes, to: UnsafeMutableBufferPointer(rebasing: slots[range]))
     }
     revision &+= UInt64(count)
+  }
+
+  var hasEmptyPayloads: Bool { storage.payloads.isEmpty }
+
+  struct UTF8WriteOutcome {
+    var consumedBytes: Int
+    var endColumn: Int
+    var lastWidth: Int
+    var mutationCount: Int
+    var lastScalar: UInt32
+    var lastClusterText: String?
+    var lastClusterScalarCount: Int
+  }
+
+  /// Single-pass UTF-8 direct slot writer for rows with no existing payloads
+  /// and no active link. Caller guarantees `column < maxColumn` and
+  /// `maxColumn < storage.slots.count`, so every admitted 1- or 2-cell glyph
+  /// or widening cluster fits without wrapping or rollback.
+  mutating func writeUTF8(
+    _ bytes: UnsafeBufferPointer<UInt8>, at column: Int, maxColumn: Int,
+    style: TerminalStyle, protected: Bool, isoProtected: Bool,
+    segmenter: inout TerminalText.Segmenter,
+    utf8Clusters: TerminalDocument.UTF8ClusterCache,
+    clusterScalars: inout [Unicode.Scalar]
+  ) -> UTF8WriteOutcome {
+    guard let base = bytes.baseAddress else {
+      return UTF8WriteOutcome(consumedBytes: 0, endColumn: column, lastWidth: 0, mutationCount: 0,
+                              lastScalar: 0, lastClusterText: nil, lastClusterScalarCount: 0)
+    }
+    @inline(__always) func decodeScalar(at index: Int, limit: Int) -> (value: UInt32, length: Int)? {
+      let lead = base[index]
+      if lead < 0x80 {
+        return lead &- 0x20 < 0x5f ? (UInt32(lead), 1) : nil
+      }
+      if lead < 0xc2 { return nil }
+      if lead < 0xe0 {
+        guard index + 1 < limit else { return nil }
+        let b1 = base[index + 1]
+        guard b1 & 0xc0 == 0x80 else { return nil }
+        return (UInt32(lead & 0x1f) << 6 | UInt32(b1 & 0x3f), 2)
+      }
+      if lead < 0xf0 {
+        guard index + 2 < limit else { return nil }
+        let b1 = base[index + 1], b2 = base[index + 2]
+        guard b1 & 0xc0 == 0x80, b2 & 0xc0 == 0x80,
+              lead != 0xe0 || b1 >= 0xa0, lead != 0xed || b1 <= 0x9f else { return nil }
+        return (UInt32(lead & 0x0f) << 12 | UInt32(b1 & 0x3f) << 6 | UInt32(b2 & 0x3f), 3)
+      }
+      if lead <= 0xf4 {
+        guard index + 3 < limit else { return nil }
+        let b1 = base[index + 1], b2 = base[index + 2], b3 = base[index + 3]
+        guard b1 & 0xc0 == 0x80, b2 & 0xc0 == 0x80, b3 & 0xc0 == 0x80,
+              lead != 0xf0 || b1 >= 0x90, lead != 0xf4 || b1 <= 0x8f else { return nil }
+        return (UInt32(lead & 0x07) << 18 | UInt32(b1 & 0x3f) << 12
+                  | UInt32(b2 & 0x3f) << 6 | UInt32(b3 & 0x3f), 4)
+      }
+      return nil
+    }
+
+    let limit = bytes.count
+    let clearsLeft = column > 0 && storage.slots[column].kind == 3
+    ensureUniqueForCellEdit()
+    let styleIndex = storage.intern(style)
+    let flags: UInt8 = (protected ? 2 : 0) | (isoProtected ? 8 : 0)
+    let storage = self.storage
+
+    var byteOffset = 0
+    var col = column
+    var leadCol = -1
+    var leadByteOffset = 0
+    var lastWidth = 0
+    var mutations = 0
+    var lastScalar: UInt32 = 0
+    var lastClusterText: String? = nil
+    var lastClusterScalarCount = 0
+    var seg = segmenter
+
+    storage.slots.withUnsafeMutableBufferPointer { slots in
+      guard let slotPtr = slots.baseAddress, maxColumn < slots.count else { return }
+      var narrowSlot = TerminalRowSlot(scalar: 0, style: styleIndex, hasScalar: true, kind: 1,
+                                       flags: flags, protected: protected, hasPayload: false)
+      var wideSlot = TerminalRowSlot(scalar: 0, style: styleIndex, hasScalar: true, kind: 2,
+                                     flags: flags, protected: protected, hasPayload: false)
+      let continuationSlot = TerminalRowSlot(style: styleIndex, kind: 3, flags: flags,
+                                             protected: protected, hasPayload: false)
+      let narrowClusterSlot = TerminalRowSlot(style: styleIndex, kind: 1, flags: flags,
+                                              protected: protected, hasPayload: true)
+      let wideClusterSlot = TerminalRowSlot(style: styleIndex, kind: 2, flags: flags,
+                                            protected: protected, hasPayload: true)
+
+      while byteOffset < limit, col < maxColumn {
+        let lead = base[byteOffset]
+        if lead < 0x80 {
+          guard lead &- 0x20 < 0x5f, seg.printableASCIIStartsCluster else { break }
+          seg.pushPrintableASCII()
+          narrowSlot.scalar = UInt32(lead)
+          slotPtr[col] = narrowSlot
+          leadCol = col
+          leadByteOffset = byteOffset
+          lastWidth = 1
+          lastScalar = UInt32(lead)
+          lastClusterText = nil
+          col &+= 1
+          byteOffset &+= 1
+          mutations &+= 1
+          continue
+        }
+        guard let decoded = decodeScalar(at: byteOffset, limit: limit) else { break }
+        let scalar = Unicode.Scalar(decoded.value).unsafelyUnwrapped
+        let scalarClass = TerminalText.scalarClass(of: scalar)
+        if scalarClass.isPlainText, seg.isAfterPlainText {
+          let width = scalarClass.width
+          if width == 1 {
+            narrowSlot.scalar = decoded.value
+            slotPtr[col] = narrowSlot
+            leadCol = col
+            leadByteOffset = byteOffset
+            lastWidth = 1
+            col &+= 1
+          } else if width == 2 {
+            wideSlot.scalar = decoded.value
+            slotPtr[col] = wideSlot
+            slotPtr[col &+ 1] = continuationSlot
+            leadCol = col
+            leadByteOffset = byteOffset
+            lastWidth = 2
+            col &+= 2
+          } else {
+            break
+          }
+          lastScalar = decoded.value
+          lastClusterText = nil
+          byteOffset &+= decoded.length
+          mutations &+= 1
+          continue
+        }
+        guard !scalarClass.isUnprintedControl else { break }
+        var next = seg
+        if next.push(scalar, class: scalarClass) {
+          guard !scalarClass.isDefaultIgnorable else { break }
+          let width = scalarClass.width
+          if width == 1 {
+            narrowSlot.scalar = decoded.value
+            slotPtr[col] = narrowSlot
+            leadCol = col
+            leadByteOffset = byteOffset
+            lastWidth = 1
+            col &+= 1
+          } else if width == 2 {
+            wideSlot.scalar = decoded.value
+            slotPtr[col] = wideSlot
+            slotPtr[col &+ 1] = continuationSlot
+            leadCol = col
+            leadByteOffset = byteOffset
+            lastWidth = 2
+            col &+= 2
+          } else {
+            break
+          }
+          seg = next
+          lastScalar = decoded.value
+          lastClusterText = nil
+          byteOffset &+= decoded.length
+          mutations &+= 1
+          continue
+        }
+        // `scalar` joins the cluster whose lead was just written at `leadCol`.
+        guard leadCol >= 0 else { break }
+        var clusterEnd = byteOffset &+ decoded.length
+        var clusterCount = 2
+        while clusterEnd < limit {
+          let nextByte = base[clusterEnd]
+          if nextByte < 0x80 {
+            if nextByte &- 0x20 < 0x5f, next.printableASCIIStartsCluster { break }
+            if nextByte < 0x20 || nextByte == 0x7f { break }
+            var following = next
+            let nextScalar = Unicode.Scalar(nextByte)
+            let nextClass = TerminalText.scalarClass(of: nextScalar)
+            if nextClass.isUnprintedControl || following.push(nextScalar, class: nextClass) { break }
+            next = following
+            clusterEnd &+= 1
+            clusterCount &+= 1
+            continue
+          }
+          guard let followingDecoded = decodeScalar(at: clusterEnd, limit: limit) else { break }
+          let followingScalar = Unicode.Scalar(followingDecoded.value).unsafelyUnwrapped
+          let followingClass = TerminalText.scalarClass(of: followingScalar)
+          if followingClass.isUnprintedControl { break }
+          var following = next
+          if following.push(followingScalar, class: followingClass) { break }
+          next = following
+          clusterEnd &+= followingDecoded.length
+          clusterCount &+= 1
+        }
+        let clusterByteCount = clusterEnd &- leadByteOffset
+        guard clusterCount <= TerminalDocument.ClusterCache.maximumScalars,
+              let entry = utf8Clusters.lookup(base + leadByteOffset, count: clusterByteCount, scalarScratch: &clusterScalars),
+              entry.onlyWidens else {
+          // Leave `leadCol` as its already-committed single scalar; caller
+          // will resume at `byteOffset` with the general cluster-extension path.
+          break
+        }
+        storage.payloads.appendTextOnly(column: leadCol, text: entry.text, utf8ByteCount: clusterByteCount)
+        if entry.width == 2 {
+          slotPtr[leadCol] = wideClusterSlot
+          slotPtr[leadCol &+ 1] = continuationSlot
+          col = leadCol &+ 2
+        } else {
+          slotPtr[leadCol] = narrowClusterSlot
+          col = leadCol &+ 1
+        }
+        lastWidth = entry.width
+        lastClusterText = entry.text
+        lastClusterScalarCount = clusterCount
+        seg = next
+        leadCol = -1
+        byteOffset = clusterEnd
+        mutations &+= clusterCount &- 1
+      }
+    }
+
+    if col > column {
+      if clearsLeft { erase(at: column - 1, style: style.erased()) }
+      if col < storage.slots.count && storage.slots[col].kind == 3 {
+        erase(at: col, style: style.erased())
+      }
+      observeSelectionWrite(column..<col)
+      revision &+= UInt64(mutations)
+      segmenter = seg
+    }
+    return UTF8WriteOutcome(
+      consumedBytes: byteOffset, endColumn: col, lastWidth: lastWidth, mutationCount: mutations,
+      lastScalar: lastScalar, lastClusterText: lastClusterText, lastClusterScalarCount: lastClusterScalarCount)
   }
 
   /// Writes a run of fresh clusters that the caller has admitted and that fits

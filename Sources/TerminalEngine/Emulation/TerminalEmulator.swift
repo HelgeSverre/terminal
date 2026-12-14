@@ -414,6 +414,18 @@ package final class TerminalEmulator {
     }
     return index - offset
   }
+  @inline(never)
+  private func printUTF8Run(_ bytes: UnsafePointer<UInt8>, offset: Int, limit: Int) -> Int {
+    guard decodedScalarCount == 0 else { return 0 }
+    let result = document.printUTF8(
+      UnsafeBufferPointer(start: bytes + offset, count: limit - offset),
+      usingAlternate: usingAlternate, leftRightMargins: leftRightMargins, autoWrap: autoWrap,
+      insertMode: insertMode, attributes: attributes)
+    if result.consumedBytes > 0 {
+      apply(result.effect, mutations: result.mutationCount)
+    }
+    return result.consumedBytes
+  }
   /// Prints the run of printable ASCII that starts at `offset` and returns its
   /// length. The document borrows the feed buffer only for the transaction and
   /// stores scalar values; history effects are applied at every document yield.
@@ -434,6 +446,10 @@ package final class TerminalEmulator {
     let count = end - offset
     if count < Self.minimumDirectASCIIRun,
        decodedScalarStart < decodedScalarCount || (end < limit && bytes[end] >= 0xc2) {
+      if decodedScalarCount == 0 {
+        let direct = printUTF8Run(bytes, offset: offset, limit: limit)
+        if direct > 0 { return direct }
+      }
       for index in offset..<end { appendDecoded(Unicode.Scalar(bytes[index])) }
       return count
     }
@@ -560,6 +576,13 @@ package final class TerminalEmulator {
         case 0x0f: finishDecodedText(); charsetSlot = 0
         default:
           if byte >= 0xc2, utf8.isIdle {
+            if !charsetSpecial[charsetSlot] {
+              let direct = printUTF8Run(bytes, offset: offset, limit: limit)
+              if direct > 0 {
+                offset += direct
+                continue
+              }
+            }
             let decoded = decodeUTF8Run(bytes, offset: offset, limit: limit,
                                         joiningASCII: !charsetSpecial[charsetSlot])
             if decoded > 0 {
