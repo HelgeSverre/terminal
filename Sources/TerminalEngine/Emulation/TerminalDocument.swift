@@ -96,8 +96,6 @@ struct TerminalDocument {
     var runClusters: [PrintedCluster] = []
     // Scratch for the precomputed cell widths (1 or 2) of scalars in the run being admitted.
     var runWidths: [UInt8] = []
-    /// Direct-mapped cache keyed by raw UTF-8 bytes for single-pass UTF-8 printing.
-    var utf8Clusters = UTF8ClusterCache()
     /// Whether text is laid out by code point width (mode 2027 reset).
     var legacy = false
 
@@ -130,9 +128,17 @@ struct TerminalDocument {
   /// at a time would have to derive again: the text, and whether each prefix is
   /// one or two cells wide. Terminal output repeats the same few emoji, flags
   /// and accented letters, so a small direct-mapped table answers nearly all.
-  struct ClusterCache {
+  /// Stored as a reference so `PrintState` stays compact, and serves both
+  /// scalar-keyed batch lookups and raw UTF-8 byte lookups.
+  final class ClusterCache {
     static let maximumScalars = 24
+    static let maximumUTF8Bytes = 64
     private static let slotCount = 256
+    struct UTF8Entry {
+      let text: String
+      let width: Int
+      let onlyWidens: Bool
+    }
     // Parallel per-slot columns, so a lookup compares scalars without
     // retaining anything.
     private var keys: [Unicode.Scalar] = []
@@ -143,15 +149,36 @@ struct TerminalDocument {
     // written. Slots it has used carry its number and are not replaced.
     private var runs: [UInt32] = []
     private var run: UInt32 = 0
+    // Secondary UTF-8 byte-keyed table sharing the same width/onlyWidens logic.
+    private var utf8Keys: [UInt8] = []
+    private var utf8ByteCounts: [UInt8] = []
+    private var utf8Texts: [String] = []
+    private var utf8Flags: [UInt8] = [] // bit 0: wide (width == 2), bit 1: onlyWidens
 
     /// Starts a run: no slot is pinned any more.
-    @inline(__always) mutating func beginRun() { run &+= 1 }
+    @inline(__always) func beginRun() { run &+= 1 }
+
+    @inline(__always)
+    private static func computeWidePrefixes(_ scalars: UnsafeBufferPointer<Unicode.Scalar>) -> UInt32 {
+      var wide: UInt32 = 0
+      for prefixCount in 1...scalars.count
+      where TerminalWidth.width(of: UnsafeBufferPointer(rebasing: scalars[..<prefixCount])) >= 2 {
+        wide |= 1 << UInt32(prefixCount)
+      }
+      return wide
+    }
+
+    @inline(__always)
+    private static func prefixesOnlyWiden(_ widePrefixes: UInt32, scalarCount: Int) -> Bool {
+      let wide = widePrefixes >> 1
+      return wide == 0 || wide &+ (wide & (0 &- wide)) == UInt32(1) << UInt32(scalarCount)
+    }
 
     /// The slot holding the cluster `scalars`, which has between one and
     /// `maximumScalars` scalars. With `pinning`, the slot stays as it is until
     /// the next run begins, and the result is nil when that would mean
     /// replacing a slot this run has pinned.
-    mutating func slot(for scalars: UnsafeBufferPointer<Unicode.Scalar>, pinning: Bool = false) -> Int? {
+    func slot(for scalars: UnsafeBufferPointer<Unicode.Scalar>, pinning: Bool = false) -> Int? {
       let count = scalars.count
       var hash: UInt32 = 2_166_136_261
       for index in 0..<count { hash = (hash ^ scalars[index].value) &* 16_777_619 }
@@ -177,11 +204,7 @@ struct TerminalDocument {
         runs = Array(repeating: 0, count: Self.slotCount)
       }
       if pinning && runs[slot] == run { return nil }
-      var wide: UInt32 = 0
-      for prefixCount in 1...count
-      where TerminalWidth.width(of: UnsafeBufferPointer(rebasing: scalars[..<prefixCount])) >= 2 {
-        wide |= 1 << UInt32(prefixCount)
-      }
+      let wide = Self.computeWidePrefixes(scalars)
       keys.withUnsafeMutableBufferPointer { keys in
         for index in 0..<count { keys[base &+ index] = scalars[index] }
       }
@@ -198,95 +221,62 @@ struct TerminalDocument {
     }
     /// Whether the cluster in `slot` never narrows as its scalars arrive.
     @inline(__always) func onlyWidens(in slot: Int) -> Bool {
-      // Its wide prefixes are then one unbroken run ending at the full
-      // cluster: adding the lowest wide bit carries out past the last scalar.
-      let wide = widePrefixes[slot] >> 1
-      return wide == 0 || wide &+ (wide & (0 &- wide)) == UInt32(1) << UInt32(counts[slot])
+      Self.prefixesOnlyWiden(widePrefixes[slot], scalarCount: Int(counts[slot]))
     }
-  }
-  /// Direct-mapped cluster cache keyed by raw UTF-8 bytes for single-pass
-  /// UTF-8 printing. Stored as a reference so `PrintState` stays compact.
-  final class UTF8ClusterCache {
-    static let maximumBytes = 64
-    private static let slotCount = 256
-    struct Entry {
-      let text: String
-      let width: Int
-      let onlyWidens: Bool
-    }
-    private var keys: [UInt8] = []
-    private var byteCounts: [UInt8] = []
-    private var texts: [String] = []
-    private var flags: [UInt8] = [] // bit 0: wide (width == 2), bit 1: onlyWidens
 
-    func lookup(_ bytes: UnsafePointer<UInt8>, count: Int, scalarScratch: inout [Unicode.Scalar]) -> Entry? {
-      guard count > 0, count <= Self.maximumBytes else { return nil }
+    func lookupUTF8(
+      _ bytes: UnsafePointer<UInt8>, count: Int, scalarScratch: inout [Unicode.Scalar]
+    ) -> UTF8Entry? {
+      guard count > 0, count <= Self.maximumUTF8Bytes else { return nil }
       var hash: UInt32 = 2_166_136_261
       for index in 0..<count { hash = (hash ^ UInt32(bytes[index])) &* 16_777_619 }
       let slot = Int((hash ^ hash >> 16) & 255)
-      let base = slot &* Self.maximumBytes
-      if !keys.isEmpty {
-        if Int(byteCounts[slot]) == count {
-          let matches = keys.withUnsafeBufferPointer { keys in
+      let base = slot &* Self.maximumUTF8Bytes
+      if !utf8Keys.isEmpty {
+        if Int(utf8ByteCounts[slot]) == count {
+          let matches = utf8Keys.withUnsafeBufferPointer { keys in
             var index = 0
             while index < count, keys[base &+ index] == bytes[index] { index &+= 1 }
             return index == count
           }
           if matches {
-            let f = flags[slot]
-            return Entry(text: texts[slot], width: (f & 1) != 0 ? 2 : 1, onlyWidens: (f & 2) != 0)
+            let f = utf8Flags[slot]
+            return UTF8Entry(text: utf8Texts[slot], width: (f & 1) != 0 ? 2 : 1, onlyWidens: (f & 2) != 0)
           }
         }
       } else {
-        keys = Array(repeating: 0, count: Self.slotCount * Self.maximumBytes)
-        byteCounts = Array(repeating: 0, count: Self.slotCount)
-        texts = Array(repeating: "", count: Self.slotCount)
-        flags = Array(repeating: 0, count: Self.slotCount)
+        utf8Keys = Array(repeating: 0, count: Self.slotCount * Self.maximumUTF8Bytes)
+        utf8ByteCounts = Array(repeating: 0, count: Self.slotCount)
+        utf8Texts = Array(repeating: "", count: Self.slotCount)
+        utf8Flags = Array(repeating: 0, count: Self.slotCount)
       }
       // Miss: decode scalars once to compute prefix widths and onlyWidens.
       scalarScratch.removeAll(keepingCapacity: true)
       var offset = 0
       while offset < count {
-        let lead = bytes[offset]
-        if lead < 0x80 {
-          scalarScratch.append(Unicode.Scalar(lead))
+        if bytes[offset] < 0x80 {
+          scalarScratch.append(Unicode.Scalar(bytes[offset]))
           offset += 1
-        } else if lead < 0xe0 {
-          let v = UInt32(lead & 0x1f) << 6 | UInt32(bytes[offset + 1] & 0x3f)
-          scalarScratch.append(Unicode.Scalar(v).unsafelyUnwrapped)
-          offset += 2
-        } else if lead < 0xf0 {
-          let v = UInt32(lead & 0x0f) << 12 | UInt32(bytes[offset + 1] & 0x3f) << 6
-            | UInt32(bytes[offset + 2] & 0x3f)
-          scalarScratch.append(Unicode.Scalar(v).unsafelyUnwrapped)
-          offset += 3
+        } else if let decoded = TerminalText.decodeUTF8Scalar(at: offset, in: bytes, limit: count) {
+          scalarScratch.append(Unicode.Scalar(decoded.value).unsafelyUnwrapped)
+          offset += decoded.length
         } else {
-          let v = UInt32(lead & 0x07) << 18 | UInt32(bytes[offset + 1] & 0x3f) << 12
-            | UInt32(bytes[offset + 2] & 0x3f) << 6 | UInt32(bytes[offset + 3] & 0x3f)
-          scalarScratch.append(Unicode.Scalar(v).unsafelyUnwrapped)
-          offset += 4
+          return nil
         }
       }
       let scalarCount = scalarScratch.count
-      guard scalarCount > 0, scalarCount <= ClusterCache.maximumScalars else { return nil }
-      var wideBits: UInt32 = 0
-      scalarScratch.withUnsafeBufferPointer { scalars in
-        for prefixCount in 1...scalarCount
-        where TerminalWidth.width(of: UnsafeBufferPointer(rebasing: scalars[..<prefixCount])) >= 2 {
-          wideBits |= 1 << UInt32(prefixCount)
-        }
-      }
+      guard scalarCount > 0, scalarCount <= Self.maximumScalars else { return nil }
+      let wideBits = scalarScratch.withUnsafeBufferPointer(Self.computeWidePrefixes)
       let isWide = (wideBits & (1 << UInt32(scalarCount))) != 0
-      let shifted = wideBits >> 1
-      let onlyWidens = shifted == 0 || shifted &+ (shifted & (0 &- shifted)) == UInt32(1) << UInt32(scalarCount)
+      let onlyWidens = Self.prefixesOnlyWiden(wideBits, scalarCount: scalarCount)
       let text = String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
-      keys.withUnsafeMutableBufferPointer { keys in
+      utf8Keys.withUnsafeMutableBufferPointer { keys in
         for index in 0..<count { keys[base &+ index] = bytes[index] }
       }
-      byteCounts[slot] = UInt8(count)
-      texts[slot] = text
-      flags[slot] = (isWide ? 1 : 0) | (onlyWidens ? 2 : 0)
-      return Entry(text: text, width: isWide ? 2 : 1, onlyWidens: onlyWidens)
+      utf8ByteCounts[slot] = UInt8(count)
+      utf8Texts[slot] = text
+      utf8Flags[slot] = (isWide ? 1 : 0) | (onlyWidens ? 2 : 0)
+      return UTF8Entry(text: text, width: isWide ? 2 : 1, onlyWidens: onlyWidens)
     }
   }
   private(set) var columns: Int; private(set) var rowCount: Int
@@ -570,7 +560,7 @@ struct TerminalDocument {
     let outcome = screen.rows[row].writeUTF8(
       bytes, at: column, maxColumn: maxCol, style: attributes.style,
       protected: attributes.protected, isoProtected: attributes.isoProtected,
-      segmenter: &state.segmenter, utf8Clusters: state.utf8Clusters,
+      segmenter: &state.segmenter, clusters: state.clusters,
       clusterScalars: &state.clusterScalars)
     guard outcome.consumedBytes > 0 else {
       return UTF8PrintResult(consumedBytes: 0, mutationCount: 0, effect: effect)

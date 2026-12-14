@@ -428,14 +428,53 @@ extension TerminalText {
   }
 
   // Planes 0-3 hold nearly every scalar a terminal prints. Their classes are
-  // derived once (about 2 ms) from the pinned tables, so the result is the
-  // same by construction; anything above is computed on demand.
+  // derived once (about 2 ms) from the pinned tables into a permanent raw
+  // buffer so hot-path lookups avoid Swift Array bounds checks.
   private static let tabulatedScalars = 0x4_0000
-  private static let scalarClasses: [UInt8] = (0..<UInt32(tabulatedScalars)).map {
-    Unicode.Scalar($0).map { ScalarClass(computing: $0).bits } ?? 0
-  }
+  nonisolated(unsafe) private static let scalarClassesBase: UnsafePointer<UInt8> = {
+    let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: tabulatedScalars)
+    for raw in 0..<UInt32(tabulatedScalars) {
+      buffer[Int(raw)] = Unicode.Scalar(raw).map { ScalarClass(computing: $0).bits } ?? 0
+    }
+    return UnsafePointer(buffer)
+  }()
   @inline(__always) static func scalarClass(of scalar: Unicode.Scalar) -> ScalarClass {
     let value = Int(scalar.value)
-    return value < tabulatedScalars ? ScalarClass(bits: scalarClasses[value]) : ScalarClass(computing: scalar)
+    return value < tabulatedScalars ? ScalarClass(bits: scalarClassesBase[value]) : ScalarClass(computing: scalar)
+  }
+
+  /// Decodes one well-formed multi-byte UTF-8 scalar starting at `index` in
+  /// `bytes[..<limit]`. Returns nil for bytes below 0xC2, invalid sequences, or
+  /// sequences truncated by `limit`.
+  @inline(__always)
+  static func decodeUTF8Scalar(
+    at index: Int, in bytes: UnsafePointer<UInt8>, limit: Int
+  ) -> (value: UInt32, length: Int)? {
+    let lead = bytes[index]
+    if lead < 0xc2 { return nil }
+    if lead < 0xe0 {
+      guard index + 1 < limit else { return nil }
+      let b1 = bytes[index + 1]
+      guard b1 & 0xc0 == 0x80 else { return nil }
+      return (UInt32(lead & 0x1f) << 6 | UInt32(b1 & 0x3f), 2)
+    }
+    if lead < 0xf0 {
+      guard index + 2 < limit else { return nil }
+      let b1 = bytes[index + 1], b2 = bytes[index + 2]
+      // E0 excludes overlong forms; ED excludes surrogates.
+      guard b1 & 0xc0 == 0x80, b2 & 0xc0 == 0x80,
+            lead != 0xe0 || b1 >= 0xa0, lead != 0xed || b1 <= 0x9f else { return nil }
+      return (UInt32(lead & 0x0f) << 12 | UInt32(b1 & 0x3f) << 6 | UInt32(b2 & 0x3f), 3)
+    }
+    if lead <= 0xf4 {
+      guard index + 3 < limit else { return nil }
+      let b1 = bytes[index + 1], b2 = bytes[index + 2], b3 = bytes[index + 3]
+      // F0 excludes overlong forms; F4 excludes values above U+10FFFF.
+      guard b1 & 0xc0 == 0x80, b2 & 0xc0 == 0x80, b3 & 0xc0 == 0x80,
+            lead != 0xf0 || b1 >= 0x90, lead != 0xf4 || b1 <= 0x8f else { return nil }
+      return (UInt32(lead & 0x07) << 18 | UInt32(b1 & 0x3f) << 12
+                | UInt32(b2 & 0x3f) << 6 | UInt32(b3 & 0x3f), 4)
+    }
+    return nil
   }
 }

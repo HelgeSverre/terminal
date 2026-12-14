@@ -320,34 +320,6 @@ package final class TerminalEmulator {
   /// taken along, as `printASCIIRun` would add it to pending text; the run
   /// then stops before a longer one.
   private func decodeUTF8Run(_ bytes: UnsafePointer<UInt8>, offset: Int, limit: Int, joiningASCII: Bool) -> Int {
-    @inline(__always) func continuation(_ byte: UInt8) -> Bool { byte & 0xc0 == 0x80 }
-    /// The scalar encoded at `index` (with already-loaded `lead`) and its length, or nil where the run ends.
-    @inline(__always) func scalar(at index: Int, lead: UInt8) -> (value: UInt32, length: Int)? {
-      if lead < 0xc2 {
-        return nil
-      } else if lead < 0xe0 {
-        guard index + 1 < limit else { return nil }
-        let second = bytes[index + 1]
-        guard continuation(second) else { return nil }
-        return (UInt32(lead & 0x1f) << 6 | UInt32(second & 0x3f), 2)
-      } else if lead < 0xf0 {
-        guard index + 2 < limit else { return nil }
-        let second = bytes[index + 1], third = bytes[index + 2]
-        // E0 excludes overlong forms; ED excludes surrogates.
-        guard continuation(second), continuation(third),
-              lead != 0xe0 || second >= 0xa0, lead != 0xed || second <= 0x9f else { return nil }
-        return (UInt32(lead & 0x0f) << 12 | UInt32(second & 0x3f) << 6 | UInt32(third & 0x3f), 3)
-      } else if lead <= 0xf4 {
-        guard index + 3 < limit else { return nil }
-        let second = bytes[index + 1], third = bytes[index + 2], fourth = bytes[index + 3]
-        // F0 excludes overlong forms; F4 excludes values above U+10FFFF.
-        guard continuation(second), continuation(third), continuation(fourth),
-              lead != 0xf0 || second >= 0x90, lead != 0xf4 || second <= 0x8f else { return nil }
-        return (UInt32(lead & 0x07) << 18 | UInt32(second & 0x3f) << 12
-                  | UInt32(third & 0x3f) << 6 | UInt32(fourth & 0x3f), 4)
-      }
-      return nil
-    }
     var index = offset
     var ended = false
     // Bytes left of a short ASCII run that has begun to join pending text.
@@ -402,7 +374,9 @@ package final class TerminalEmulator {
             asciiRemaining -= taken
             continue
           }
-          guard let next = scalar(at: index, lead: lead) else { ended = true; break }
+          guard let next = TerminalText.decodeUTF8Scalar(at: index, in: bytes, limit: limit) else {
+            ended = true; break
+          }
           // The guards above admit exactly the well-formed encodings of a scalar.
           buffer[end] = Unicode.Scalar(next.value).unsafelyUnwrapped
           end += 1

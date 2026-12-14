@@ -431,6 +431,7 @@ private final class TerminalRowStorage {
   }
   /// Index for `style`, appended when this row has not used it yet. Recently
   /// added styles are searched first: consecutive writes usually share one.
+  @inline(__always)
   func intern(_ style: TerminalStyle) -> UInt16 {
     if style == TerminalStyle() { return 0 }
     var index = styles.count
@@ -954,41 +955,12 @@ struct TerminalRow: Equatable {
     _ bytes: UnsafeBufferPointer<UInt8>, at column: Int, maxColumn: Int,
     style: TerminalStyle, protected: Bool, isoProtected: Bool,
     segmenter: inout TerminalText.Segmenter,
-    utf8Clusters: TerminalDocument.UTF8ClusterCache,
+    clusters: TerminalDocument.ClusterCache,
     clusterScalars: inout [Unicode.Scalar]
   ) -> UTF8WriteOutcome {
     guard let base = bytes.baseAddress else {
       return UTF8WriteOutcome(consumedBytes: 0, endColumn: column, lastWidth: 0, mutationCount: 0,
                               lastScalar: 0, lastClusterText: nil, lastClusterScalarCount: 0)
-    }
-    @inline(__always) func decodeScalar(at index: Int, limit: Int) -> (value: UInt32, length: Int)? {
-      let lead = base[index]
-      if lead < 0x80 {
-        return lead &- 0x20 < 0x5f ? (UInt32(lead), 1) : nil
-      }
-      if lead < 0xc2 { return nil }
-      if lead < 0xe0 {
-        guard index + 1 < limit else { return nil }
-        let b1 = base[index + 1]
-        guard b1 & 0xc0 == 0x80 else { return nil }
-        return (UInt32(lead & 0x1f) << 6 | UInt32(b1 & 0x3f), 2)
-      }
-      if lead < 0xf0 {
-        guard index + 2 < limit else { return nil }
-        let b1 = base[index + 1], b2 = base[index + 2]
-        guard b1 & 0xc0 == 0x80, b2 & 0xc0 == 0x80,
-              lead != 0xe0 || b1 >= 0xa0, lead != 0xed || b1 <= 0x9f else { return nil }
-        return (UInt32(lead & 0x0f) << 12 | UInt32(b1 & 0x3f) << 6 | UInt32(b2 & 0x3f), 3)
-      }
-      if lead <= 0xf4 {
-        guard index + 3 < limit else { return nil }
-        let b1 = base[index + 1], b2 = base[index + 2], b3 = base[index + 3]
-        guard b1 & 0xc0 == 0x80, b2 & 0xc0 == 0x80, b3 & 0xc0 == 0x80,
-              lead != 0xf0 || b1 >= 0x90, lead != 0xf4 || b1 <= 0x8f else { return nil }
-        return (UInt32(lead & 0x07) << 18 | UInt32(b1 & 0x3f) << 12
-                  | UInt32(b2 & 0x3f) << 6 | UInt32(b3 & 0x3f), 4)
-      }
-      return nil
     }
 
     let limit = bytes.count
@@ -1039,7 +1011,7 @@ struct TerminalRow: Equatable {
           mutations &+= 1
           continue
         }
-        guard let decoded = decodeScalar(at: byteOffset, limit: limit) else { break }
+        guard let decoded = TerminalText.decodeUTF8Scalar(at: byteOffset, in: base, limit: limit) else { break }
         let scalar = Unicode.Scalar(decoded.value).unsafelyUnwrapped
         let scalarClass = TerminalText.scalarClass(of: scalar)
         if scalarClass.isPlainText, seg.isAfterPlainText {
@@ -1116,10 +1088,11 @@ struct TerminalRow: Equatable {
             clusterCount &+= 1
             continue
           }
-          guard let followingDecoded = decodeScalar(at: clusterEnd, limit: limit) else { break }
+          guard let followingDecoded = TerminalText.decodeUTF8Scalar(at: clusterEnd, in: base, limit: limit) else { break }
           let followingScalar = Unicode.Scalar(followingDecoded.value).unsafelyUnwrapped
           let followingClass = TerminalText.scalarClass(of: followingScalar)
           if followingClass.isUnprintedControl { break }
+          if followingClass.isPlainText, next.isAfterPlainText { break }
           var following = next
           if following.push(followingScalar, class: followingClass) { break }
           next = following
@@ -1128,7 +1101,7 @@ struct TerminalRow: Equatable {
         }
         let clusterByteCount = clusterEnd &- leadByteOffset
         guard clusterCount <= TerminalDocument.ClusterCache.maximumScalars,
-              let entry = utf8Clusters.lookup(base + leadByteOffset, count: clusterByteCount, scalarScratch: &clusterScalars),
+              let entry = clusters.lookupUTF8(base + leadByteOffset, count: clusterByteCount, scalarScratch: &clusterScalars),
               entry.onlyWidens else {
           // Leave `leadCol` as its already-committed single scalar; caller
           // will resume at `byteOffset` with the general cluster-extension path.
