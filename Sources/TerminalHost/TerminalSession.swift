@@ -121,6 +121,8 @@ public final class TerminalSession: @unchecked Sendable {
   var configuration = TerminalSessionConfiguration()
   var imageCache: [ImageKey: ImagePixels] = [:]
   var publishScheduled = false
+  var lastPublishUptime: UInt64 = 0
+  static let publishIntervalNanoseconds: UInt64 = 8_000_000
   var animationPublishScheduled = false
   var streamStatistics: StreamStatistics?
   let admission = NSLock()

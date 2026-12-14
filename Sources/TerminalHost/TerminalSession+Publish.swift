@@ -3,10 +3,19 @@ import Foundation
 import TerminalEngine
 
 extension TerminalSession {
+  /// Leading-edge publish throttle: publishes immediately when the session has
+  /// been quiet for at least 8 ms (so idle keystrokes do not wait on a timer),
+  /// and coalesces rapid output to at most one snapshot every 8 ms.
   func schedulePublish() {
     guard !publishScheduled else { return }
+    let now = DispatchTime.now().uptimeNanoseconds
+    if lastPublishUptime == 0 || now &- lastPublishUptime >= Self.publishIntervalNanoseconds {
+      publish()
+      return
+    }
+    let remaining = Self.publishIntervalNanoseconds - (now &- lastPublishUptime)
     publishScheduled = true
-    queue.asyncAfter(deadline: .now() + .milliseconds(8)) { [self] in
+    queue.asyncAfter(deadline: .now() + .nanoseconds(Int(remaining))) { [self] in
       publishScheduled = false
       publish()
     }
@@ -27,6 +36,7 @@ extension TerminalSession {
   }
   func publish() {
     guard !closed else { return }
+    lastPublishUptime = DispatchTime.now().uptimeNanoseconds
     defer { scheduleAnimationFrame() }
     streamStatistics?.publishCalls += 1
     let snapshotStarted = streamStatistics == nil ? 0 : DispatchTime.now().uptimeNanoseconds
