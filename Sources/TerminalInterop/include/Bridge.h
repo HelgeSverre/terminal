@@ -54,8 +54,6 @@ typedef struct SearchTask TerminalSearch;
 /* Exclusive task ownership migrates owner -> worker -> owner. No terminal
  * access on worker. Status: 0=work,1=page,2=done,3=changed,4=limit; accept 5=hit. */
 TerminalSearch *helge_terminal_search_create(Terminal *,const uint8_t *,size_t);
-/* Options: 1=case-sensitive, 2=whole-word, 4=bounded regex (docs/search.md). */
-TerminalSearch *helge_terminal_search_create_options(Terminal *,const uint8_t *,size_t,uint32_t);
 uint32_t helge_terminal_search_fill(Terminal *,TerminalSearch *);
 uint32_t helge_terminal_search_step(TerminalSearch *);
 uint32_t helge_terminal_search_accept(Terminal *,TerminalSearch *);
@@ -78,10 +76,6 @@ TerminalProcess helge_terminal_spawn_environment(const char *,const char *,const
 void helge_terminal_set_program_version(const char *);
 bool helge_terminal_validate(Terminal *);
 bool helge_terminal_has_work(Terminal *);
-/* Default foreground and background as 0xRRGGBB, then sixteen ANSI colors. */
-void helge_terminal_set_colors(Terminal *,uint32_t,uint32_t,const uint32_t *);
-/* The state mode 2027 starts in and a reset returns to. */
-void helge_terminal_set_grapheme_clustering(Terminal *,bool);
 /* Milliseconds until an animated image on screen changes frame, or -1. */
 int64_t helge_terminal_next_frame_delay(Terminal *,uint64_t);
 /* BEL characters parsed since the last call. */

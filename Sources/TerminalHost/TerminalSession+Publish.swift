@@ -30,10 +30,10 @@ extension TerminalSession {
     defer { scheduleAnimationFrame() }
     streamStatistics?.publishCalls += 1
     let snapshotStarted = streamStatistics == nil ? 0 : DispatchTime.now().uptimeNanoseconds
-    let result = SnapshotBridge.readView(core, now: Self.now)
+    let (published, error) = core?.snapshotValue(scroll: nil, now: Self.now) ?? (nil, nil)
     if streamStatistics != nil { streamStatistics!.snapshotNanoseconds &+= DispatchTime.now().uptimeNanoseconds - snapshotStarted }
-    guard var snapshot = result.snapshot else {
-      if let error = result.error { report(error) }
+    guard var snapshot = published else {
+      if let error { report(error) }
       queue.asyncAfter(deadline: .now() + .milliseconds(150)) { [weak self] in self?.publish() }
       return
     }

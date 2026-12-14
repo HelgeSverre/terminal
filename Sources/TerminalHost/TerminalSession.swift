@@ -1,6 +1,5 @@
 import Foundation
 import TerminalEngine
-import TerminalInterop
 
 /// The children every session has started and not yet reaped, including those
 public final class TerminalSession: @unchecked Sendable {

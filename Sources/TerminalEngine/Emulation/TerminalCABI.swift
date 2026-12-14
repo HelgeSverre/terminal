@@ -1,20 +1,10 @@
 import Foundation
 import TerminalInterop
 
-// MARK: C ABI bridge. The app imports Bridge.h, so native call sites keep one
-// stable C-shaped surface.
+// MARK: C ABI bridge for test and probe harnesses importing Bridge.h.
 
 private func core(_ pointer: OpaquePointer?) -> TerminalEmulator? {
   pointer.map { Unmanaged<TerminalEmulator>.fromOpaque(UnsafeMutableRawPointer($0)).takeUnretainedValue() }
-}
-
-/// Host-only asynchronous transport. The C/headless API retains synchronous
-/// completion; live sessions suspend the ordered ingress lease while I/O runs.
-package enum TerminalGraphicsTransportBridge {
-  package static func enable(core pointer: OpaquePointer) { core(pointer)?.enableAsynchronousGraphics() }
-  package static func whenReady(core pointer: OpaquePointer, _ callback: @escaping () -> Void) -> Bool {
-    core(pointer)?.whenGraphicsReady(callback) ?? false
-  }
 }
 
 package enum TerminalDownloadBridge {
@@ -38,20 +28,6 @@ package enum TerminalRecoveryBridge {
   }
   package static func seed(core pointer: OpaquePointer, text: String) {
     core(pointer)!.seedRecovery(text)
-  }
-}
-
-package enum TerminalHandoffBridge {
-  /// False while an escape sequence, a UTF-8 character or a repeat is only
-  /// partly read. A capture taken then would lose the part already read.
-  package static func isAtBoundary(core pointer: OpaquePointer) -> Bool { core(pointer)!.handoffBoundary }
-  package static func capture(core pointer: OpaquePointer) -> TerminalHandoff { core(pointer)!.captureHandoff() }
-  /// Restores into a terminal that has read nothing yet and has the
-  /// handoff's size. False when the state cannot be read; the rows are
-  /// restored either way.
-  @discardableResult
-  package static func restore(core pointer: OpaquePointer, _ handoff: TerminalHandoff, now: UInt64) -> Bool {
-    core(pointer)!.restoreHandoff(handoff, now: now)
   }
 }
 
@@ -109,7 +85,6 @@ typealias SnapshotCallback = @convention(c) (UnsafeMutableRawPointer?, UnsafePoi
 /// Swift host configuration includes cursor/selection colors without changing
 /// the layout of the version-1 C snapshot ABI.
 package func swiftTerminalSetColorScheme(_ pointer: OpaquePointer?, colors: TerminalColorScheme) { core(pointer)?.setColorScheme(colors) }
-package func swiftTerminalSetIdentity(_ pointer: OpaquePointer?, identity: TerminalIdentity) { core(pointer)?.setIdentity(identity) }
 @_cdecl("helge_terminal_set_identity") func swift_terminal_set_identity(_ pointer: OpaquePointer?, _ name: UnsafePointer<CChar>?, _ version: UnsafePointer<CChar>?) {
   func bounded(_ pointer: UnsafePointer<CChar>?) -> String? {
     guard let pointer else { return nil }
@@ -141,11 +116,6 @@ package func swiftTerminalSetIdentity(_ pointer: OpaquePointer?, identity: Termi
 @_cdecl("helge_terminal_finish") func swift_terminal_finish(_ pointer: OpaquePointer?) { core(pointer)?.finish() }
 @_cdecl("helge_terminal_validate") func swift_terminal_validate(_ pointer: OpaquePointer?) -> Bool { core(pointer)?.isValid() ?? false }
 @_cdecl("helge_terminal_has_work") func swift_terminal_has_work(_ pointer: OpaquePointer?) -> Bool { core(pointer)?.hasPendingWork ?? false }
-@_cdecl("helge_terminal_set_colors") func swift_terminal_set_colors(_ pointer: OpaquePointer?, _ foreground: UInt32, _ background: UInt32, _ ansi: UnsafePointer<UInt32>?) {
-  guard let ansi else { return }
-  core(pointer)?.setColorScheme(TerminalColorScheme(foreground: foreground, background: background, ansi: Array(UnsafeBufferPointer(start: ansi, count: 16))))
-}
-@_cdecl("helge_terminal_set_grapheme_clustering") func swift_terminal_set_grapheme_clustering(_ pointer: OpaquePointer?, _ enabled: Bool) { core(pointer)?.setGraphemeClusteringDefault(enabled) }
 @_cdecl("helge_terminal_next_frame_delay") func swift_terminal_next_frame_delay(_ pointer: OpaquePointer?, _ now: UInt64) -> Int64 {
   guard let due = core(pointer)?.nextFrameTime(now: now) else { return -1 }
   return Int64(due > now ? due - now : 0)
@@ -195,13 +165,6 @@ package func swiftTerminalSetIdentity(_ pointer: OpaquePointer?, identity: Termi
   guard let bytes, count > 0, count <= 4_096,
         let query = String(bytes: UnsafeBufferPointer(start: bytes, count: count), encoding: .utf8),
         let token = core(pointer)?.createSearch(query)
-  else { return nil }
-  return OpaquePointer(Unmanaged.passRetained(token).toOpaque())
-}
-@_cdecl("helge_terminal_search_create_options") func swift_terminal_search_create_options(_ pointer: OpaquePointer?, _ bytes: UnsafePointer<UInt8>?, _ count: Int, _ flags: UInt32) -> OpaquePointer? {
-  guard flags & ~UInt32(7) == 0, let bytes, count > 0, count <= 4_096,
-        let query = String(bytes: UnsafeBufferPointer(start: bytes, count: count), encoding: .utf8),
-        let token = core(pointer)?.createSearch(query, options: TerminalSearchOptions(flags: flags))
   else { return nil }
   return OpaquePointer(Unmanaged.passRetained(token).toOpaque())
 }

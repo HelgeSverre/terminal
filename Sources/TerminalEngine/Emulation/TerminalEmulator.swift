@@ -1,5 +1,4 @@
 import Foundation
-import TerminalInterop
 
 // Owns terminal emulation and the stable C compatibility boundary.  The public C-shaped surface is
 // deliberately thin: the state machine owns parsing, grid mutation, history,

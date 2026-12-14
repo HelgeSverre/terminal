@@ -7,6 +7,22 @@ import TerminalInterop
 @testable import TerminalHost
 @testable import TerminalUI
 
+/// Test-only adapter over the C-handle snapshot entry point.
+enum SnapshotBridge {
+  struct Result {
+    let snapshot: TerminalSnapshot?
+    let error: String?
+  }
+  static func read(_ core: OpaquePointer?, scroll: Int, now: UInt64) -> Result {
+    let result = swiftTerminalSnapshot(core, scroll: scroll, now: now)
+    return Result(snapshot: result.snapshot, error: result.error)
+  }
+  static func readView(_ core: OpaquePointer?, now: UInt64) -> Result {
+    let result = swiftTerminalSnapshot(core, scroll: nil, now: now)
+    return Result(snapshot: result.snapshot, error: result.error)
+  }
+}
+
 /// Serialized: the diagnostics counters (`SnapshotABIDiagnostics`) are
 /// process-wide, and the test compares them before and after.
 @Suite(.serialized) struct SnapshotBridgeTests {
@@ -65,7 +81,6 @@ import TerminalInterop
     func feed(_ text: String) { Self.feed(core, text) }
     func check(scroll: Int = 0) throws -> TerminalSnapshot { try Self.check(core, scroll: scroll) }
     #expect(SnapshotBridge.read(nil as OpaquePointer?, scroll: 0, now: 0).snapshot == nil)
-    #expect(SnapshotBridge.read(nil as TerminalEmulator?, scroll: 0, now: 0).snapshot == nil)
     let borrowedBaseline = SnapshotABIDiagnostics.borrowedStringAllocations
     let jsonBaseline = SnapshotABIDiagnostics.jsonPublications
     for _ in 0..<100 {
