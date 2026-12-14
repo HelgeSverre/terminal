@@ -37,6 +37,8 @@ let commands = [
   CompareVisibleStartup.command,
   CompareInputLatency.command,
   CompareTerminals.command,
+  CompareWorkloads.command,
+  CompareInteractive.command,
   CompareTerminalApps.command,
   ProfileTerminal.command,
   DiagnoseStream.command,

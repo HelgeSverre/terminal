@@ -276,6 +276,16 @@ gallery-panes: build _dev
 @benchmark-terminals output="reports/terminal-comparison": diagnostic-build _dev
     target/native/dev compare-terminals "$1"
 
+# Compare primary-screen scrollback flood, 60 Hz TUI CPU, and 50k-line memory across Terminal, Ghostty and Kitty.
+[group('bench')]
+@benchmark-workloads output="reports/workload-comparison": diagnostic-build _dev
+    target/native/dev compare-workloads "$1"
+
+# Compare key-to-photon latency, 120 Hz scrollback smoothness, and 50k-line resize reflow across Terminal, Ghostty and Kitty.
+[group('bench')]
+@benchmark-interactive output="reports/interactive-comparison": diagnostic-build _dev
+    target/native/dev compare-interactive "$1"
+
 # Compare warm startup time with Ghostty, Kitty, iTerm2 and Apple Terminal.
 [group('bench')]
 @benchmark-startup output="reports/startup-comparison" rounds="10": diagnostic-build _dev
