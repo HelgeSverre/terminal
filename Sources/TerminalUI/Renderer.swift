@@ -104,6 +104,12 @@ public final class TerminalRendering: @unchecked Sendable {
     private var link: CAMetalDisplayLink?
     private weak var layer: CAMetalLayer?
     private var invalidated = false
+    private var frameRequested = false
+    private var lastActivity: CFTimeInterval = 0
+    // Keep the display link warm briefly after activity so back-to-back
+    // keystrokes hit the next vsync instead of paying a 2-3 frame wake-up tax,
+    // then pause when idle so idle CPU stays near zero.
+    private static let idlePauseDelay: CFTimeInterval = 0.3
     // The link does not fire until the window server has put the layer on
     // screen, some 30 ms after a new window is ordered in. The surface's first
     // frame takes its drawable from the layer directly instead of waiting.
@@ -121,6 +127,8 @@ public final class TerminalRendering: @unchecked Sendable {
       guard let layer else { return nil }
       let created = CAMetalDisplayLink(metalLayer: layer)
       created.delegate = self
+      created.preferredFrameLatency = 1.0
+      created.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
       created.add(to: .main, forMode: .common)
       created.isPaused = true
       link = created
@@ -139,6 +147,8 @@ public final class TerminalRendering: @unchecked Sendable {
             return
           }
         }
+        self.frameRequested = true
+        self.lastActivity = CACurrentMediaTime()
         self.activeLink()?.isPaused = false
       }
       if Thread.isMainThread { resume() }
@@ -148,6 +158,7 @@ public final class TerminalRendering: @unchecked Sendable {
       let stop: @Sendable () -> Void = { [self] in
         guard !invalidated else { return }
         self.invalidated = true
+        self.frameRequested = false
         self.link?.isPaused = true
         self.link?.invalidate()
       }
@@ -156,9 +167,13 @@ public final class TerminalRendering: @unchecked Sendable {
     }
     func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
       guard link === self.link, !invalidated else { return }
-      // Demand-paused: each accepted update hands one drawable to the owner.
-      // A newer request can re-arm the link after this callback returns.
-      link.isPaused = true
+      let now = CACurrentMediaTime()
+      guard frameRequested else {
+        if now - lastActivity >= Self.idlePauseDelay { link.isPaused = true }
+        return
+      }
+      frameRequested = false
+      lastActivity = now
       rendering?.received(
         drawable: update.drawable, target: update.targetTimestamp,
         presentationTarget: update.targetPresentationTimestamp, surface: lease)

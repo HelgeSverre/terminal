@@ -262,6 +262,7 @@ int main(int argc, char **argv) {
     barrier();
     double tui_elapsed = clock_seconds() - tui_t0;
     append_marker(markers, "tui_end");
+    sleep_ms(120);
 
     FILE *out = fopen(output, "w");
     if (!out) fail("open output");
