@@ -598,6 +598,7 @@ public final class TerminalSession: @unchecked Sendable {
         }
       }
     case .input(let text, let key, let modifiers, let event, let cost):
+      publishNeeded = false
       if writeEnded {
         release(cost)
         report("Input closed before delivery")
@@ -618,10 +619,13 @@ public final class TerminalSession: @unchecked Sendable {
       // unknown physical key). Only bytes accepted for PTY delivery are a
       // semantic edit that retires the owner-held selection.
       if accepted && writeID != writesBefore && key != 2 && event != 2, let core {
-        clearSelectionForAcceptedInput(core)
+        if clearSelectionForAcceptedInput(core) { publishNeeded = true }
       }
-      if accepted && key != 2 && event != 2 && configuration.followTailOnInput { core?.followTail() }
+      if accepted && key != 2 && event != 2 && configuration.followTailOnInput, core?.followTail() == true {
+        publishNeeded = true
+      }
     case .keyInput(let input, let cost):
+      publishNeeded = false
       if writeEnded {
         release(cost)
         report("Input closed before delivery")
@@ -645,10 +649,10 @@ public final class TerminalSession: @unchecked Sendable {
       release(cost)
       if !accepted { report("Input rejected by encoding policy") }
       if accepted && writeID != writesBefore && input.isKeyAction, let core {
-        clearSelectionForAcceptedInput(core)
+        if clearSelectionForAcceptedInput(core) { publishNeeded = true }
       }
-      if accepted && input.isKeyAction && configuration.followTailOnInput {
-        core?.followTail()
+      if accepted && input.isKeyAction && configuration.followTailOnInput, core?.followTail() == true {
+        publishNeeded = true
       }
     case .clipboardDecision(let requestID, let allowed, let completion):
       let accepted = acceptingClipboardRequests && (core?.completeClipboardRequest(requestID) ?? false)
@@ -660,16 +664,18 @@ public final class TerminalSession: @unchecked Sendable {
         completion(self?.downloadsAvailable == true ? file?.data : nil)
       }
     case .raw(let bytes, let cost):
+      publishNeeded = false
       guard writeBytes + bytes.count <= 3 * 1024 * 1024 else { return }
       writeID += 1
       if !writeEnded { writes.append(WriteTransaction(id: writeID, data: bytes, kind: .ordinary)) }
       release(cost)
     case .shortcut(let bytes, let cost):
+      publishNeeded = false
       guard writeBytes + bytes.count <= 3 * 1024 * 1024 else { return }
       writeID += 1
       if !writeEnded { writes.append(WriteTransaction(id: writeID, data: bytes, kind: .ordinary)) }
-      if !bytes.isEmpty, let core { clearSelectionForAcceptedInput(core) }
-      if configuration.followTailOnInput { core?.followTail() }
+      if !bytes.isEmpty, let core, clearSelectionForAcceptedInput(core) { publishNeeded = true }
+      if configuration.followTailOnInput, core?.followTail() == true { publishNeeded = true }
       release(cost)
     case .resize(let cols, let rows, let cw, let ch, let began):
       if !began && queuedResizeCount > 1 {

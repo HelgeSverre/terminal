@@ -1076,6 +1076,7 @@ package final class TerminalEmulator {
     if pendingResize?.revision == previous { pendingResize?.revision = revision }
     if pendingSelectionRevision == previous { pendingSelectionRevision = revision }
   }
+  package var hasActiveSelection: Bool { selection.hasSelection(selectionScreen) }
   package func beginSelection(_ action: TerminalSelectionAction) -> TerminalSelectionProgress {
     guard pendingPresentedContent == nil else { return .rejected(.busy) }
     guard pendingResize == nil else { return selectionFailure(.busy) }
@@ -1237,7 +1238,11 @@ package final class TerminalEmulator {
       setViewOffset(max(0, history.count - target)); changed(document: false, screen: false)
     } else if !older { followTail() }
   }
-  package func followTail() { guard !usingAlternate else { return }; viewAnchor = nil; viewOffset = 0; viewportWasClamped = false; changed(document: false, screen: false) }
+  @discardableResult package func followTail() -> Bool {
+    guard !usingAlternate, viewAnchor != nil || viewOffset != 0 || viewportWasClamped else { return false }
+    viewAnchor = nil; viewOffset = 0; viewportWasClamped = false; changed(document: false, screen: false)
+    return true
+  }
   func setViewOffset(_ offset: Int) {
     let bounded = min(history.count, max(0, offset)); viewOffset = bounded
     viewAnchor = bounded > 0 ? history[history.count - bounded].id : nil; viewportWasClamped = false

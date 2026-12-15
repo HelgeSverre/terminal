@@ -138,6 +138,7 @@ final class TerminalSelection {
   private var wordProfile = TerminalSelectionWordProfile.standard
 
   private func state(_ screen: TerminalSelectionScreen) -> State? { screen == .primary ? primary : alternate }
+  func hasSelection(_ screen: TerminalSelectionScreen) -> Bool { state(screen) != nil || issue != nil }
   private func assign(_ value: State?, screen: TerminalSelectionScreen) {
     if screen == .primary { primary = value } else { alternate = value }
   }

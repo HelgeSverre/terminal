@@ -563,6 +563,9 @@ import TerminalInterop
         viewPhase = 2
         #expect(view.input(key: 2, event: 1), "focus event was rejected")
         #expect(view.input("r", key: 200, event: 2), "key release event was rejected")
+        // No-op inputs do not emit a redundant snapshot; a FIFO scroll(0)
+        // barrier publishes the post-input state so phase 2 can verify it.
+        view.scroll(0)
       case 2:
         #expect(!snapshot.following_tail && snapshot.scroll_offset == 3 && snapshot.rows == capturedRows, "focus and key release must preserve the anchored viewport")
         viewPhase = 3
@@ -585,6 +588,40 @@ import TerminalInterop
     #expect(!view.input("user text"), "closed session admitted text")
     await Self.pause(0.05)
     #expect(shutdownStatuses.contains("Input closed"), "closed text input must be reported")
+    await expectOwnedReaped()
+  }
+
+  @Test func idleKeyInputDoesNotPublishSpuriousSnapshot() async throws {
+    defer { ownedSessions.forEach { $0.close() } }
+    // When already following the tail with no active selection, key input must
+    // not trigger an immediate snapshot before the child's echo arrives; doing
+    // so would consume the 8 ms leading-edge publish window and delay the echo.
+    let session = own(TerminalSession(launch: spec(
+      #"stty raw -echo; exec /usr/bin/ruby -e 'STDOUT.sync=true; print "IDLE_READY"; STDIN.read(1); sleep 0.05; print "ECHOED"'"#)))
+    var ready = false
+    var snapshotsBeforeEcho = 0
+    var sawEcho = false
+    session.onSnapshot = { snapshot in
+      let text = snapshot.rows.flatMap { $0.cells }.map { $0.text }.joined()
+      if !ready {
+        if text.contains("IDLE_READY") {
+          ready = true
+          #expect(session.input(TerminalKeyEvent(
+            text: "x", logical: "x", shifted: "", baseLayout: "x", legacyText: "x",
+            key: 0, modifiers: 0, event: 0)), "idle key input was rejected")
+        }
+        return
+      }
+      if text.contains("ECHOED") {
+        sawEcho = true
+      } else {
+        snapshotsBeforeEcho += 1
+      }
+    }
+    _ = await TestEnvironment.wait(seconds: 5) { sawEcho }
+    #expect(sawEcho, "child never echoed after idle key input")
+    #expect(snapshotsBeforeEcho == 0, "idle key input published \(snapshotsBeforeEcho) spurious pre-echo snapshot(s)")
+    session.close()
     await expectOwnedReaped()
   }
 
