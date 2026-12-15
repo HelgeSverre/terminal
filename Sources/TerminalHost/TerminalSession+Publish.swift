@@ -56,15 +56,58 @@ extension TerminalSession {
       }
     }
     snapshot.imagePixels = imageCache
-    onSnapshotImmediate?(snapshot)
+    let renderedDirectly = onSnapshotImmediate?(snapshot) ?? false
+    let metadataChanged = lastMainDeliveryUptime == 0
+      || snapshot.title != lastMainTitle
+      || snapshot.cwd != lastMainCwd
+      || snapshot.selection.revision != lastMainSelectionRevision
+      || snapshot.geometry_epoch != lastMainGeometryEpoch
+      || snapshot.alternate != lastMainAlternate
     publication.lock()
     latest = snapshot
     if deliveryScheduled {
       publication.unlock()
       return
     }
+    let now = DispatchTime.now().uptimeNanoseconds
+    if renderedDirectly && !metadataChanged && now &- lastMainDeliveryUptime < Self.mainDeliveryCoalesceNanoseconds {
+      publication.unlock()
+      if !mainDeliveryTimerScheduled {
+        mainDeliveryTimerScheduled = true
+        let remaining = Self.mainDeliveryCoalesceNanoseconds - (now &- lastMainDeliveryUptime)
+        queue.asyncAfter(deadline: .now() + .nanoseconds(Int(remaining))) { [weak self] in
+          guard let self else { return }
+          self.mainDeliveryTimerScheduled = false
+          self.dispatchMainDelivery()
+        }
+      }
+      return
+    }
     deliveryScheduled = true
     publication.unlock()
+    recordMainDeliveryMetadata(snapshot, at: now)
+    enqueueMainDelivery()
+  }
+  private func recordMainDeliveryMetadata(_ snapshot: TerminalSnapshot, at now: UInt64) {
+    lastMainDeliveryUptime = now
+    lastMainTitle = snapshot.title
+    lastMainCwd = snapshot.cwd
+    lastMainSelectionRevision = snapshot.selection.revision
+    lastMainGeometryEpoch = snapshot.geometry_epoch
+    lastMainAlternate = snapshot.alternate
+  }
+  private func dispatchMainDelivery() {
+    publication.lock()
+    guard !deliveryScheduled, let snapshot = latest else {
+      publication.unlock()
+      return
+    }
+    deliveryScheduled = true
+    publication.unlock()
+    recordMainDeliveryMetadata(snapshot, at: DispatchTime.now().uptimeNanoseconds)
+    enqueueMainDelivery()
+  }
+  private func enqueueMainDelivery() {
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       publication.lock()

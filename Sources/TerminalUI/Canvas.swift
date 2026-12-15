@@ -100,7 +100,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
       lastSubmission = nil
       return !alreadySubmitted
     }
-    func submitImmediate(_ snapshot: TerminalSnapshot) {
+    func submitImmediate(_ snapshot: TerminalSnapshot) -> Bool {
       lock.lock()
       guard let rendering, let surface, let template,
         snapshot.following_tail, snapshot.presentationOverscan == nil,
@@ -110,7 +110,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
         snapshot.selection.revision == template.selectionRevision
       else {
         lock.unlock()
-        return
+        return false
       }
       let style = template.style
       let shape = style.cursorStyle ?? snapshot.cursor.shape
@@ -131,6 +131,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
           textVisible: textVisible, cursorShape: shape,
           scrollOffsetPixels: 0, viewportRows: snapshot.rows.count,
           viewportOverscanPixels: 0, preedit: nil))
+      return true
     }
   }
 

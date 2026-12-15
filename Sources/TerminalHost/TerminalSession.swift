@@ -123,6 +123,14 @@ public final class TerminalSession: @unchecked Sendable {
   var publishScheduled = false
   var lastPublishUptime: UInt64 = 0
   static let publishIntervalNanoseconds: UInt64 = 8_000_000
+  var mainDeliveryTimerScheduled = false
+  var lastMainDeliveryUptime: UInt64 = 0
+  var lastMainTitle: String?
+  var lastMainCwd: String?
+  var lastMainSelectionRevision: UInt64 = 0
+  var lastMainGeometryEpoch: UInt64 = 0
+  var lastMainAlternate = false
+  static let mainDeliveryCoalesceNanoseconds: UInt64 = 64_000_000
   var animationPublishScheduled = false
   var streamStatistics: StreamStatistics?
   let admission = NSLock()
@@ -149,8 +157,9 @@ public final class TerminalSession: @unchecked Sendable {
   package var onSnapshot: (@MainActor (TerminalSnapshot) -> Void)?
   /// Called synchronously on the session owner queue when a snapshot is
   /// published, allowing the renderer to start encoding without waiting for a
-  /// main-thread run-loop hop.
-  package var onSnapshotImmediate: (@Sendable (TerminalSnapshot) -> Void)?
+  /// main-thread run-loop hop. Returns `true` when the frame was submitted
+  /// directly to the renderer.
+  package var onSnapshotImmediate: (@Sendable (TerminalSnapshot) -> Bool)?
   /// A line of text about the session's life, for a log or a status bar.
   /// Launch failures also arrive, typed, on `onLaunchFailure`.
   public var onStatus: (@MainActor (String) -> Void)?
