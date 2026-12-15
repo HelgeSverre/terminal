@@ -123,14 +123,7 @@ public final class TerminalSession: @unchecked Sendable {
   var publishScheduled = false
   var lastPublishUptime: UInt64 = 0
   static let publishIntervalNanoseconds: UInt64 = 8_000_000
-  var mainDeliveryTimerScheduled = false
-  var lastMainDeliveryUptime: UInt64 = 0
-  var lastMainTitle: String?
-  var lastMainCwd: String?
-  var lastMainSelectionRevision: UInt64 = 0
-  var lastMainGeometryEpoch: UInt64 = 0
-  var lastMainAlternate = false
-  static let mainDeliveryCoalesceNanoseconds: UInt64 = 64_000_000
+  var mainDelivery = MainDeliveryState()
   var animationPublishScheduled = false
   var streamStatistics: StreamStatistics?
   let admission = NSLock()

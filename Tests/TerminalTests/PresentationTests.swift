@@ -193,6 +193,55 @@ import TerminalInterop
     #expect(last.rowID == both.rows[3].id && last.rowRevision == both.rows[3].revision)
   }
 
+  @Test static func fastRenderBridgeDeduplicatesAndInvalidates() throws {
+    let core = try #require(helge_terminal_create(8, 2))
+    defer { helge_terminal_destroy(core) }
+    SnapshotBridgeTests.feed(core, "hi")
+    let first = try #require(SnapshotBridge.read(core, scroll: 0, now: 0).snapshot)
+
+    let bridge = FastRenderBridge()
+    var dispatched: [RenderRequest] = []
+    bridge.attach { dispatched.append($0) }
+
+    let style = FastRenderBridge.GeometryStyle(
+      width: 160, height: 80, inset: 0, cellWidth: 10, cellHeight: 20,
+      fontSize: 14, focused: true, colors: .standard, fontFamily: nil,
+      ligatures: false, backingScale: 2, cursorStyle: nil)
+
+    // No template yet: fast path declines and main-thread update must submit.
+    #expect(!bridge.submitImmediate(first))
+    #expect(bridge.updateAndShouldSubmit(
+      style: style, snapshot: first, cursorVisible: true, textVisible: true, cursorShape: first.cursor.shape))
+
+    // Matching tail-following snapshot submits directly; main-thread redraw deduplicates it.
+    SnapshotBridgeTests.feed(core, "!")
+    let second = try #require(SnapshotBridge.read(core, scroll: 0, now: 0).snapshot)
+    #expect(bridge.submitImmediate(second))
+    #expect(dispatched.count == 1 && dispatched[0].snapshot.revision == second.revision)
+    #expect(!bridge.updateAndShouldSubmit(
+      style: style, snapshot: second, cursorVisible: true, textVisible: true, cursorShape: second.cursor.shape))
+
+    // Blink phase or style change on main thread forces a fresh submit.
+    SnapshotBridgeTests.feed(core, "?")
+    let third = try #require(SnapshotBridge.read(core, scroll: 0, now: 0).snapshot)
+    #expect(bridge.submitImmediate(third))
+    #expect(bridge.updateAndShouldSubmit(
+      style: style, snapshot: third, cursorVisible: false, textVisible: true, cursorShape: third.cursor.shape))
+
+    // Alternate-screen transition or scrolled-back snapshot falls back to main thread.
+    SnapshotBridgeTests.feed(core, "\u{1b}[?1049h")
+    let alt = try #require(SnapshotBridge.read(core, scroll: 0, now: 0).snapshot)
+    #expect(!bridge.submitImmediate(alt))
+
+    // clearTemplate() and detach() both disable direct submission.
+    bridge.clearTemplate()
+    #expect(!bridge.submitImmediate(third))
+    #expect(bridge.updateAndShouldSubmit(
+      style: style, snapshot: third, cursorVisible: true, textVisible: true, cursorShape: third.cursor.shape))
+    bridge.detach()
+    #expect(!bridge.submitImmediate(third))
+  }
+
 }
 
 #if GLYPH_RESIDENCY_TESTING

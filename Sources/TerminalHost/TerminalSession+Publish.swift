@@ -2,6 +2,42 @@ import Darwin
 import Foundation
 import TerminalEngine
 
+/// Tracks main-thread snapshot coalescing state on `TerminalSession.queue`.
+/// When a frame has already been rendered directly and no main-thread metadata
+/// changed, main-actor updates coalesce to ~15 Hz with a trailing flush.
+struct MainDeliveryState {
+  static let coalesceNanoseconds: UInt64 = 64_000_000
+  var timerScheduled = false
+  private var lastDeliveryUptime: UInt64 = 0
+  private var lastTitle: String?
+  private var lastCwd: String?
+  private var lastSelectionRevision: UInt64 = 0
+  private var lastGeometryEpoch: UInt64 = 0
+  private var lastAlternate = false
+
+  func coalesceDelay(for snapshot: TerminalSnapshot, renderedDirectly: Bool, now: UInt64) -> UInt64? {
+    guard renderedDirectly, lastDeliveryUptime != 0 else { return nil }
+    let metadataChanged = snapshot.title != lastTitle
+      || snapshot.cwd != lastCwd
+      || snapshot.selection.revision != lastSelectionRevision
+      || snapshot.geometry_epoch != lastGeometryEpoch
+      || snapshot.alternate != lastAlternate
+    guard !metadataChanged else { return nil }
+    let elapsed = now &- lastDeliveryUptime
+    guard elapsed < Self.coalesceNanoseconds else { return nil }
+    return Self.coalesceNanoseconds - elapsed
+  }
+
+  mutating func record(_ snapshot: TerminalSnapshot, at now: UInt64) {
+    lastDeliveryUptime = now
+    lastTitle = snapshot.title
+    lastCwd = snapshot.cwd
+    lastSelectionRevision = snapshot.selection.revision
+    lastGeometryEpoch = snapshot.geometry_epoch
+    lastAlternate = snapshot.alternate
+  }
+}
+
 extension TerminalSession {
   /// Leading-edge publish throttle: publishes immediately when the session has
   /// been quiet for at least 8 ms (so idle keystrokes do not wait on a timer),
@@ -57,12 +93,6 @@ extension TerminalSession {
     }
     snapshot.imagePixels = imageCache
     let renderedDirectly = onSnapshotImmediate?(snapshot) ?? false
-    let metadataChanged = lastMainDeliveryUptime == 0
-      || snapshot.title != lastMainTitle
-      || snapshot.cwd != lastMainCwd
-      || snapshot.selection.revision != lastMainSelectionRevision
-      || snapshot.geometry_epoch != lastMainGeometryEpoch
-      || snapshot.alternate != lastMainAlternate
     publication.lock()
     latest = snapshot
     if deliveryScheduled {
@@ -70,14 +100,13 @@ extension TerminalSession {
       return
     }
     let now = DispatchTime.now().uptimeNanoseconds
-    if renderedDirectly && !metadataChanged && now &- lastMainDeliveryUptime < Self.mainDeliveryCoalesceNanoseconds {
+    if let remaining = mainDelivery.coalesceDelay(for: snapshot, renderedDirectly: renderedDirectly, now: now) {
       publication.unlock()
-      if !mainDeliveryTimerScheduled {
-        mainDeliveryTimerScheduled = true
-        let remaining = Self.mainDeliveryCoalesceNanoseconds - (now &- lastMainDeliveryUptime)
+      if !mainDelivery.timerScheduled {
+        mainDelivery.timerScheduled = true
         queue.asyncAfter(deadline: .now() + .nanoseconds(Int(remaining))) { [weak self] in
           guard let self else { return }
-          self.mainDeliveryTimerScheduled = false
+          self.mainDelivery.timerScheduled = false
           self.dispatchMainDelivery()
         }
       }
@@ -85,16 +114,8 @@ extension TerminalSession {
     }
     deliveryScheduled = true
     publication.unlock()
-    recordMainDeliveryMetadata(snapshot, at: now)
+    mainDelivery.record(snapshot, at: now)
     enqueueMainDelivery()
-  }
-  private func recordMainDeliveryMetadata(_ snapshot: TerminalSnapshot, at now: UInt64) {
-    lastMainDeliveryUptime = now
-    lastMainTitle = snapshot.title
-    lastMainCwd = snapshot.cwd
-    lastMainSelectionRevision = snapshot.selection.revision
-    lastMainGeometryEpoch = snapshot.geometry_epoch
-    lastMainAlternate = snapshot.alternate
   }
   private func dispatchMainDelivery() {
     publication.lock()
@@ -104,7 +125,7 @@ extension TerminalSession {
     }
     deliveryScheduled = true
     publication.unlock()
-    recordMainDeliveryMetadata(snapshot, at: DispatchTime.now().uptimeNanoseconds)
+    mainDelivery.record(snapshot, at: DispatchTime.now().uptimeNanoseconds)
     enqueueMainDelivery()
   }
   private func enqueueMainDelivery() {

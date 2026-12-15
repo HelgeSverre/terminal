@@ -9,7 +9,7 @@ import CoreText
 import simd
 import TerminalEngine
 
-struct RenderRequest {
+package struct RenderRequest {
   let snapshot: TerminalSnapshot
   let width: Int
   let height: Int
@@ -78,7 +78,6 @@ public final class TerminalRendering: @unchecked Sendable {
   private struct SurfaceState {
     let lease: SurfaceLease
     let layer: CAMetalLayer
-    let displayLink: SurfaceDisplayLink
     var latest: RenderRequest?
     var lastRendered: RenderRequest?
     var generation: UInt64 = 0
@@ -89,52 +88,15 @@ public final class TerminalRendering: @unchecked Sendable {
     var targetPresentationTimestamp: CFTimeInterval = 0
     var failure = RendererFailureGate()
   }
+  private struct DrawableDemand: @unchecked Sendable {
+    let lease: SurfaceLease
+    weak var layer: CAMetalLayer?
+  }
   private struct Submission {
     let request: RenderRequest
     let drawable: CAMetalDrawable
     let surface: SurfaceLease
     let generation: UInt64
-  }
-  // Acquires drawables directly from CAMetalLayer on the serial render queue
-  // instead of waiting on CAMetalDisplayLink's multi-frame presentation queue.
-  // Because `gpuBusy` keeps at most one frame in flight and `maximumDrawableCount`
-  // is 3, `nextDrawable()` returns immediately without blocking the main thread.
-  private final class SurfaceDisplayLink: NSObject, @unchecked Sendable {
-    private weak var rendering: TerminalRendering?
-    private let lease: SurfaceLease
-    private weak var layer: CAMetalLayer?
-    private let stateLock = NSLock()
-    private var invalidated = false
-    init(rendering: TerminalRendering, lease: SurfaceLease, layer: CAMetalLayer) {
-      self.rendering = rendering
-      self.lease = lease
-      self.layer = layer
-      super.init()
-    }
-    func requestFrame() {
-      guard let rendering else { return }
-      rendering.executor.async { [weak self, weak rendering] in
-        guard let self, let rendering else { return }
-        self.stateLock.lock()
-        let dead = self.invalidated
-        self.stateLock.unlock()
-        guard !dead, let layer = self.layer else { return }
-        if let drawable = layer.nextDrawable() {
-          let now = CACurrentMediaTime()
-          rendering.accept(
-            drawable: drawable, target: now, presentationTarget: now, surface: self.lease)
-        } else {
-          // Drawable pool momentarily empty (e.g. off-display or mid-resize):
-          // clear awaitingDrawable so the next demand or retry can acquire one.
-          rendering.releaseDrawableDemand(for: self.lease)
-        }
-      }
-    }
-    func invalidate() {
-      stateLock.lock()
-      invalidated = true
-      stateLock.unlock()
-    }
   }
   let device: MTLDevice
   private let commands: MTLCommandQueue
@@ -142,8 +104,8 @@ public final class TerminalRendering: @unchecked Sendable {
   private let solidPipeline: MTLRenderPipelineState
   private let imagePipeline: MTLRenderPipelineState
   private var imageTextures: [SurfaceImageKey: MTLTexture] = [:]
-  // All Metal encoding and all shared residency mutation happen here. A
-  // demand-paused CAMetalDisplayLink provides already-available drawables.
+  // All Metal encoding, drawable acquisition, and shared residency mutation
+  // happen on this serial render queue.
   let executor = DispatchQueue(label: "no.helgesverre.terminal.render", qos: .userInteractive)
   private let surfacesLock = NSLock()
   private var surfaces: [UUID: SurfaceState] = [:]
@@ -293,20 +255,18 @@ public final class TerminalRendering: @unchecked Sendable {
     layer.maximumDrawableCount = 3
     layer.allowsNextDrawableTimeout = true
     let lease = SurfaceLease()
-    let displayLink = SurfaceDisplayLink(rendering: self, lease: lease, layer: layer)
     surfacesLock.lock()
-    surfaces[lease.id] = SurfaceState(lease: lease, layer: layer, displayLink: displayLink)
+    surfaces[lease.id] = SurfaceState(lease: lease, layer: layer)
     surfacesLock.unlock()
     return lease
   }
   func detach(_ lease: SurfaceLease) {
     precondition(Thread.isMainThread)
     surfacesLock.lock()
-    let surface = surfaces.removeValue(forKey: lease.id)
+    surfaces.removeValue(forKey: lease.id)
     readySet.remove(lease.id)
     readySurfaces.removeAll { $0 == lease.id }
     surfacesLock.unlock()
-    surface?.displayLink.invalidate()
     executor.async { [weak self] in
       self?.imageTextures = self?.imageTextures.filter { $0.key.surface != lease.id } ?? [:]
       self?.rowCaches[lease.id] = nil
@@ -329,7 +289,7 @@ public final class TerminalRendering: @unchecked Sendable {
       lastPresentationTargetTimestamp: attached ? surface?.targetPresentationTimestamp ?? 0 : 0)
   }
   func request(_ lease: SurfaceLease, latest value: RenderRequest) {
-    var displayLinks: [SurfaceDisplayLink] = []
+    var demands: [DrawableDemand] = []
     surfacesLock.lock()
     if var surface = surfaces[lease.id] {
       surface.latest = value
@@ -337,13 +297,13 @@ public final class TerminalRendering: @unchecked Sendable {
       surface.failure.requested()
       surfaces[lease.id] = surface
       if surface.pendingDrawable != nil { enqueueReadyLocked(lease.id) }
-      displayLinks = armEligibleSurfacesLocked()
+      demands = armEligibleSurfacesLocked()
     }
     surfacesLock.unlock()
-    displayLinks.forEach { $0.requestFrame() }
-    if displayLinks.isEmpty { scheduleDrain() }
+    requestDrawables(demands)
+    if demands.isEmpty { scheduleDrain() }
   }
-  private func beginDisplayLinkLocked(_ surface: SurfaceState) -> SurfaceDisplayLink? {
+  private func armSurfaceLocked(_ surface: SurfaceState) -> DrawableDemand? {
     guard !surface.failure.blocked, !surface.awaitingDrawable, surface.pendingDrawable == nil, !surface.rendering,
       surface.latest != nil
     else {
@@ -352,10 +312,28 @@ public final class TerminalRendering: @unchecked Sendable {
     var updated = surface
     updated.awaitingDrawable = true
     surfaces[surface.lease.id] = updated
-    return surface.displayLink
+    return DrawableDemand(lease: surface.lease, layer: surface.layer)
   }
-  private func armEligibleSurfacesLocked() -> [SurfaceDisplayLink] {
-    Array(surfaces.values).compactMap { beginDisplayLinkLocked($0) }
+  private func armEligibleSurfacesLocked() -> [DrawableDemand] {
+    Array(surfaces.values).compactMap { armSurfaceLocked($0) }
+  }
+  // Acquires drawables directly from CAMetalLayer on the serial render queue.
+  // Because `gpuBusy` keeps at most one frame in flight and `maximumDrawableCount`
+  // is 3, `nextDrawable()` returns immediately without blocking the main thread.
+  private func requestDrawables(_ demands: [DrawableDemand]) {
+    for demand in demands {
+      executor.async { [weak self, lease = demand.lease, weak layer = demand.layer] in
+        guard let self, let layer else { return }
+        if let drawable = layer.nextDrawable() {
+          let now = CACurrentMediaTime()
+          self.accept(drawable: drawable, target: now, presentationTarget: now, surface: lease)
+        } else {
+          // Drawable pool momentarily empty (e.g. off-display or mid-resize):
+          // clear awaitingDrawable so the next demand or retry can acquire one.
+          self.releaseDrawableDemand(for: lease)
+        }
+      }
+    }
   }
   private func enqueueReadyLocked(_ id: UUID) {
     guard readySet.insert(id).inserted else { return }
@@ -390,13 +368,13 @@ public final class TerminalRendering: @unchecked Sendable {
     }
   }
   private func drainReady() {
-    var displayLinks: [SurfaceDisplayLink] = []
+    var demands: [DrawableDemand] = []
     surfacesLock.lock()
     drainScheduled = false
-    displayLinks = armEligibleSurfacesLocked()
+    demands = armEligibleSurfacesLocked()
     let submission = nextSubmissionLocked()
     surfacesLock.unlock()
-    displayLinks.forEach { $0.requestFrame() }
+    requestDrawables(demands)
     submit(submission)
   }
   private func scheduleDrain() {
@@ -409,11 +387,11 @@ public final class TerminalRendering: @unchecked Sendable {
     surfacesLock.unlock()
     executor.async { [weak self] in self?.drainReady() }
   }
-  // Raster completion has no surface-local ownership.  It wakes the same
-  // fair scheduler that accepts display-link drawables; a newer snapshot will
-  // therefore present the resident glyph without a worker-side UI call.
+  // Raster completion has no surface-local ownership. It wakes the same fair
+  // scheduler that acquires drawables; a newer snapshot will therefore present
+  // the resident glyph without a worker-side UI call.
   func redisplayAfterGlyphReady() {
-    var displayLinks: [SurfaceDisplayLink] = []
+    var demands: [DrawableDemand] = []
     surfacesLock.lock()
     for id in surfaces.keys {
       guard var surface = surfaces[id],
@@ -426,23 +404,12 @@ public final class TerminalRendering: @unchecked Sendable {
       surface.generation &+= 1
       surfaces[id] = surface
     }
-    displayLinks = armEligibleSurfacesLocked()
+    demands = armEligibleSurfacesLocked()
     surfacesLock.unlock()
-    displayLinks.forEach { $0.requestFrame() }
-    if displayLinks.isEmpty { scheduleDrain() }
+    requestDrawables(demands)
+    if demands.isEmpty { scheduleDrain() }
   }
-  // The display-link callback can arrive on the main run loop. Keep it tiny:
-  // ownership validation and Metal encoding remain serialized on executor.
-  fileprivate func received(
-    drawable: CAMetalDrawable, target: CFTimeInterval, presentationTarget: CFTimeInterval,
-    surface lease: SurfaceLease
-  ) {
-    executor.async { [weak self, lease] in
-      self?.accept(
-        drawable: drawable, target: target, presentationTarget: presentationTarget, surface: lease)
-    }
-  }
-  fileprivate func releaseDrawableDemand(for lease: SurfaceLease) {
+  private func releaseDrawableDemand(for lease: SurfaceLease) {
     surfacesLock.lock()
     if var surface = surfaces[lease.id] {
       surface.awaitingDrawable = false
@@ -450,20 +417,17 @@ public final class TerminalRendering: @unchecked Sendable {
     }
     surfacesLock.unlock()
   }
-  fileprivate func accept(
+  private func accept(
     drawable: CAMetalDrawable, target: CFTimeInterval, presentationTarget: CFTimeInterval,
     surface lease: SurfaceLease
   ) {
-    var displayLinks: [SurfaceDisplayLink] = []
+    var demands: [DrawableDemand] = []
     var submission: Submission?
     surfacesLock.lock()
     guard var surface = surfaces[lease.id] else {
       surfacesLock.unlock()
       return
     }
-    // Pausing a display link does not cancel a callback already enqueued by
-    // Core Animation. Only the callback matching our outstanding demand may
-    // retain a drawable; all late/duplicate updates are released immediately.
     guard surface.awaitingDrawable, !surface.rendering, surface.pendingDrawable == nil,
       surface.latest != nil
     else {
@@ -478,15 +442,15 @@ public final class TerminalRendering: @unchecked Sendable {
     surface.pendingDrawable = drawable
     enqueueReadyLocked(lease.id)
     surfaces[lease.id] = surface
-    displayLinks = armEligibleSurfacesLocked()
+    demands = armEligibleSurfacesLocked()
     submission = nextSubmissionLocked()
     surfacesLock.unlock()
-    displayLinks.forEach { $0.requestFrame() }
+    requestDrawables(demands)
     submit(submission)
   }
   /// A failed frame quiesces the surface until the view asks again. A frame
-  /// dropped for a stale drawable leaves the request pending, so the display
-  /// link supplies a drawable of the current size and the frame is retried.
+  /// dropped for a stale drawable leaves the request pending so the next
+  /// drawable of the current size retries it.
   private func finishedWithoutSubmission(surface lease: SurfaceLease, generation: UInt64, failed: Bool) {
     surfacesLock.lock()
     if var surface = surfaces[lease.id] {
@@ -496,10 +460,10 @@ public final class TerminalRendering: @unchecked Sendable {
       surfaces[lease.id] = surface
     }
     gpuBusy = false
-    let displayLinks = armEligibleSurfacesLocked()
+    let demands = armEligibleSurfacesLocked()
     let submission = nextSubmissionLocked()
     surfacesLock.unlock()
-    displayLinks.forEach { $0.requestFrame() }
+    requestDrawables(demands)
     submit(submission)
   }
   private func completed(
@@ -523,10 +487,10 @@ public final class TerminalRendering: @unchecked Sendable {
       surfaces[lease.id] = surface
     }
     gpuBusy = false
-    let displayLinks = armEligibleSurfacesLocked()
+    let demands = armEligibleSurfacesLocked()
     let submission = nextSubmissionLocked()
     surfacesLock.unlock()
-    displayLinks.forEach { $0.requestFrame() }
+    requestDrawables(demands)
     submit(submission)
   }
   struct PrewarmKey: Hashable { let cellWidth: Int; let cellHeight: Int; let fontSize: CGFloat; let family: String? }
