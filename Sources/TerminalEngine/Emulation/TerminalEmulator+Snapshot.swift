@@ -203,7 +203,7 @@ extension TerminalEmulator {
             rows.append(cached)
           } else {
             let updated = RowSnapshot(cells: cached.cells, soft_wrapped: row.softWrapped,
-                                      id: row.id, revision: row.revision)
+                                      id: row.id, revision: row.revision, hasBlinkingText: cached.hasBlinkingText)
             rowSnapshotCache.rows[key] = updated
             rows.append(updated)
           }
@@ -250,6 +250,7 @@ extension TerminalEmulator {
         columns: columns, rows: selected.rows.map { .init(id: $0.id, revision: $0.revision, softWrapped: $0.softWrapped) }),
       selection: selection.snapshot(screen: selectionScreen, rows: selected.rows),
       search_matches: highlights.others)
+    snapshot.paletteRevision = palette.revision &+ 1
     if rows.count > selected.rows.count {
       let guardRows = Array(rows.dropFirst(selected.rows.count))
       let expandedHighlights = visibleSearchHighlights(in: presentationRows, offset: selected.offset)

@@ -92,15 +92,25 @@ package struct RowSnapshot: Decodable, Equatable {
   // Zero means legacy metadata without a usable owner identity.
   package var id: UInt64 = 0
   package var revision: UInt64 = 0
+  package let hasBlinkingText: Bool
+  package init(cells: [CellSnapshot], soft_wrapped: Bool, id: UInt64 = 0, revision: UInt64 = 0, hasBlinkingText: Bool? = nil) {
+    self.cells = cells
+    self.soft_wrapped = soft_wrapped
+    self.id = id
+    self.revision = revision
+    self.hasBlinkingText = hasBlinkingText ?? cells.contains { $0.style.blink && !$0.style.conceal && !$0.text.isEmpty }
+  }
 }
 extension RowSnapshot {
   package enum CodingKeys: String, CodingKey { case cells, soft_wrapped, id, revision }
   package init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
-    cells = try values.decode([CellSnapshot].self, forKey: .cells)
+    let decodedCells = try values.decode([CellSnapshot].self, forKey: .cells)
+    cells = decodedCells
     soft_wrapped = try values.decode(Bool.self, forKey: .soft_wrapped)
     id = try values.decodeIfPresent(UInt64.self, forKey: .id) ?? 0
     revision = try values.decodeIfPresent(UInt64.self, forKey: .revision) ?? 0
+    hasBlinkingText = decodedCells.contains { $0.style.blink && !$0.style.conceal && !$0.text.isEmpty }
   }
 }
 
@@ -290,6 +300,9 @@ package struct TerminalSnapshot: Decodable {
   package let palette: [[Int]]
   package let default_fg: [Int]
   package let default_bg: [Int]
+  /// Non-zero when produced by `TerminalEmulator`; lets the renderer validate
+  /// palette identity in O(1) without comparing all 256 RGB entries per frame.
+  package var paletteRevision: UInt64 = 0
   package var cursor_color: UInt32? = nil
   package var selectionPresentation: TerminalSelectionPresentation? = nil
   package var selection: TerminalSelectionSnapshot = .none

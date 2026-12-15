@@ -161,11 +161,20 @@ public final class TerminalRendering: @unchecked Sendable {
   var boldFontIdentity: String
   var italicFontIdentity: String
   var boldItalicFontIdentity: String
+  private static let nonBaseCharacters = CharacterSet.nonBaseCharacters
   private struct PaletteCacheKey: Equatable {
+    let revision: UInt64
     let palette: [[Int]]
     let defaultFg: [Int]
     let defaultBg: [Int]
     let reverseVideo: Bool
+    static func == (lhs: Self, rhs: Self) -> Bool {
+      guard lhs.reverseVideo == rhs.reverseVideo else { return false }
+      if lhs.revision != 0 && rhs.revision != 0 {
+        return lhs.revision == rhs.revision
+      }
+      return lhs.palette == rhs.palette && lhs.defaultFg == rhs.defaultFg && lhs.defaultBg == rhs.defaultBg
+    }
   }
   private struct RowCacheContextKey: Equatable {
     let inset: Int
@@ -576,6 +585,7 @@ public final class TerminalRendering: @unchecked Sendable {
     let otherSearchRows: [Int: [SearchHighlight]] = snap.search_matches.isEmpty
       ? [:] : Dictionary(grouping: snap.search_matches, by: { $0.row })
     let paletteKey = PaletteCacheKey(
+      revision: snap.paletteRevision,
       palette: snap.palette, defaultFg: snap.default_fg, defaultBg: snap.default_bg,
       reverseVideo: snap.modes.reverse_video)
     let palette: CellPalette
@@ -593,7 +603,7 @@ public final class TerminalRendering: @unchecked Sendable {
     let chromeBackgroundLinear = TerminalTheme.linear(chrome.background)
     let selectionBackgroundLinear = TerminalTheme.linear(request.colors.selectionBackground)
     let selectionForegroundLinear = TerminalTheme.linear(request.colors.selectionForeground)
-    let nonBaseCharacters = CharacterSet.nonBaseCharacters
+    let nonBaseCharacters = Self.nonBaseCharacters
     var buildingOverlay = false
     var recordingRowCache = false
     var currentRowY: Float = 0

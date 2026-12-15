@@ -333,11 +333,11 @@ enum CompareInteractive {
     var samples: [Double] = []
     var expectMagenta = true
     var expectedToggleCount = 0
-    for _ in 0..<20 {
+    for _ in 0..<50 {
       // Only measure when the screen is currently in the opposite state so
       // we never record a stale frame as a false flip.
       guard observer.isMagentaCurrentlyShown() != expectMagenta else {
-        usleep(60_000)
+        usleep(45_000)
         continue
       }
       let posted = Clock.now
@@ -350,7 +350,7 @@ enum CompareInteractive {
         samples.append(Clock.milliseconds(from: posted, to: shown))
         expectMagenta.toggle()
       }
-      usleep(60_000)
+      usleep(45_000)
     }
     CompareInputLatency.post(character: "q", to: proc.pid)
     _ = proc.wait(seconds: 2)

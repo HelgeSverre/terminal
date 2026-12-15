@@ -50,6 +50,6 @@ final class BlinkWake {
 extension TerminalSnapshot {
   /// Whether any visible cell asks to blink.
   var hasBlinkingText: Bool {
-    rows.contains { $0.cells.contains { $0.style.blink && !$0.style.conceal && !$0.text.isEmpty } }
+    rows.contains { $0.hasBlinkingText }
   }
 }
