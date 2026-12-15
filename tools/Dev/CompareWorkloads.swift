@@ -1,48 +1,143 @@
 import Darwin
 import Foundation
 
-/// Compares real-world workloads across dist/Terminal.app, Ghostty and Kitty:
+/// Shared terminal-launching definitions for multi-terminal benchmarks
+/// (Terminal, Ghostty, Kitty, Alacritty, WezTerm, iTerm2).
+enum BenchTarget {
+  static let allOrder = ["terminal", "ghostty", "kitty", "alacritty", "wezterm", "iterm2"]
+
+  struct Target {
+    let name: String
+    let bundle: String
+    let binary: String
+    let sharesInstance: Bool
+    var sourceExecutable: String { bundle + "/Contents/MacOS/" + binary }
+  }
+
+  static let targets: [Target] = [
+    Target(name: "terminal", bundle: Repository.path("dist/Terminal.app"), binary: "Terminal", sharesInstance: false),
+    Target(name: "ghostty", bundle: "/Applications/Ghostty.app", binary: "ghostty", sharesInstance: false),
+    Target(name: "kitty", bundle: "/Applications/kitty.app", binary: "kitty", sharesInstance: false),
+    Target(name: "alacritty", bundle: "/Applications/Alacritty.app", binary: "alacritty", sharesInstance: false),
+    Target(name: "wezterm", bundle: "/Applications/WezTerm.app", binary: "wezterm-gui", sharesInstance: false),
+    Target(name: "iterm2", bundle: "/Applications/iTerm.app", binary: "iTerm2", sharesInstance: true),
+  ]
+
+  struct PreparedConfigs {
+    let ghostty: String
+    let alacritty: String
+    let wezterm: String
+  }
+
+  static func writeConfigs(into directory: String, columns: Int, rows: Int, historyLines: Int) throws -> PreparedConfigs {
+    let ghosttyPath = directory + "/ghostty.conf"
+    try """
+      config-default-files = false
+      font-family = Obel Mono
+      font-size = 13
+      cursor-style-blink = false
+      background-opacity = 1
+      window-width = \(columns)
+      window-height = \(rows)
+      window-padding-x = 0
+      window-padding-y = 8
+      scrollback-limit-lines = \(historyLines)
+      scrollback-limit-bytes = 268435456
+      shell-integration = none
+      confirm-close-surface = false
+      quit-after-last-window-closed = true
+      window-save-state = never
+
+      """.write(toFile: ghosttyPath, atomically: true, encoding: .utf8)
+
+    let alacrittyPath = directory + "/alacritty.toml"
+    try """
+      [window]
+      dimensions = { columns = \(columns), lines = \(rows) }
+      [scrolling]
+      history = \(historyLines)
+      [font]
+      size = 13.0
+      normal = { family = "Obel Mono" }
+
+      """.write(toFile: alacrittyPath, atomically: true, encoding: .utf8)
+
+    let weztermPath = directory + "/wezterm.lua"
+    try """
+      local wezterm = require 'wezterm'
+      return {
+        initial_cols = \(columns),
+        initial_rows = \(rows),
+        scrollback_lines = \(historyLines),
+        font_size = 13.0,
+        window_close_confirmation = 'NeverPrompt',
+        audible_bell = 'Disabled',
+      }
+
+      """.write(toFile: weztermPath, atomically: true, encoding: .utf8)
+
+    return PreparedConfigs(ghostty: ghosttyPath, alacritty: alacrittyPath, wezterm: weztermPath)
+  }
+
+  static func kittySettings(columns: Int, rows: Int, historyLines: Int) -> [(String, String)] {
+    [
+      ("font_family", "Obel Mono"), ("font_size", "13"),
+      ("initial_window_width", "\(columns)c"), ("initial_window_height", "\(rows)c"),
+      ("remember_window_size", "no"), ("cursor_blink_interval", "0"),
+      ("scrollback_lines", "\(historyLines)"), ("background_opacity", "1"),
+      ("shell_integration", "disabled"), ("window_padding_width", "0"),
+      ("macos_quit_when_last_window_closed", "yes"), ("confirm_os_window_close", "0"),
+    ]
+  }
+
+  static func launchSpec(
+    _ name: String, executable: String, configs: PreparedConfigs,
+    columns: Int, rows: Int, historyLines: Int,
+    driver: [String], scratchDir: String
+  ) throws -> (command: [String], environment: [String: String?]) {
+    switch name {
+    case "terminal":
+      return ([executable, "--columns", "\(columns)", "--rows", "\(rows)", "--font-size", "13",
+               "--history-limit", "\(historyLines)", "--exit-after-command", "--execute"] + driver, [:])
+    case "ghostty":
+      return ([executable, "--config-default-files=false", "--config-file=\(configs.ghostty)", "-e"] + driver, [:])
+    case "kitty":
+      let cmd = [executable, "--config", "NONE", "--session", "none"]
+        + kittySettings(columns: columns, rows: rows, historyLines: historyLines).flatMap { ["--override", "\($0)=\($1)"] }
+        + driver
+      return (cmd, [:])
+    case "alacritty":
+      return ([executable, "--config-file", configs.alacritty, "-e"] + driver, [:])
+    case "wezterm":
+      return ([executable, "--config-file", configs.wezterm, "start", "--always-new-process", "--"] + driver, [:])
+    case "iterm2":
+      let zdotdir = scratchDir + "/zdotdir-\(UUID().uuidString)"
+      try FileManager.default.createDirectory(atPath: zdotdir, withIntermediateDirectories: true)
+      let quoted = driver.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
+      try "exec \(quoted)\n".write(toFile: zdotdir + "/.zshrc", atomically: true, encoding: .utf8)
+      return ([executable, "-RunJobsInServers", "NO", "-PromptOnQuit", "NO",
+               "-OnlyWhenMoreTabs", "NO", "-NSQuitAlwaysKeepsWindows", "NO"],
+              ["ZDOTDIR": zdotdir, "SHELL": "/bin/zsh"])
+    default:
+      throw Failure("Unknown terminal \(name)")
+    }
+  }
+}
+
+/// Compares real-world workloads across Terminal, Ghostty, Kitty, Alacritty, WezTerm and iTerm2:
 /// 1. Primary-screen scrollback flood (history retention & eviction)
 /// 2. 60 Hz incremental TUI load on a large 160x48 grid (CPU % & footprint)
 /// 3. Memory at scale: idle -> 50k colored/Unicode lines -> post-clear (\033[3J)
 enum CompareWorkloads {
   static let command = Command(
     name: "compare-workloads", usage: "NEW_REPORT_DIRECTORY",
-    summary: "Compare primary-screen scrollback flood, 60 Hz TUI CPU, and 50k-line memory across Terminal, Ghostty and Kitty.",
+    summary: "Compare primary-screen scrollback flood, 60 Hz TUI CPU, and 50k-line memory across installed terminals.",
     run: run)
 
   static let columns = 160
   static let rows = 48
   static let historyLines = 50_000
   static let driverSource = Repository.path("Benchmarks/TerminalBench/workload-bench.c")
-
-  static let ghosttyConfig = """
-    config-default-files = false
-    font-family = Obel Mono
-    font-size = 13
-    cursor-style-blink = false
-    background-opacity = 1
-    window-width = \(columns)
-    window-height = \(rows)
-    window-padding-x = 0
-    window-padding-y = 8
-    scrollback-limit-lines = \(historyLines)
-    scrollback-limit-bytes = 268435456
-    shell-integration = none
-    confirm-close-surface = false
-    quit-after-last-window-closed = true
-    window-save-state = never
-
-    """
-
-  static let kittySettings = [
-    ("font_family", "Obel Mono"), ("font_size", "13"),
-    ("initial_window_width", "\(columns)c"), ("initial_window_height", "\(rows)c"),
-    ("remember_window_size", "no"), ("cursor_blink_interval", "0"),
-    ("scrollback_lines", "\(historyLines)"), ("background_opacity", "1"),
-    ("shell_integration", "disabled"), ("window_padding_width", "0"),
-    ("macos_quit_when_last_window_closed", "yes"), ("confirm_os_window_close", "0"),
-  ]
 
   struct ProcessSample {
     let cpuSeconds: Double
@@ -57,7 +152,6 @@ enum CompareWorkloads {
     let parts = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
       .split(whereSeparator: { $0.isWhitespace })
     guard parts.count >= 2, let rssKiB = Double(parts[0]) else { return nil }
-    // `ps -o time=` format is MM:SS.cc or HH:MM:SS.cc
     let timeParts = parts[1].split(separator: ":")
     var seconds = 0.0
     if timeParts.count == 2, let m = Double(timeParts[0]), let s = Double(timeParts[1]) {
@@ -83,27 +177,36 @@ enum CompareWorkloads {
     let compile = try runCommand(["xcrun", "clang", "-Wall", "-Wextra", "-Werror", "-O2", driverSource, "-o", driver])
     guard compile.succeeded else { throw Failure("Cannot compile workload-bench.c: \(compile.output)") }
 
-    let configPath = output + "/ghostty.conf"
-    try ghosttyConfig.write(toFile: configPath, atomically: true, encoding: .utf8)
-
-    let bundles: [(String, String, String)] = [
-      ("terminal", Repository.path("dist/Terminal.app"), "Terminal"),
-      ("ghostty", "/Applications/Ghostty.app", "ghostty"),
-      ("kitty", "/Applications/kitty.app", "kitty"),
-    ]
+    let configs = try BenchTarget.writeConfigs(into: output, columns: columns, rows: rows, historyLines: historyLines)
     var records: [String: [String: Any]] = [:]
+    var skipped: [String: String] = [:]
+
     try withTemporaryDirectory("terminal-workloads-") { temp in
-      for (name, bundle, binary) in bundles {
-        let srcExe = bundle + "/Contents/MacOS/" + binary
-        guard FileManager.default.isExecutableFile(atPath: srcExe) else {
-          print("Skipping \(name): missing \(srcExe)")
+      for target in BenchTarget.targets {
+        guard FileManager.default.isExecutableFile(atPath: target.sourceExecutable) else {
+          skipped[target.name] = "not installed"
           continue
         }
-        let copy = temp + "/\(name).app"
-        let ditto = try runCommand(["ditto", bundle, copy])
-        guard ditto.succeeded else { throw Failure("ditto failed for \(name)") }
-        let exe = copy + "/Contents/MacOS/" + binary
-        records[name] = try measure(name, executable: exe, driver: driver, ghosttyConfig: configPath, output: output)
+        if target.sharesInstance, isRunning(executable: target.sourceExecutable) {
+          skipped[target.name] = "already running; left alone"
+          continue
+        }
+        let exe: String
+        if target.sharesInstance {
+          exe = target.sourceExecutable
+        } else {
+          let copy = temp + "/\(target.name).app"
+          let ditto = try runCommand(["ditto", target.bundle, copy])
+          guard ditto.succeeded else { throw Failure("ditto failed for \(target.name)") }
+          exe = copy + "/Contents/MacOS/" + target.binary
+        }
+        do {
+          records[target.name] = try measure(
+            target.name, executable: exe, driver: driver, configs: configs, output: output,
+            scratchDir: temp, selfExits: !target.sharesInstance)
+        } catch let failure as Failure {
+          skipped[target.name] = failure.message
+        }
       }
     }
 
@@ -111,12 +214,13 @@ enum CompareWorkloads {
       "geometry": [columns, rows],
       "history_lines": historyLines,
       "apps": records,
+      "skipped": skipped,
     ]
     try JSONValue(sortingKeysOf: report).write(to: summaryPath)
 
     print("\nReal-world workloads (\(columns)x\(rows), \(historyLines) lines scrollback):")
     print("App         Scrollback(MiB/s)  60Hz TUI CPU%  Idle(MiB)  50k(MiB)  Clear(MiB)")
-    for name in ["terminal", "ghostty", "kitty"] {
+    for name in BenchTarget.allOrder {
       guard let r = records[name] else { continue }
       let flood = r["scrollback_flood_p50_mib_per_s"] as? Double ?? 0
       let tuiCPU = r["tui_60hz_cpu_percent"] as? Double ?? 0
@@ -126,27 +230,14 @@ enum CompareWorkloads {
       print(String(format: "%-11s %17.1f  %13.1f  %9.1f  %8.1f  %10.1f",
                    (name as NSString).utf8String!, flood, tuiCPU, idle, filled, cleared))
     }
-  }
-
-  private static func launchCommand(
-    _ name: String, executable: String, ghosttyConfig: String, driver: [String]
-  ) throws -> [String] {
-    switch name {
-    case "terminal":
-      return [executable, "--columns", "\(columns)", "--rows", "\(rows)", "--font-size", "13",
-              "--history-limit", "\(historyLines)", "--exit-after-command", "--execute"] + driver
-    case "ghostty":
-      return [executable, "--config-default-files=false", "--config-file=\(ghosttyConfig)", "-e"] + driver
-    case "kitty":
-      return [executable, "--config", "NONE", "--session", "none"]
-        + kittySettings.flatMap { ["--override", "\($0)=\($1)"] } + driver
-    default:
-      throw Failure("Unknown terminal \(name)")
+    if !skipped.isEmpty {
+      print("Skipped: " + skipped.sorted(by: { $0.key < $1.key }).map { "\($0.key) (\($0.value))" }.joined(separator: ", "))
     }
   }
 
   private static func measure(
-    _ name: String, executable: String, driver: String, ghosttyConfig: String, output: String
+    _ name: String, executable: String, driver: String, configs: BenchTarget.PreparedConfigs,
+    output: String, scratchDir: String, selfExits: Bool
   ) throws -> [String: Any] {
     let reportPath = output + "/\(name).json"
     let markersPath = output + "/\(name).markers"
@@ -154,10 +245,13 @@ enum CompareWorkloads {
     let driverArgs = [driver, "--output", reportPath, "--markers", markersPath, "--terminal", name,
                       "--flood-bytes", String(32 * 1024 * 1024), "--flood-runs", "5",
                       "--tui-seconds", "6", "--memory-lines", String(historyLines)]
-    let cmd = try launchCommand(name, executable: executable, ghosttyConfig: ghosttyConfig, driver: driverArgs)
+    let spec = try BenchTarget.launchSpec(
+      name, executable: executable, configs: configs,
+      columns: columns, rows: rows, historyLines: historyLines,
+      driver: driverArgs, scratchDir: scratchDir)
     print("Measuring workloads: \(name)...")
     fflush(stdout)
-    let process = try ProcessTree(cmd, output: .log(output + "/\(name).log"))
+    let process = try ProcessTree(spec.command, environment: spec.environment, output: .log(output + "/\(name).log"))
     defer { _ = process.cleanup() }
 
     var sampled: [String: ProcessSample] = [:]
@@ -172,10 +266,18 @@ enum CompareWorkloads {
           }
         }
       }
+      if !selfExits && sampled["tui_end"] != nil && FileManager.default.fileExists(atPath: reportPath) {
+        break
+      }
       exitResult = process.wait(seconds: 0.025)
     }
-    guard let exit = exitResult ?? process.wait(seconds: 10), exit.succeeded else {
-      throw Failure("\(name) did not complete cleanly")
+    if selfExits {
+      guard let exit = exitResult ?? process.wait(seconds: 10), exit.succeeded else {
+        throw Failure("\(name) did not complete cleanly")
+      }
+    }
+    guard FileManager.default.fileExists(atPath: reportPath) else {
+      throw Failure("\(name) did not produce a report")
     }
     var data = try readJSONObject(reportPath)
     if let idle = sampled["memory_idle"] { data["memory_idle_rss_mib"] = idle.rssMiB }

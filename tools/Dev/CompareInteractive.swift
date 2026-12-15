@@ -3,14 +3,15 @@ import CoreMedia
 import Foundation
 @preconcurrency import ScreenCaptureKit
 
-/// Compares interactive user-perceived responsiveness across Terminal, Ghostty and Kitty:
+/// Compares interactive user-perceived responsiveness across installed terminals
+/// (Terminal, Ghostty, Kitty, Alacritty, WezTerm, iTerm2):
 /// 1. Key-to-photon latency (CGEvent key press -> ScreenCaptureKit frame showing pixel flip)
 /// 2. 120 Hz scrollback smoothness (50k lines smooth wheel scroll -> distinct FPS & p95 frame delta)
 /// 3. Resize reflow with 50k wrapped lines (AX window width resize -> SIGWINCH + DSR barrier)
 enum CompareInteractive {
   static let command = Command(
     name: "compare-interactive", usage: "NEW_REPORT_DIRECTORY",
-    summary: "Compare key-to-photon latency, 120 Hz scrollback smoothness, and 50k-line resize reflow across Terminal, Ghostty and Kitty.",
+    summary: "Compare key-to-photon latency, 120 Hz scrollback smoothness, and 50k-line resize reflow across installed terminals.",
     run: run)
 
   static let driverSource = Repository.path("Benchmarks/TerminalBench/interactive-bench.c")
@@ -24,12 +25,14 @@ enum CompareInteractive {
     private let lock = NSLock()
     private var region: (x: Int, y: Int, width: Int, height: Int)
     private var lastHash: UInt64 = 0
-    private var lastFrameAt: UInt64 = 0
     private var hasLast = false
 
-    // Key-to-photon state
+    // Key-to-photon state: only accepts a flip after `armedAt` and after
+    // observing the expected magenta state transition.
     private var waitingMagenta: Bool? = nil
+    private var armedAt: UInt64 = 0
     private var flippedAt: UInt64? = nil
+    private var lastMagentaShown = false
 
     // Scroll smoothness state
     private var recordingScroll = false
@@ -73,9 +76,15 @@ enum CompareInteractive {
       stream = nil
     }
 
-    func armKeyFlip(expectMagenta: Bool) {
+    func isMagentaCurrentlyShown() -> Bool {
+      lock.lock(); defer { lock.unlock() }
+      return lastMagentaShown
+    }
+
+    func armKeyFlip(expectMagenta: Bool, at timestamp: UInt64) {
       lock.lock()
       waitingMagenta = expectMagenta
+      armedAt = timestamp
       flippedAt = nil
       lock.unlock()
     }
@@ -111,18 +120,18 @@ enum CompareInteractive {
 
       lock.lock()
       let wantMagenta = waitingMagenta
+      let armTime = armedAt
       let doScroll = recordingScroll
       let reg = region
       lock.unlock()
 
-      guard wantMagenta != nil || doScroll else { return }
       let x0 = min(pw - 1, max(0, reg.x))
       let y0 = min(ph - 1, max(0, reg.y))
       let x1 = min(pw, x0 + reg.width)
       let y1 = min(ph, y0 + reg.height)
       guard x1 > x0, y1 > y0 else { return }
 
-      if let expect = wantMagenta {
+      if !doScroll {
         var magenta = 0
         var y = y0
         while y < y1 {
@@ -130,18 +139,20 @@ enum CompareInteractive {
           var x = x0
           while x < x1 {
             let p = row + x * 4
-            // BGRA: pure magenta has B>200, G<60, R>200
-            if p[0] > 200 && p[1] < 60 && p[2] > 200 { magenta += 1 }
+            // BGRA: magenta #FF00FF across sRGB / Display P3
+            if p[0] > 180 && p[1] < 80 && p[2] > 180 { magenta += 1 }
             x += 2
           }
           y += 2
         }
         let isShown = magenta >= 80
-        if isShown == expect {
-          lock.lock()
-          if flippedAt == nil { flippedAt = shown; waitingMagenta = nil }
-          lock.unlock()
+        lock.lock()
+        lastMagentaShown = isShown
+        if let expect = wantMagenta, shown >= armTime, isShown == expect, flippedAt == nil {
+          flippedAt = shown
+          waitingMagenta = nil
         }
+        lock.unlock()
       }
 
       if doScroll {
@@ -162,7 +173,6 @@ enum CompareInteractive {
         if !hasLast || hash != lastHash {
           hasLast = true
           lastHash = hash
-          lastFrameAt = shown
           scrollFrameTimes.append(shown)
         }
         lock.unlock()
@@ -189,39 +199,65 @@ enum CompareInteractive {
     let compile = try runCommand(["xcrun", "clang", "-Wall", "-Wextra", "-Werror", "-O2", driverSource, "-o", driver])
     guard compile.succeeded else { throw Failure("Cannot compile interactive-bench.c: \(compile.output)") }
 
-    let configPath = output + "/ghostty.conf"
-    try CompareWorkloads.ghosttyConfig.write(toFile: configPath, atomically: true, encoding: .utf8)
-
-    let bundles: [(String, String, String)] = [
-      ("terminal", Repository.path("dist/Terminal.app"), "Terminal"),
-      ("ghostty", "/Applications/Ghostty.app", "ghostty"),
-      ("kitty", "/Applications/kitty.app", "kitty"),
-    ]
+    let configs = try BenchTarget.writeConfigs(into: output, columns: 120, rows: 36, historyLines: 50_000)
     var records: [String: [String: Any]] = [:]
+    var skipped: [String: String] = [:]
+
     try withTemporaryDirectory("terminal-interactive-") { temp in
-      for (name, bundle, binary) in bundles {
-        let srcExe = bundle + "/Contents/MacOS/" + binary
-        guard FileManager.default.isExecutableFile(atPath: srcExe) else { continue }
-        let copy = temp + "/\(name).app"
-        guard try runCommand(["ditto", bundle, copy]).succeeded else { throw Failure("ditto failed for \(name)") }
-        let exe = copy + "/Contents/MacOS/" + binary
-        print("Measuring interactive responsiveness: \(name)...")
+      for target in BenchTarget.targets {
+        guard FileManager.default.isExecutableFile(atPath: target.sourceExecutable) else {
+          skipped[target.name] = "not installed"
+          continue
+        }
+        if target.sharesInstance, isRunning(executable: target.sourceExecutable) {
+          skipped[target.name] = "already running; left alone"
+          continue
+        }
+        let exe: String
+        if target.sharesInstance {
+          exe = target.sourceExecutable
+        } else {
+          let copy = temp + "/\(target.name).app"
+          guard try runCommand(["ditto", target.bundle, copy]).succeeded else {
+            throw Failure("ditto failed for \(target.name)")
+          }
+          exe = copy + "/Contents/MacOS/" + target.binary
+        }
+        print("Measuring interactive responsiveness: \(target.name)...")
         fflush(stdout)
         var rec: [String: Any] = [:]
-        rec["key_to_photon"] = try measureKeyToPhoton(name, executable: exe, driver: driver, ghosttyConfig: configPath, displays: displays, output: output)
-        usleep(500_000)
-        rec["scroll_smoothness"] = try measureScrollSmoothness(name, executable: exe, driver: driver, ghosttyConfig: configPath, displays: displays, output: output)
-        usleep(500_000)
-        rec["resize_reflow"] = try measureResizeReflow(name, executable: exe, driver: driver, ghosttyConfig: configPath, output: output)
-        records[name] = rec
-        usleep(500_000)
+        do {
+          rec["key_to_photon"] = try measureKeyToPhoton(
+            target.name, executable: exe, driver: driver, configs: configs,
+            displays: displays, output: output, scratchDir: temp)
+        } catch let failure as Failure {
+          rec["key_to_photon"] = ["error": failure.message]
+        }
+        usleep(400_000)
+        do {
+          rec["scroll_smoothness"] = try measureScrollSmoothness(
+            target.name, executable: exe, driver: driver, configs: configs,
+            displays: displays, output: output, scratchDir: temp)
+        } catch let failure as Failure {
+          rec["scroll_smoothness"] = ["error": failure.message]
+        }
+        usleep(400_000)
+        do {
+          rec["resize_reflow"] = try measureResizeReflow(
+            target.name, executable: exe, driver: driver, configs: configs,
+            output: output, scratchDir: temp)
+        } catch let failure as Failure {
+          rec["resize_reflow"] = ["error": failure.message]
+        }
+        records[target.name] = rec
+        usleep(400_000)
       }
     }
 
-    try JSONValue(sortingKeysOf: ["apps": records]).write(to: summaryPath)
+    try JSONValue(sortingKeysOf: ["apps": records, "skipped": skipped]).write(to: summaryPath)
     print("\nInteractive responsiveness:")
     print("App         Key->Photon p50/p95(ms)  Scroll FPS / p95(ms)  Reflow 50k p50/p95(ms)")
-    for name in ["terminal", "ghostty", "kitty"] {
+    for name in BenchTarget.allOrder {
       guard let r = records[name] else { continue }
       let kp = r["key_to_photon"] as? [String: Any] ?? [:]
       let sc = r["scroll_smoothness"] as? [String: Any] ?? [:]
@@ -232,20 +268,8 @@ enum CompareInteractive {
                    sc["effective_fps"] as? Double ?? 0, sc["p95_delta_ms"] as? Double ?? 0,
                    rf["p50_ms"] as? Double ?? 0, rf["p95_ms"] as? Double ?? 0))
     }
-  }
-
-  private static func launch(_ name: String, executable: String, ghosttyConfig: String, driver: [String]) throws -> [String] {
-    switch name {
-    case "terminal":
-      return [executable, "--columns", "120", "--rows", "36", "--font-size", "13",
-              "--history-limit", "50000", "--exit-after-command", "--execute"] + driver
-    case "ghostty":
-      return [executable, "--config-default-files=false", "--config-file=\(ghosttyConfig)", "-e"] + driver
-    case "kitty":
-      return [executable, "--config", "NONE", "--session", "none"]
-        + CompareWorkloads.kittySettings.flatMap { ["--override", "\($0)=\($1)"] } + driver
-    default:
-      throw Failure("Unknown terminal \(name)")
+    if !skipped.isEmpty {
+      print("Skipped: " + skipped.sorted(by: { $0.key < $1.key }).map { "\($0.key) (\($0.value))" }.joined(separator: ", "))
     }
   }
 
@@ -287,13 +311,15 @@ enum CompareInteractive {
   }
 
   private static func measureKeyToPhoton(
-    _ name: String, executable: String, driver: String, ghosttyConfig: String, displays: [SCDisplay], output: String
+    _ name: String, executable: String, driver: String, configs: BenchTarget.PreparedConfigs,
+    displays: [SCDisplay], output: String, scratchDir: String
   ) throws -> [String: Any] {
     let markers = output + "/\(name)-key.markers"
     try? FileManager.default.removeItem(atPath: markers)
-    let cmd = try launch(name, executable: executable, ghosttyConfig: ghosttyConfig,
-                         driver: [driver, "--mode", "key_to_photon", "--markers", markers])
-    let proc = try ProcessTree(cmd, output: .log(output + "/\(name)-key.log"))
+    let spec = try BenchTarget.launchSpec(
+      name, executable: executable, configs: configs, columns: 120, rows: 36, historyLines: 50_000,
+      driver: [driver, "--mode", "key_to_photon", "--markers", markers], scratchDir: scratchDir)
+    let proc = try ProcessTree(spec.command, environment: spec.environment, output: .log(output + "/\(name)-key.log"))
     defer { _ = proc.cleanup() }
     guard waitForMarker("ready", count: 1, in: markers) != nil else { throw Failure("\(name) key_to_photon not ready") }
     guard let (rect, display) = activateAndFindWindow(pid: proc.pid, displays: displays) else {
@@ -302,39 +328,50 @@ enum CompareInteractive {
     let observer = WindowFrameObserver(display: display, windowFrame: rect)
     try observer.start()
     defer { observer.stop() }
-    usleep(300_000)
+    usleep(350_000)
 
     var samples: [Double] = []
     var expectMagenta = true
+    var expectedToggleCount = 0
     for _ in 0..<20 {
-      observer.armKeyFlip(expectMagenta: expectMagenta)
+      // Only measure when the screen is currently in the opposite state so
+      // we never record a stale frame as a false flip.
+      guard observer.isMagentaCurrentlyShown() != expectMagenta else {
+        usleep(60_000)
+        continue
+      }
       let posted = Clock.now
+      observer.armKeyFlip(expectMagenta: expectMagenta, at: posted)
       CompareInputLatency.post(character: "a", to: proc.pid)
       let limit = posted + 500_000_000
       while observer.keyFlippedAt() == nil && Clock.now < limit { usleep(1_000) }
+      expectedToggleCount += 1
       if let shown = observer.keyFlippedAt() {
         samples.append(Clock.milliseconds(from: posted, to: shown))
+        expectMagenta.toggle()
       }
-      expectMagenta.toggle()
       usleep(60_000)
     }
     CompareInputLatency.post(character: "q", to: proc.pid)
-    _ = proc.wait(seconds: 3)
+    _ = proc.wait(seconds: 2)
     return [
       "samples": samples.count,
+      "attempts": expectedToggleCount,
       "p50_ms": CompareInputLatency.percentile(samples, 0.5) ?? 0,
       "p95_ms": CompareInputLatency.percentile(samples, 0.95) ?? 0,
     ]
   }
 
   private static func measureScrollSmoothness(
-    _ name: String, executable: String, driver: String, ghosttyConfig: String, displays: [SCDisplay], output: String
+    _ name: String, executable: String, driver: String, configs: BenchTarget.PreparedConfigs,
+    displays: [SCDisplay], output: String, scratchDir: String
   ) throws -> [String: Any] {
     let markers = output + "/\(name)-scroll.markers"
     try? FileManager.default.removeItem(atPath: markers)
-    let cmd = try launch(name, executable: executable, ghosttyConfig: ghosttyConfig,
-                         driver: [driver, "--mode", "scroll_smooth", "--markers", markers, "--lines", "50000"])
-    let proc = try ProcessTree(cmd, output: .log(output + "/\(name)-scroll.log"))
+    let spec = try BenchTarget.launchSpec(
+      name, executable: executable, configs: configs, columns: 120, rows: 36, historyLines: 50_000,
+      driver: [driver, "--mode", "scroll_smooth", "--markers", markers, "--lines", "50000"], scratchDir: scratchDir)
+    let proc = try ProcessTree(spec.command, environment: spec.environment, output: .log(output + "/\(name)-scroll.log"))
     defer { _ = proc.cleanup() }
     guard waitForMarker("ready", count: 1, in: markers, timeoutSeconds: 30) != nil else {
       throw Failure("\(name) scroll_smooth not ready")
@@ -345,7 +382,6 @@ enum CompareInteractive {
     let observer = WindowFrameObserver(display: display, windowFrame: rect)
     try observer.start()
     defer { observer.stop() }
-    // Move pointer into the window center so wheel events hit it.
     let center = CGPoint(x: rect.midX, y: rect.midY)
     CGWarpMouseCursorPosition(center)
     usleep(200_000)
@@ -366,7 +402,7 @@ enum CompareInteractive {
     let frameTimes = observer.endScrollRecording()
     let cpu1 = CompareWorkloads.sampleProcess(proc.pid)
     CompareInputLatency.post(character: "q", to: proc.pid)
-    _ = proc.wait(seconds: 3)
+    _ = proc.wait(seconds: 2)
 
     var deltas: [Double] = []
     if frameTimes.count >= 2 {
@@ -387,13 +423,15 @@ enum CompareInteractive {
   }
 
   private static func measureResizeReflow(
-    _ name: String, executable: String, driver: String, ghosttyConfig: String, output: String
+    _ name: String, executable: String, driver: String, configs: BenchTarget.PreparedConfigs,
+    output: String, scratchDir: String
   ) throws -> [String: Any] {
     let markers = output + "/\(name)-reflow.markers"
     try? FileManager.default.removeItem(atPath: markers)
-    let cmd = try launch(name, executable: executable, ghosttyConfig: ghosttyConfig,
-                         driver: [driver, "--mode", "resize_reflow", "--markers", markers, "--lines", "50000"])
-    let proc = try ProcessTree(cmd, output: .log(output + "/\(name)-reflow.log"))
+    let spec = try BenchTarget.launchSpec(
+      name, executable: executable, configs: configs, columns: 120, rows: 36, historyLines: 50_000,
+      driver: [driver, "--mode", "resize_reflow", "--markers", markers, "--lines", "50000"], scratchDir: scratchDir)
+    let proc = try ProcessTree(spec.command, environment: spec.environment, output: .log(output + "/\(name)-reflow.log"))
     defer { _ = proc.cleanup() }
     guard waitForMarker("ready", count: 1, in: markers, timeoutSeconds: 30) != nil else {
       throw Failure("\(name) resize_reflow not ready")
@@ -426,7 +464,7 @@ enum CompareInteractive {
       usleep(250_000)
     }
     CompareInputLatency.post(character: "q", to: proc.pid)
-    _ = proc.wait(seconds: 3)
+    _ = proc.wait(seconds: 2)
     return [
       "samples": samples.count,
       "p50_ms": CompareInputLatency.percentile(samples, 0.5) ?? 0,
