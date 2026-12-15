@@ -53,11 +53,19 @@ static void barrier(void) {
     tcflush(STDIN_FILENO, TCIFLUSH);
     emit("\033[6n", 4);
     int state = 0;
-    uint64_t deadline = now_ns() + 15000000000ULL;
-    while (!interrupted && now_ns() < deadline) {
+    uint64_t now = now_ns();
+    uint64_t next_retry = now + 250000000ULL;
+    uint64_t deadline = now + 15000000000ULL;
+    while (!interrupted && (now = now_ns()) < deadline) {
         struct pollfd fd = {.fd = STDIN_FILENO, .events = POLLIN};
         int res = poll(&fd, 1, 50);
-        if (res <= 0) continue;
+        if (res <= 0) {
+            if (state == 0 && now_ns() >= next_retry) {
+                emit("\033[6n", 4);
+                next_retry = now_ns() + 250000000ULL;
+            }
+            continue;
+        }
         unsigned char c;
         if (read(STDIN_FILENO, &c, 1) != 1) continue;
         if (c == 27) { state = 1; continue; }

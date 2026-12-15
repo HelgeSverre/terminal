@@ -56,6 +56,7 @@ extension TerminalSession {
       }
     }
     snapshot.imagePixels = imageCache
+    onSnapshotImmediate?(snapshot)
     publication.lock()
     latest = snapshot
     if deliveryScheduled {

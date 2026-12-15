@@ -147,6 +147,10 @@ public final class TerminalSession: @unchecked Sendable {
   private lazy var historySearch = HistorySearch(session: self)
   private let clipboardSessionID = UUID()
   package var onSnapshot: (@MainActor (TerminalSnapshot) -> Void)?
+  /// Called synchronously on the session owner queue when a snapshot is
+  /// published, allowing the renderer to start encoding without waiting for a
+  /// main-thread run-loop hop.
+  package var onSnapshotImmediate: (@Sendable (TerminalSnapshot) -> Void)?
   /// A line of text about the session's life, for a log or a status bar.
   /// Launch failures also arrive, typed, on `onLaunchFailure`.
   public var onStatus: (@MainActor (String) -> Void)?
@@ -178,6 +182,7 @@ public final class TerminalSession: @unchecked Sendable {
   @MainActor package func detachView() {
     hasView = false
     onSnapshot = nil
+    onSnapshotImmediate = nil
     onViewStatus = nil
   }
   /// Called once, when the child has exited and its last output is parsed.
@@ -527,8 +532,17 @@ public final class TerminalSession: @unchecked Sendable {
       ingress.appendOutput(bytes)
     } else { ingress.append(event) }
     streamStatistics?.observeEventQueue(ingress.count)
-    scheduleOwner()
+    let immediateIO: Bool = switch event {
+    case .output, .input, .keyInput, .raw, .shortcut: true
+    default: false
+    }
+    if immediateIO && !pumping && !ownerScheduled && !closed && !awaitingGrid && !graphicsTransportWaiting && ingress.count == 1 {
+      pump()
+    } else {
+      scheduleOwner()
+    }
   }
+  private var pumping = false
   func scheduleOwner() {
     guard !closed, !ownerScheduled, !graphicsTransportWaiting, !ingress.isEmpty else { return }
     ownerScheduled = true
@@ -541,6 +555,8 @@ public final class TerminalSession: @unchecked Sendable {
   private func pump() {
     // Nothing is processed before the child exists; events wait in order.
     guard !closed, !awaitingGrid, !ingress.isEmpty else { return }
+    pumping = true
+    defer { pumping = false }
     let started = streamStatistics == nil ? 0 : DispatchTime.now().uptimeNanoseconds
     defer {
       if streamStatistics != nil { streamStatistics!.pumpNanoseconds &+= DispatchTime.now().uptimeNanoseconds - started }

@@ -332,7 +332,7 @@ public final class TerminalRendering: @unchecked Sendable {
     }
     surfacesLock.unlock()
     displayLinks.forEach { $0.requestFrame() }
-    scheduleDrain()
+    if displayLinks.isEmpty { scheduleDrain() }
   }
   private func beginDisplayLinkLocked(_ surface: SurfaceState) -> SurfaceDisplayLink? {
     guard !surface.failure.blocked, !surface.awaitingDrawable, surface.pendingDrawable == nil, !surface.rendering,
@@ -420,7 +420,7 @@ public final class TerminalRendering: @unchecked Sendable {
     displayLinks = armEligibleSurfacesLocked()
     surfacesLock.unlock()
     displayLinks.forEach { $0.requestFrame() }
-    scheduleDrain()
+    if displayLinks.isEmpty { scheduleDrain() }
   }
   // The display-link callback can arrive on the main run loop. Keep it tiny:
   // ownership validation and Metal encoding remain serialized on executor.

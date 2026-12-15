@@ -10,6 +10,132 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   private let rendering: TerminalRendering?
   let clipboard: ClipboardAccess?
   var configuration: TerminalViewConfiguration
+  private final class FastRenderBridge: @unchecked Sendable {
+    struct GeometryStyle: Equatable {
+      let width: Int
+      let height: Int
+      let inset: Int
+      let cellWidth: Int
+      let cellHeight: Int
+      let fontSize: CGFloat
+      let focused: Bool
+      let colors: TerminalColorScheme
+      let fontFamily: String?
+      let ligatures: Bool
+      let backingScale: Int
+      let cursorStyle: Int?
+    }
+    struct Template {
+      let style: GeometryStyle
+      var cursorVisible: Bool
+      var textVisible: Bool
+      var geometryEpoch: UInt64
+      var alternate: Bool
+      var viewportClampRevision: UInt64
+      var selectionRevision: UInt64
+      var cursorRow: Int
+      var cursorCol: Int
+      let version: UInt64
+    }
+    struct Submission {
+      let revision: UInt64
+      let templateVersion: UInt64
+      let cursorVisible: Bool
+      let textVisible: Bool
+      let cursorShape: Int
+    }
+    private let lock = NSLock()
+    private weak var rendering: TerminalRendering?
+    private var surface: TerminalRendering.SurfaceLease?
+    private var template: Template?
+    private var lastSubmission: Submission?
+    private var nextVersion: UInt64 = 1
+
+    func attach(rendering: TerminalRendering, surface: TerminalRendering.SurfaceLease) {
+      lock.lock()
+      self.rendering = rendering
+      self.surface = surface
+      lock.unlock()
+    }
+    func detach() {
+      lock.lock()
+      rendering = nil
+      surface = nil
+      template = nil
+      lastSubmission = nil
+      lock.unlock()
+    }
+    func clearTemplate() {
+      lock.lock()
+      template = nil
+      lastSubmission = nil
+      lock.unlock()
+    }
+    func updateAndShouldSubmit(
+      style: GeometryStyle, snapshot: TerminalSnapshot, cursorVisible: Bool, textVisible: Bool, cursorShape: Int
+    ) -> Bool {
+      lock.lock()
+      defer { lock.unlock() }
+      let sameStyle = template?.style == style
+      let version: UInt64
+      if sameStyle, let existing = template {
+        version = existing.version
+      } else {
+        version = nextVersion
+        nextVersion &+= 1
+      }
+      let alreadySubmitted = sameStyle
+        && lastSubmission?.revision == snapshot.revision
+        && lastSubmission?.templateVersion == version
+        && lastSubmission?.cursorVisible == cursorVisible
+        && lastSubmission?.textVisible == textVisible
+        && lastSubmission?.cursorShape == cursorShape
+      template = Template(
+        style: style, cursorVisible: cursorVisible, textVisible: textVisible,
+        geometryEpoch: snapshot.geometry_epoch, alternate: snapshot.alternate,
+        viewportClampRevision: snapshot.viewport_clamp_revision,
+        selectionRevision: snapshot.selection.revision,
+        cursorRow: snapshot.cursor.row, cursorCol: snapshot.cursor.col,
+        version: version)
+      lastSubmission = nil
+      return !alreadySubmitted
+    }
+    func submitImmediate(_ snapshot: TerminalSnapshot) {
+      lock.lock()
+      guard let rendering, let surface, let template,
+        snapshot.following_tail, snapshot.presentationOverscan == nil,
+        snapshot.geometry_epoch == template.geometryEpoch,
+        snapshot.alternate == template.alternate,
+        snapshot.viewport_clamp_revision == template.viewportClampRevision,
+        snapshot.selection.revision == template.selectionRevision
+      else {
+        lock.unlock()
+        return
+      }
+      let style = template.style
+      let shape = style.cursorStyle ?? snapshot.cursor.shape
+      let cursorMoved = snapshot.cursor.row != template.cursorRow || snapshot.cursor.col != template.cursorCol
+      let cursorVisible = cursorMoved ? (snapshot.cursor.visible && style.focused) : template.cursorVisible
+      let textVisible = template.textVisible
+      lastSubmission = Submission(
+        revision: snapshot.revision, templateVersion: template.version,
+        cursorVisible: cursorVisible, textVisible: textVisible, cursorShape: shape)
+      lock.unlock()
+      rendering.request(
+        surface, latest: RenderRequest(
+          snapshot: snapshot, width: style.width, height: style.height,
+          inset: style.inset, cellWidth: style.cellWidth, cellHeight: style.cellHeight,
+          fontSize: style.fontSize, focused: style.focused, linkUnderline: [],
+          colors: style.colors, fontFamily: style.fontFamily, ligatures: style.ligatures,
+          backingScale: style.backingScale, cursorVisible: cursorVisible,
+          textVisible: textVisible, cursorShape: shape,
+          scrollOffsetPixels: 0, viewportRows: snapshot.rows.count,
+          viewportOverscanPixels: 0, preedit: nil))
+    }
+  }
+
+  private let fastRender = FastRenderBridge()
+  private var lastDeliveredTitle: String?
   private var surface: TerminalRendering.SurfaceLease?
   var snapshot: TerminalSnapshot?
   /// Built on demand. Output publishes many snapshots a second and almost none
@@ -173,7 +299,9 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     layerContentsPlacement = .topLeft
     layer?.masksToBounds = true
     if let layer = layer as? CAMetalLayer, let rendering {
-      surface = rendering.attach(layer)
+      let lease = rendering.attach(layer)
+      surface = lease
+      fastRender.attach(rendering: rendering, surface: lease)
     } else {
       NSLog("Metal initialization failed: no Metal rendering service")
     }
@@ -187,6 +315,10 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     linkModifierMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
       self?.updateLinkHoverForCurrentPointer(modifiers: event.modifierFlags)
       return event
+    }
+    let fastRender = self.fastRender
+    session.onSnapshotImmediate = { snapshot in
+      fastRender.submitImmediate(snapshot)
     }
     session.onSnapshot = { [weak self] value in
       guard let self else { return }
@@ -216,6 +348,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   }
   public required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
   package func detachRenderingSurface() {
+    fastRender.detach()
     guard let surface else { return }
     rendering?.detach(surface)
     self.surface = nil
@@ -252,10 +385,15 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
       let failure = value.selection.issue {
       showSelectionNotice(failure)
     }
-    updateLinkHoverForCurrentPointer(modifiers: NSEvent.modifierFlags)
-    onTitle?(value.title)
-    accessibilityChanged(value: true)
+    if NSEvent.modifierFlags.contains(.command) || hoveredLink != nil {
+      updateLinkHoverForCurrentPointer(modifiers: NSEvent.modifierFlags)
+    }
     redraw()
+    if lastDeliveredTitle != value.title {
+      lastDeliveredTitle = value.title
+      onTitle?(value.title)
+    }
+    accessibilityChanged(value: true)
   }
   public func apply(_ configuration: TerminalViewConfiguration) {
     self.configuration = configuration
@@ -456,10 +594,11 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     guard let value = presentationSnapshot, !isHiddenOrHasHiddenAncestor, window?.isMiniaturized != true,
       window?.occlusionState.contains(.visible) == true || awaitsFirstFrame
         || RenderingDiagnostics.drawsWhenOccluded
-    else { scheduleBlink(nil); return }
-    let shape = configuration.cursorStyle.flatMap {
+    else { fastRender.clearTemplate(); scheduleBlink(nil); return }
+    let configuredCursorStyle = configuration.cursorStyle.flatMap {
       (1...6).contains(Int($0)) ? Int($0) : nil
-    } ?? value.cursor.shape
+    }
+    let shape = configuredCursorStyle ?? value.cursor.shape
     // Redraws outnumber snapshots; the cell scan runs once per snapshot.
     if blinkingText?.revision != value.revision { blinkingText = (value.revision, value.hasBlinkingText) }
     let blink = TerminalBlinkPresentation(now: CACurrentMediaTime(), cursorEpoch: cursorBlinkEpoch, cursorShape: shape,
@@ -467,26 +606,50 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     scheduleBlink(blink.nextDeadline)
     if let surface {
       requestedFirstFrame = true
-      rendering?.request(
-        surface, latest: RenderRequest(
-        snapshot: value, width: Int(bounds.width * scale), height: Int(bounds.height * scale),
-        inset: insetPixels, cellWidth: cellWidth, cellHeight: cellHeight,
-        fontSize: fontPoints * scale,
-        focused: focused, linkUnderline: hoveredLink?.gridSegments ?? [], colors: configuration.session.colors,
-        fontFamily: configuration.fontFamily, ligatures: configuration.ligatures,
-        backingScale: max(1, Int(scale.rounded())), cursorVisible: blink.cursorVisible,
-        textVisible: blink.textVisible, cursorShape: shape,
-        scrollOffsetPixels: Float(presentationOffsetPixels), viewportRows: snapshot?.rows.count,
-        viewportOverscanPixels: presentationOverscanPixels,
-        preedit: preeditPresentation))
+      let width = Int(bounds.width * scale)
+      let height = Int(bounds.height * scale)
+      let backingScale = max(1, Int(scale.rounded()))
+      let preedit = preeditPresentation
+      let linkUnderline = hoveredLink?.gridSegments ?? []
+      let scrollOffset = Float(presentationOffsetPixels)
+      let overscan = presentationOverscanPixels
+      let eligibleForFastPath = value.following_tail && value.presentationOverscan == nil
+        && scrollOffset == 0 && overscan == 0 && preedit == nil && linkUnderline.isEmpty
+        && viewportPresentation.pending == nil
+      let shouldSubmit: Bool
+      if eligibleForFastPath {
+        let style = FastRenderBridge.GeometryStyle(
+          width: width, height: height, inset: insetPixels, cellWidth: cellWidth, cellHeight: cellHeight,
+          fontSize: fontPoints * scale, focused: focused, colors: configuration.session.colors,
+          fontFamily: configuration.fontFamily, ligatures: configuration.ligatures,
+          backingScale: backingScale, cursorStyle: configuredCursorStyle)
+        shouldSubmit = fastRender.updateAndShouldSubmit(
+          style: style, snapshot: value, cursorVisible: blink.cursorVisible,
+          textVisible: blink.textVisible, cursorShape: shape)
+      } else {
+        fastRender.clearTemplate()
+        shouldSubmit = true
+      }
+      if shouldSubmit {
+        rendering?.request(
+          surface, latest: RenderRequest(
+          snapshot: value, width: width, height: height,
+          inset: insetPixels, cellWidth: cellWidth, cellHeight: cellHeight,
+          fontSize: fontPoints * scale,
+          focused: focused, linkUnderline: linkUnderline, colors: configuration.session.colors,
+          fontFamily: configuration.fontFamily, ligatures: configuration.ligatures,
+          backingScale: backingScale, cursorVisible: blink.cursorVisible,
+          textVisible: blink.textVisible, cursorShape: shape,
+          scrollOffsetPixels: scrollOffset, viewportRows: snapshot?.rows.count,
+          viewportOverscanPixels: overscan,
+          preedit: preedit))
+      }
     }
   }
   @discardableResult func send(
     _ text: String = "", key: UInt32 = 0, mods: UInt32 = 0, event: UInt32 = 0
   ) -> Bool {
-    let accepted = session.input(text, key: key, modifiers: mods, event: event)
-    redraw()
-    return accepted
+    session.input(text, key: key, modifiers: mods, event: event)
   }
   public var hasSelection: Bool { snapshot.map { $0.selection.phase != .none } ?? false }
   /// The selected text, as Copy would put it on the pasteboard. Gives nil
