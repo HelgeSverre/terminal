@@ -95,88 +95,45 @@ public final class TerminalRendering: @unchecked Sendable {
     let surface: SurfaceLease
     let generation: UInt64
   }
-  // CAMetalDisplayLink supplies a drawable in its update callback, avoiding a
-  // blocking nextDrawable call. This object lives on the main run loop; it
-  // never encodes Metal work itself.
-  private final class SurfaceDisplayLink: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
+  // Acquires drawables directly from CAMetalLayer on the serial render queue
+  // instead of waiting on CAMetalDisplayLink's multi-frame presentation queue.
+  // Because `gpuBusy` keeps at most one frame in flight and `maximumDrawableCount`
+  // is 3, `nextDrawable()` returns immediately without blocking the main thread.
+  private final class SurfaceDisplayLink: NSObject, @unchecked Sendable {
     private weak var rendering: TerminalRendering?
     private let lease: SurfaceLease
-    private var link: CAMetalDisplayLink?
     private weak var layer: CAMetalLayer?
+    private let stateLock = NSLock()
     private var invalidated = false
-    private var frameRequested = false
-    private var lastActivity: CFTimeInterval = 0
-    // Keep the display link warm briefly after activity so back-to-back
-    // keystrokes hit the next vsync instead of paying a 2-3 frame wake-up tax,
-    // then pause when idle so idle CPU stays near zero.
-    private static let idlePauseDelay: CFTimeInterval = 0.3
-    // The link does not fire until the window server has put the layer on
-    // screen, some 30 ms after a new window is ordered in. The surface's first
-    // frame takes its drawable from the layer directly instead of waiting.
-    private var suppliedFirstDrawable = false
     init(rendering: TerminalRendering, lease: SurfaceLease, layer: CAMetalLayer) {
       self.rendering = rendering
       self.lease = lease
       self.layer = layer
       super.init()
     }
-    /// Main thread. The link is made on first need: while one is attached,
-    /// the layer hands out no drawables of its own.
-    private func activeLink() -> CAMetalDisplayLink? {
-      if let link { return link }
-      guard let layer else { return nil }
-      let created = CAMetalDisplayLink(metalLayer: layer)
-      created.delegate = self
-      created.preferredFrameLatency = 1.0
-      created.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-      created.add(to: .main, forMode: .common)
-      created.isPaused = true
-      link = created
-      return created
-    }
     func requestFrame() {
-      let resume: @Sendable () -> Void = { [weak self] in
-        guard let self, !self.invalidated else { return }
-        // The link does not tick for a window other windows cover, so a
-        // diagnostic run that draws there takes every drawable from the layer.
-        if !self.suppliedFirstDrawable || RenderingDiagnostics.drawsWhenOccluded {
-          self.suppliedFirstDrawable = true
-          if let layer = self.layer, layer.drawableSize.width > 0, let drawable = layer.nextDrawable() {
-            let now = CACurrentMediaTime()
-            self.rendering?.received(drawable: drawable, target: now, presentationTarget: now, surface: self.lease)
-            return
-          }
+      guard let rendering else { return }
+      rendering.executor.async { [weak self, weak rendering] in
+        guard let self, let rendering else { return }
+        self.stateLock.lock()
+        let dead = self.invalidated
+        self.stateLock.unlock()
+        guard !dead, let layer = self.layer else { return }
+        if let drawable = layer.nextDrawable() {
+          let now = CACurrentMediaTime()
+          rendering.accept(
+            drawable: drawable, target: now, presentationTarget: now, surface: self.lease)
+        } else {
+          // Drawable pool momentarily empty (e.g. off-display or mid-resize):
+          // clear awaitingDrawable so the next demand or retry can acquire one.
+          rendering.releaseDrawableDemand(for: self.lease)
         }
-        self.frameRequested = true
-        self.lastActivity = CACurrentMediaTime()
-        self.activeLink()?.isPaused = false
       }
-      if Thread.isMainThread { resume() }
-      else { DispatchQueue.main.async(execute: resume) }
     }
     func invalidate() {
-      let stop: @Sendable () -> Void = { [self] in
-        guard !invalidated else { return }
-        self.invalidated = true
-        self.frameRequested = false
-        self.link?.isPaused = true
-        self.link?.invalidate()
-      }
-      if Thread.isMainThread { stop() }
-      else { DispatchQueue.main.async(execute: stop) }
-    }
-    func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
-      guard link === self.link, !invalidated else { return }
-      let now = CACurrentMediaTime()
-      guard frameRequested else {
-        if now - lastActivity >= Self.idlePauseDelay { link.isPaused = true }
-        return
-      }
-      frameRequested = false
-      lastActivity = now
-      rendering?.received(
-        drawable: update.drawable, target: update.targetTimestamp,
-        presentationTarget: update.targetPresentationTimestamp, surface: lease)
+      stateLock.lock()
+      invalidated = true
+      stateLock.unlock()
     }
   }
   let device: MTLDevice
@@ -476,7 +433,15 @@ public final class TerminalRendering: @unchecked Sendable {
         drawable: drawable, target: target, presentationTarget: presentationTarget, surface: lease)
     }
   }
-  private func accept(
+  fileprivate func releaseDrawableDemand(for lease: SurfaceLease) {
+    surfacesLock.lock()
+    if var surface = surfaces[lease.id] {
+      surface.awaitingDrawable = false
+      surfaces[lease.id] = surface
+    }
+    surfacesLock.unlock()
+  }
+  fileprivate func accept(
     drawable: CAMetalDrawable, target: CFTimeInterval, presentationTarget: CFTimeInterval,
     surface lease: SurfaceLease
   ) {

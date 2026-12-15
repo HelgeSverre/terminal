@@ -13,9 +13,7 @@ extension TerminalCanvasView {
   }
   @discardableResult private func sendKey(_ mapped: NativeKeyMap.KeyEvent, event: UInt32) -> Bool {
     let input = physicalEvent(mapped, event: event)
-    let accepted = session.input(input)
-    redraw()
-    return accepted
+    return session.input(input)
   }
   // Scripted text is a committed text operation, not a synthetic key event.
   // Composition remains attached to the original pane. Session owns selection
@@ -38,7 +36,6 @@ extension TerminalCanvasView {
     switch NativeKeyMap.route(event, optionSendsEscape: NativeKeyMap.optionSendsEscape(event.modifierFlags, configuration: configuration)) {
     case .shortcut(let text):
       _ = session.shortcut(text)
-      redraw()
     case .encoded(let mapped):
       if sendKey(mapped, event: event.isARepeat ? 1 : 0) {
         terminalKeys[event.keyCode] = DeliveredKey(
