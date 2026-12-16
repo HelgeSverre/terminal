@@ -743,8 +743,9 @@ extension TerminalEmulator {
     primary.leftMargin = 0; primary.rightMargin = columns - 1; alternate.leftMargin = 0; alternate.rightMargin = columns - 1
     primary.keyboardFlags = 0; primary.keyboardStack.removeAll(); alternate.keyboardFlags = 0; alternate.keyboardStack.removeAll()
   }
-  // VT220 with Sixel graphics (4) and ANSI color (22).
-  static let primaryDeviceAttributes = "\u{1b}[?62;4;22c"
+  // VT220 with Sixel graphics (4), ANSI color (22) and OSC 52 clipboard
+  // writes (52, from the vt-extensions list; reads answer empty).
+  static let primaryDeviceAttributes = "\u{1b}[?62;4;22;52c"
   /// DEC status reports for hardware this terminal does not have. Each answer
   /// is the documented "absent" or "nothing to report" value.
   private static func deviceStatus(_ params: [Int]) -> String? {

@@ -73,6 +73,92 @@ import TerminalInterop
     #expect(ask(core, esc + "[?1070l" + esc + "[?1070$p") == esc + "[?1070;2$y")
   }
 
+  /// XTGETTCAP answers each output capability with the string of the
+  /// compiled terminfo entry, so the two cannot drift apart.
+  @Test func capabilitiesMatchTheTerminfoEntry() throws {
+    let entry = try compiledTerminfoEntry()
+    let core = try terminal()
+    func hex(_ text: String) -> String { text.utf8.map { String(format: "%02x", $0) }.joined() }
+    for name in ["Ms", "Ss", "Se", "Smulx", "Setulc", "Sync", "sitm", "ritm", "smcup", "setaf", "pairs", "acsc"] {
+      #expect(TerminalQueries.output[name] != nil, "\(name) is not answered")
+    }
+    for (name, value) in TerminalQueries.output {
+      #expect(entry[name] == value, "\(name): terminfo has \(entry[name]?.debugDescription ?? "nothing")")
+      #expect(ask(core, dcs("+q\(hex(name))")) == dcs("1+r\(hex(name))=\(hex(value))"))
+    }
+    #expect(entry["colors"] == "256")
+    #expect(ask(core, dcs("+q\(hex("ZH"))")) == dcs("1+r\(hex("ZH"))=\(hex("\u{1b}[3m"))"), "termcap name")
+    #expect(ask(core, "\u{1b}[c") == "\u{1b}[?62;4;22;52c", "DA1 lists OSC 52")
+  }
+
+  /// The entry compiled with `tic -x`, as `infocmp -x -1` lists it: each
+  /// capability's value, unescaped; a boolean's is empty.
+  private func compiledTerminfoEntry() throws -> [String: String] {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("terminfo-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    func run(_ arguments: [String]) throws -> String {
+      let process = Process(), pipe = Pipe()
+      process.executableURL = URL(fileURLWithPath: arguments[0])
+      process.arguments = Array(arguments.dropFirst())
+      process.standardOutput = pipe
+      process.standardError = FileHandle.nullDevice
+      try process.run()
+      let output = pipe.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
+      try #require(process.terminationStatus == 0, "\(arguments.joined(separator: " ")) failed")
+      return String(decoding: output, as: UTF8.self)
+    }
+    let source = TestEnvironment.repository.appendingPathComponent("Resources/Terminal/Terminal.terminfo").path
+    _ = try run(["/usr/bin/tic", "-x", "-o", directory.path, source])
+    var entry: [String: String] = [:]
+    for line in try run(["/usr/bin/infocmp", "-x", "-1", "-A", directory.path, "helge-terminal"]).split(separator: "\n")
+    where line.hasPrefix("\t") {
+      let field = line.dropFirst().dropLast()
+      if let equals = field.firstIndex(of: "=") {
+        entry[String(field[..<equals])] = unescape(field[field.index(after: equals)...])
+      } else if let hash = field.firstIndex(of: "#") {
+        entry[String(field[..<hash])] = String(field[field.index(after: hash)...])
+      } else {
+        entry[String(field)] = ""
+      }
+    }
+    return entry
+  }
+
+  /// terminfo string escapes: `\E`, `^X`, `\\`, `\,`, `\:`, `\^`, `\s` and octal.
+  private func unescape(_ text: Substring) -> String {
+    var output = "", characters = Array(text), index = 0
+    while index < characters.count {
+      let character = characters[index]
+      index += 1
+      if character == "^", index < characters.count {
+        let next = characters[index].asciiValue ?? 0
+        output.unicodeScalars.append(Unicode.Scalar(next == 0x3F ? 0x7F : next & 0x1F))
+        index += 1
+      } else if character == "\\", index < characters.count {
+        let next = characters[index]
+        index += 1
+        switch next {
+        case "E", "e": output += "\u{1b}"
+        case "s": output += " "
+        case "n": output += "\n"
+        case "r": output += "\r"
+        case "t": output += "\t"
+        case "0"..."7":
+          var value = Int(String(next))!
+          while index < characters.count, let digit = Int(String(characters[index])), digit < 8 {
+            value = value * 8 + digit; index += 1
+          }
+          output.unicodeScalars.append(Unicode.Scalar(UInt8(value == 0 ? 0x80 : value)))
+        default: output.append(next)
+        }
+      } else {
+        output.append(character)
+      }
+    }
+    return output
+  }
+
   @Test func capabilitiesAreBoundedAndDoNotOverclaim() throws {
     let core = try terminal()
     func hex(_ text: String) -> String { text.utf8.map { String(format: "%02x", $0) }.joined() }

@@ -501,7 +501,7 @@ import TerminalInterop
       // The commands that share those final bytes still work.
       #expect(observed("\u{1b}[S").rows != untouched.rows, "CSI S scrolls")
       #expect(observed("\u{1b}[?J").rows != untouched.rows, "DECSED erases")
-      #expect(observed("\u{1b}[c").replies == "\u{1b}[?62;4;22c", "primary device attributes")
+      #expect(observed("\u{1b}[c").replies == "\u{1b}[?62;4;22;52c", "primary device attributes")
       #expect(observed("\u{1b}[>c").replies == "\u{1b}[>1;10;0c", "secondary device attributes")
       let version = observed("\u{1b}[>0q")
       #expect(version.rows == untouched.rows && version.replies == "\u{1b}P>|HelgeTerminal\u{1b}\\",
@@ -992,7 +992,7 @@ import TerminalInterop
   // attributes must not advertise features the terminal lacks.
   @Test static func deviceReplies() {
     let expected: [(String, String, String)] = [
-      ("\u{1b}[c", "\u{1b}[?62;4;22c", "DA1 with sixel"),
+      ("\u{1b}[c", "\u{1b}[?62;4;22;52c", "DA1 with sixel"),
       ("\u{1b}[3;5H\u{1b}[?6n", "\u{1b}[?3;5R", "DECXCPR keeps its marker"),
       ("\u{1b}[3;5H\u{1b}[6n", "\u{1b}[3;5R", "CPR has no marker"),
       ("\u{1b}[?2004$p", "\u{1b}[?2004;2$y", "DECRQM reset private mode"),

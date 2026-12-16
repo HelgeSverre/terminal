@@ -215,6 +215,6 @@ import UniformTypeIdentifiers
   @Test func theTerminalSaysItHasSixel() throws {
     let terminal = try #require(HeadlessTerminal(columns: 40, rows: 10))
     terminal.feed("\(esc)[c")
-    #expect(String(decoding: terminal.takeReplies(), as: UTF8.self) == "\(esc)[?62;4;22c")
+    #expect(String(decoding: terminal.takeReplies(), as: UTF8.self) == "\(esc)[?62;4;22;52c")
   }
 }
