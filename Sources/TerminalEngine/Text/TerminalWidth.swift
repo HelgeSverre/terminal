@@ -11,9 +11,11 @@ package func terminalPreeditCellWidth(_ text: String) -> Int { TerminalWidth.wid
 
 /// Unicode-18 terminal-cell width, with the non-CJK semantics of
 /// `unicode-width` 0.2.3, except where wcwidth differs and terminals follow
-/// it: a regional indicator without a partner takes two cells.  This
-/// deliberately operates on Unicode scalars instead of `Character`: platform
-/// Unicode data must not change terminal placement.
+/// it: a regional indicator without a partner takes two cells, a spacing mark
+/// other than a virama takes one (in the generated tables), and a Khmer
+/// subscript consonant after COENG keeps its cell.  This deliberately operates
+/// on Unicode scalars instead of `Character`: platform Unicode data must not
+/// change terminal placement.
 enum TerminalWidth {
   static let unicodeVersion = "18.0.0"
   static let unicodeWidthVersion = "0.2.3"
@@ -115,9 +117,6 @@ enum TerminalWidth {
       // Hebrew Alef-ZWJ-Lamed ligature.
       case (.zwjHebrewLetterLamed, 0x05D0): return (0, .default)
 
-      // Khmer coeng signs.
-      case (.khmerCoengEligibleLetter, 0x17D2): return (-1, .default)
-
       // Buginese <a, -i> ZWJ ya ligature.
       case (.zwjBugineseLetterYa, 0x1A17): return (0, .bugineseVowelSignIZWJLetterYa)
       case (.bugineseVowelSignIZWJLetterYa, 0x1A15): return (0, .default)
@@ -201,7 +200,7 @@ enum TerminalWidth {
     case 0x0A: return (1, .lineFeed)
     case 0x05DC: return (1, .hebrewLetterLamed)
     case 0x0622...0x0882: return (1, .joiningGroupAlef)
-    case 0x1780...0x17AF: return (1, .khmerCoengEligibleLetter)
+    case 0x1780...0x17AF: return (1, .default)
     case 0x17D8: return (3, .default)
     case 0x1A10: return (1, .bugineseLetterYa)
     case 0x2D31...0x2D6F: return (1, .tifinaghConsonant)
@@ -260,7 +259,7 @@ private struct WidthInfo: Equatable {
   static let zwjEmojiPresentation = WidthInfo(0x1006), vs16ZWJEmojiPresentation = WidthInfo(0x9006), keycapZWJEmojiPresentation = WidthInfo(0x1007), vs16KeycapZWJEmojiPresentation = WidthInfo(0x9007), regionalIndicatorZWJPresentation = WidthInfo(0x0009), evenRegionalIndicatorZWJPresentation = WidthInfo(0x000A), oddRegionalIndicatorZWJPresentation = WidthInfo(0x000B)
   static let tagEndZWJEmojiPresentation = WidthInfo(0x0010), tagD1EndZWJEmojiPresentation = WidthInfo(0x0011), tagD2EndZWJEmojiPresentation = WidthInfo(0x0012), tagD3EndZWJEmojiPresentation = WidthInfo(0x0013), tagA1EndZWJEmojiPresentation = WidthInfo(0x0019), tagA2EndZWJEmojiPresentation = WidthInfo(0x001A), tagA3EndZWJEmojiPresentation = WidthInfo(0x001B), tagA4EndZWJEmojiPresentation = WidthInfo(0x001C), tagA5EndZWJEmojiPresentation = WidthInfo(0x001D), tagA6EndZWJEmojiPresentation = WidthInfo(0x001E)
   static let kiratRaiVowelSignE = WidthInfo(0x0020), kiratRaiVowelSignAI = WidthInfo(0x0021), variationSelector123 = WidthInfo(0x0200), variationSelector15 = WidthInfo(0x4000), variationSelector16 = WidthInfo(0x8000)
-  static let joiningGroupAlef = WidthInfo(0x30FF), hebrewLetterLamed = WidthInfo(0x3800), zwjHebrewLetterLamed = WidthInfo(0x3C00), bugineseLetterYa = WidthInfo(0x3801), zwjBugineseLetterYa = WidthInfo(0x3C01), bugineseVowelSignIZWJLetterYa = WidthInfo(0x3C02), tifinaghConsonant = WidthInfo(0x3803), zwjTifinaghConsonant = WidthInfo(0x3C03), tifinaghJoinerConsonant = WidthInfo(0x3C04), lisuToneLetterMyaNaJeu = WidthInfo(0x3C05), oldTurkicLetterOrkhonI = WidthInfo(0x3806), zwjOldTurkicLetterOrkhonI = WidthInfo(0x3C06), khmerCoengEligibleLetter = WidthInfo(0x3C07)
+  static let joiningGroupAlef = WidthInfo(0x30FF), hebrewLetterLamed = WidthInfo(0x3800), zwjHebrewLetterLamed = WidthInfo(0x3C00), bugineseLetterYa = WidthInfo(0x3801), zwjBugineseLetterYa = WidthInfo(0x3C01), bugineseVowelSignIZWJLetterYa = WidthInfo(0x3C02), tifinaghConsonant = WidthInfo(0x3803), zwjTifinaghConsonant = WidthInfo(0x3C03), tifinaghJoinerConsonant = WidthInfo(0x3C04), lisuToneLetterMyaNaJeu = WidthInfo(0x3C05), oldTurkicLetterOrkhonI = WidthInfo(0x3806), zwjOldTurkicLetterOrkhonI = WidthInfo(0x3C06)
   // These are deliberately different bits in unicode-width's compact state:
   // 0x0800 means transparent to a preceding ligature; 0x2000 preserves the
   // base script state when variation presentation is applied.

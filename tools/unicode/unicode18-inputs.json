@@ -10,6 +10,14 @@
     {
       "upstream": "unicode-width 0.2.3 src/gen/tables.rs",
       "sha256": "c1bf9694c5547a979b820505f0ffd637b71f2e0c3f2b341419c06e575dae9744"
+    },
+    {
+      "upstream": "Unicode 18.0.0 ucd/extracted/DerivedGeneralCategory.txt",
+      "sha256": "d6b151d2d40ee9b1876d26f417980f45ffae47b6055ccf7203cb31f07a030f94"
+    },
+    {
+      "upstream": "Unicode 18.0.0 ucd/IndicSyllabicCategory.txt",
+      "sha256": "a2b3aacf6b3e7bad4ca351ef985d9543825e20280ff280c25f646d9bc4ce304c"
     }
   ],
   "inputs": [
@@ -27,6 +35,11 @@
       "path": "terminal-width-18.0.0.json",
       "sha256": "5659728c03da5ff3d09aedf3ee6f54e797efc903650f7724cf76b2b43d9c7ec3",
       "bytes": 23765
+    },
+    {
+      "path": "spacing-marks-18.0.0.txt",
+      "sha256": "62d495225b0ab1e998336088a2b2080495558111d2a807153aed30270b6b88be",
+      "bytes": 2010
     }
   ],
   "grapheme_ranges": 1626
