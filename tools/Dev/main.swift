@@ -39,6 +39,8 @@ let commands = [
   CompareTerminals.command,
   CompareWorkloads.command,
   CompareInteractive.command,
+  Benchmarks.command,
+  Benchmarks.pageCommand,
   CompareTerminalApps.command,
   ProfileTerminal.command,
   DiagnoseStream.command,

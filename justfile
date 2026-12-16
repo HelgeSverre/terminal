@@ -271,6 +271,16 @@ gallery-panes: build _dev
 
 # ── bench ─────────────────────────────────────────────────────────────
 
+# Measure every comparison against the latest reference terminals and rewrite docs/benchmarks.md.
+[group('bench')]
+@benchmarks output=("reports/benchmarks-" + datetime("%Y-%m-%d")): diagnostic-build _dev
+    target/native/dev benchmarks "$1"
+
+# Rewrite docs/benchmarks.md from a finished `just benchmarks` report directory.
+[group('bench')]
+@benchmarks-page report: _dev
+    target/native/dev benchmarks-page "$1"
+
 # Compare the optimized app, Ghostty and Kitty in both orders.
 [group('bench')]
 @benchmark-terminals output="reports/terminal-comparison": diagnostic-build _dev
