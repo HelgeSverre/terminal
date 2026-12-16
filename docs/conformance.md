@@ -9,7 +9,10 @@ protocol features to implementation, regression tests and known limitations.
 [esctest2](https://github.com/ThomasDickey/esctest2), Thomas Dickey's
 conformance suite for xterm-compatible terminals, runs against the emulator
 with `just esctest`. esctest runs on a PTY whose other end is the emulator;
-it reads the screen back through DECRQCRA, one cell at a time. It is
+it reads the screen back through DECRQCRA, one cell at a time. The harness
+turns DECRQCRA on; the app and a `HeadlessTerminal` do not answer it unless
+asked to, because it lets any program read text it did not write (ucs-detect
+counts it against a terminal, and Ghostty and Kitty do not implement it). It is
 GPL-2.0, so it is not kept in this repository: the recipe fetches it at a
 fixed commit (`esctest_commit` in the `justfile`) into `target/esctest2`.
 
