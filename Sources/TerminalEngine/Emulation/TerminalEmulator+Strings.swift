@@ -77,6 +77,20 @@ extension TerminalEmulator {
         }
         screen = current
       }
+      else if command == "9" || command == "777" || command == "99" {
+        let request: TerminalNotificationRequest?
+        switch command {
+        case "9": request = notificationParser.osc9(value)
+        case "777": request = notificationParser.osc777(value)
+        default:
+          let (finished, reply) = notificationParser.osc99(value)
+          if let reply { replies.append(contentsOf: reply.utf8) }
+          request = finished
+        }
+        if let request, notificationRequests.count < Self.maximumNotificationRequests {
+          notificationRequests.append(request)
+        }
+      }
       else if command == "1337" {
         if value.hasPrefix("MultipartFile=") {
           multipartImage = InlineImageDecoder(multipartHeader: String(value.dropFirst("MultipartFile=".count)))
@@ -204,7 +218,10 @@ extension TerminalEmulator {
     pendingClipboardRequests.insert(requestID)
     clipboardRequests.append((requestID, data))
   }
-  func sanitizedTitle(_ value: String) -> String {
+  func sanitizedTitle(_ value: String) -> String { Self.sanitizedText(value, limit: 4096) }
+  /// `value` without control scalars and the bidirectional controls that
+  /// can disguise a host or path, cut at `limit` UTF-8 bytes.
+  static func sanitizedText(_ value: String, limit: Int) -> String {
     var result = ""
     var byteCount = 0
     // Remove direction overrides, isolates and marks that can disguise a
@@ -212,7 +229,7 @@ extension TerminalEmulator {
     for scalar in value.unicodeScalars where scalar.properties.generalCategory != .control
       && ![0x061c, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069].contains(scalar.value) {
       let nextCount = scalar.utf8.count
-      guard byteCount + nextCount <= 4096 else { break }
+      guard byteCount + nextCount <= limit else { break }
       result.unicodeScalars.append(scalar)
       byteCount += nextCount
     }

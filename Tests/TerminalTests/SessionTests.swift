@@ -715,6 +715,17 @@ import TerminalInterop
     await expectOwnedReaped()
   }
 
+  @Test func aProgramsNotificationReachesTheHost() async throws {
+    defer { ownedSessions.forEach { $0.close() } }
+    let session = own(TerminalSession(launch: rubySpec(#"print "\e]99;i=s1:d=0;Session\e\\\e]99;i=s1:p=body;done\e\\"; sleep 0.5"#, [])))
+    var received: [TerminalNotificationRequest] = []
+    session.onNotification = { received.append($0) }
+    _ = await TestEnvironment.wait(seconds: 8) { !received.isEmpty }
+    #expect(received.map(\.title) == ["Session"] && received.first?.body == "done" && received.first?.identifier == "s1")
+    session.close()
+    await expectOwnedReaped()
+  }
+
   @Test func inBandResizeReportsFollowThePTYSize() async throws {
     defer { ownedSessions.forEach { $0.close() } }
     // A program that sets mode 2048 gets a report when it sets it and one

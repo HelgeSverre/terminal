@@ -169,6 +169,9 @@ public final class TerminalSession: @unchecked Sendable {
   /// The program rang the bell (BEL). Bells that arrive together are
   /// reported once. The terminal makes no sound of its own.
   public var onBell: (@MainActor () -> Void)?
+  /// A desktop notification the program asked for (OSC 9, 777 or 99), or
+  /// its request to close one. The host decides whether to show it.
+  package var onNotification: (@MainActor (TerminalNotificationRequest) -> Void)?
   /// Called once when the child could not be started.
   public var onLaunchFailure: (@MainActor (SessionLaunchFailure) -> Void)?
   /// Whether a view shows this session. A session serves one view.
@@ -600,6 +603,12 @@ public final class TerminalSession: @unchecked Sendable {
       drainDownloads()
       if (core?.takeBells() ?? 0) > 0 {
         DispatchQueue.main.async { [weak self] in self?.onBell?() }
+      }
+      if let requests = core?.takeNotificationRequests(), !requests.isEmpty {
+        DispatchQueue.main.async { [weak self] in
+          guard let handler = self?.onNotification else { return }
+          for request in requests { handler(request) }
+        }
       }
       if offset + used < bytes.count || core?.hasPendingWork == true {
         // The partially consumed output lease remains at the ingress head.

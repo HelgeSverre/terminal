@@ -18,6 +18,7 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
   private let rightOption = SettingsPopUpButton(frame: .zero, pullsDown: false)
   private let cursorStyle = SettingsPopUpButton(frame: .zero, pullsDown: false)
   private let visualBell = SettingsCheckbox(checkboxWithTitle: "Visual bell", target: nil, action: nil)
+  private let notifications = SettingsPopUpButton(frame: .zero, pullsDown: false)
   private var desktop = DesktopConfiguration.standard
   private var desktopEditor: DesktopSettingsEditor?
   private let followTail = SettingsCheckbox(
@@ -59,6 +60,7 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
     window.backgroundColor = TerminalTheme.color(TerminalTheme.Settings.surface)
     for popup in [leftOption, rightOption] { popup.addItems(withTitles: ["Follow Option setting", "Native characters", "Send Escape"]) }
     cursorStyle.addItems(withTitles: ["Application controlled", "Blinking block", "Steady block", "Blinking underline", "Steady underline", "Blinking bar", "Steady bar"])
+    notifications.addItems(withTitles: ProgramNotificationPolicy.allCases.map(\.label))
     fontSize.onChange = { [weak self] in self?.validate() }
     defaultPaneColor.onPick = { [weak self] _ in self?.validate() }
     defaultPaneColor.onPreview = { [weak self] _ in self?.validate() }
@@ -280,6 +282,9 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
     Section(id: "appearance", icon: "paintbrush", title: "Appearance", subtitle: "Cursor and quiet terminal feedback.", fields: [
       .popup("Cursor", nil, cursorStyle, Presentation(id: "cursor-style", accessibilityLabel: "Cursor style", width: 210)),
       .check("Visual bell", visualBell, Presentation(id: "visual-bell", accessibilityLabel: "Visual bell")),
+      .popup("Notifications", nil, notifications,
+        Presentation(id: "program-notifications", accessibilityLabel: "Notifications from programs", width: 210)),
+      .note("Programs post notifications with OSC 9, OSC 777 or OSC 99, for example when a long build or test run ends."),
       .note("Profiles, Shortcuts & Theme in General lets you edit or import the terminal's colors and ANSI palette."),
     ]),
   ]
@@ -453,6 +458,7 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
     rightOption.selectItem(at: desktop.rightOptionSendsEscape.map { $0 ? 2 : 1 } ?? 0)
     cursorStyle.selectItem(at: Int(desktop.cursorStyle ?? 0))
     visualBell.state = desktop.visualBell ? .on : .off
+    notifications.selectItem(at: ProgramNotificationPolicy.allCases.firstIndex(of: desktop.notifications) ?? 1)
     followTail.state = prefs.followTailOnInput ? .on : .off
     confirmBeforeQuit.state = prefs.confirmBeforeQuit ? .on : .off
     quitRetention.stringValue = prefs.quitRetentionMinutes == 0 ? "Off" : String(prefs.quitRetentionMinutes)
@@ -484,6 +490,9 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
     desktop.rightOptionSendsEscape = rightOption.indexOfSelectedItem == 0 ? nil : rightOption.indexOfSelectedItem == 2
     desktop.cursorStyle = cursorStyle.indexOfSelectedItem > 0 ? UInt8(cursorStyle.indexOfSelectedItem) : nil
     desktop.visualBell = visualBell.state == .on
+    let policies = ProgramNotificationPolicy.allCases
+    desktop.notifications = policies.indices.contains(notifications.indexOfSelectedItem)
+      ? policies[notifications.indexOfSelectedItem] : .background
     let dimIndex = inactivePaneDim.selectedSegment
     let dim = PaneInactiveDim.allCases.indices.contains(dimIndex)
       ? PaneInactiveDim.allCases[dimIndex] : .five
@@ -511,6 +520,7 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
       rightOption.selectItem(at: value.rightOptionSendsEscape.map { $0 ? 2 : 1 } ?? 0)
       cursorStyle.selectItem(at: Int(value.cursorStyle ?? 0))
       visualBell.state = value.visualBell ? .on : .off
+      notifications.selectItem(at: ProgramNotificationPolicy.allCases.firstIndex(of: value.notifications) ?? 1)
       validate()
     }
     desktopEditor?.showWindow(nil)

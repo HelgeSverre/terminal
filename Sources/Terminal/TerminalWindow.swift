@@ -1,4 +1,5 @@
 import AppKit
+import TerminalEngine
 import TerminalHost
 import TerminalUI
 
@@ -43,6 +44,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
   var paneZoom: PaneZoomState?
   private(set) lazy var paneDrag = PaneDragController(window: self)
   private var visualBellEnabled = TerminalPreferences.current.desktop.visualBell
+  private var notificationPolicy = TerminalPreferences.current.desktop.notifications
   struct PaneTransfer {
     let pane: TerminalCanvasView
     let presentation: TerminalPanePresentationView
@@ -275,12 +277,27 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
       guard let pane, let owner = pane.window?.windowController as? TerminalWindow, owner.visualBellEnabled else { return }
       owner.panePresentation(for: pane)?.indicateBell()
     }
+    pane.session.onNotification = { [weak pane] request in
+      guard let pane, let owner = pane.window?.windowController as? TerminalWindow else { return }
+      owner.postNotification(request, from: pane)
+    }
     pane.session.onDownload = { [weak pane] request in
       guard let pane, let owner = pane.window?.windowController as? TerminalWindow,
         let presentation = owner.panePresentation(for: pane) else { request.dismiss(); return }
       presentation.downloadOffer.offer(request)
     }
     return pane
+  }
+
+  /// Shows a program's notification if the preference and the occasion it
+  /// asked for allow it where its pane is now.
+  private func postNotification(_ request: TerminalNotificationRequest, from pane: TerminalCanvasView) {
+    guard let window else { return }
+    let focused = NSApp.isActive && window.isKeyWindow && pane === activePane
+    let visible = window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
+      && (window.tabGroup?.selectedWindow ?? window) === window && (paneZoom == nil || paneZoom?.pane === pane)
+    ProgramNotifier.shared.handle(request, from: pane, subtitle: paneTitles[ObjectIdentifier(pane)]?.windowTitle ?? "Terminal",
+      policy: notificationPolicy, focused: focused, visible: visible)
   }
 
   func panePresentation(for pane: TerminalCanvasView) -> TerminalPanePresentationView? {
@@ -311,6 +328,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
   /// smaller allocation.
   func applyPanePresentationPreferences(_ preferences: TerminalPreferences) {
     visualBellEnabled = preferences.desktop.visualBell
+    notificationPolicy = preferences.desktop.notifications
     if updatePanePresentation(preferences) { reconcileLayout() }
   }
   /// The pane that pane commands act on: the one holding keyboard focus,

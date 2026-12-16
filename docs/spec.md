@@ -1531,7 +1531,7 @@ The semantic core emits `HostRequest { request_id, session_generation, origin, k
 | OSC 8 hyperlink | Store text and target; activation requires an explicit user gesture. Allow http/https/mailto; require a separate choice for other schemes and local files. |
 | OSC 52 clipboard write | Allowed without asking (personal terminal); bounded decode. |
 | OSC 52 clipboard read | Denied by default; return a defined denial/empty response without exposing clipboard text. |
-| Bell/notification | Rate-limit; no endless notification flood. |
+| Bell/notification | Rate-limit; no endless notification flood. Desktop notifications (OSC 9, OSC 777 `notify`, OSC 99): at most eight requests between two drains, three per pane at once then one every five seconds; title and body cleaned like titles and bounded (1 KiB, 4 KiB); posted only as the Notifications preference allows (off, background panes, every pane). |
 | Window resize from child | Denied in v1; size queries still work. |
 | Filesystem/image transfer | Unsupported in v1; consume safely. |
 

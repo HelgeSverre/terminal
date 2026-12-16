@@ -165,6 +165,15 @@ package final class TerminalEmulator {
   /// BEL characters since the host last asked.
   @exclusivity(unchecked) var bells: UInt32 = 0
   package func takeBells() -> UInt32 { defer { bells = 0 }; return bells }
+  /// Notifications programs asked for since the host last took them. More
+  /// than `maximumNotificationRequests` between two takes are dropped.
+  @exclusivity(unchecked) var notificationRequests: [TerminalNotificationRequest] = []
+  @exclusivity(unchecked) var notificationParser = TerminalNotificationParser()
+  static let maximumNotificationRequests = 8
+  package func takeNotificationRequests() -> [TerminalNotificationRequest] {
+    defer { notificationRequests.removeAll() }
+    return notificationRequests
+  }
   @exclusivity(unchecked) var geometryEpoch: UInt64 = 1
   // TerminalDocument deliberately restarts row IDs after a hard reset. Keep a
   // monotonic identity generation so a pending search cannot mistake a fresh
@@ -1051,6 +1060,7 @@ package final class TerminalEmulator {
     palette.reset()
     refreshGraphicsPalette()
     colorSchemeReports = false; inBandResize = false; titleStack.removeAll(keepingCapacity: true)
+    notificationParser.reset()
     multipartImage = nil
     downloads.clear()
     sixelPalette = nil; sixelDisplayMode = false; sixelCursorRight = false; sixelPrivateColorRegisters = false
