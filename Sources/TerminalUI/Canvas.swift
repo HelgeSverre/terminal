@@ -219,6 +219,11 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
       }
       clipboard.request(request, from: self.window)
     }
+    session.onClipboardRead = { [weak self] read in
+      // Without clipboard access the read is dropped, which refuses it.
+      guard let self, let clipboard = self.clipboard else { return }
+      clipboard.read(read, from: self.window)
+    }
     session.setClipboardClosedHandler { [weak clipboard] sessionID in
       clipboard?.cancel(sessionID: sessionID)
     }
@@ -557,8 +562,13 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   @objc public func clearScreen(_ sender: Any?) {
     session.clearDisplay()
   }
-  /// Pastes the general pasteboard's text.
+  /// Pastes the general pasteboard's text. A program that set mode 5522 is
+  /// told the clipboard's MIME types instead and reads what it wants.
   @objc public func paste(_ sender: Any?) {
+    if snapshot?.modes.paste_events == true, let clipboard {
+      clipboard.announcePaste(to: session)
+      return
+    }
     if let text = NSPasteboard.general.string(forType: .string) { send(text, key: 1) }
   }
   public override func selectAll(_ sender: Any?) {

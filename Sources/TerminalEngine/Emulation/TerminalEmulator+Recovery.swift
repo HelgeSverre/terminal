@@ -36,7 +36,7 @@ extension TerminalEmulator {
     ("applicationCursor", \.applicationCursor), ("applicationKeypad", \.applicationKeypad),
     ("bracketedPaste", \.bracketedPaste), ("focusReporting", \.focusReporting),
     ("reverseVideo", \.reverseVideo), ("colorSchemeReports", \.colorSchemeReports),
-    ("inBandResize", \.inBandResize),
+    ("inBandResize", \.inBandResize), ("pasteEvents", \.pasteEvents),
     ("graphemeClustering", \.graphemeClustering),
     ("sixelDisplay", \.sixelDisplayMode), ("sixelCursorRight", \.sixelCursorRight),
     ("sixelPrivateColorRegisters", \.sixelPrivateColorRegisters),

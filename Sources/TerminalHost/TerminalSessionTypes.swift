@@ -123,13 +123,17 @@ public struct LaunchSpec: Equatable {
 }
 package final class ClipboardWriteRequest {
   package let sessionID: UUID
+  /// The text: OSC 52's, or an OSC 5522 write's text/plain (empty without one).
   package let data: Data
+  /// Every MIME type of the write; OSC 52's is text/plain alone.
+  package let items: [ClipboardItem]
   private let live: () -> Bool
   private let completion: (Bool, @escaping @MainActor (Bool) -> Void) -> Void
   private var resolved = false
-  package init(sessionID: UUID, data: Data, live: @escaping () -> Bool,
+  package init(sessionID: UUID, data: Data, items: [ClipboardItem]? = nil, live: @escaping () -> Bool,
        completion: @escaping (Bool, @escaping @MainActor (Bool) -> Void) -> Void) {
     self.sessionID = sessionID; self.data = data; self.live = live; self.completion = completion
+    self.items = items ?? [ClipboardItem(mime: "text/plain", data: data)]
   }
   package var isLive: Bool { live() }
   package func resolve(_ allowed: Bool, _ result: @escaping @MainActor (Bool) -> Void) {
@@ -140,3 +144,25 @@ package final class ClipboardWriteRequest {
 }
 
 // The PTY and emulator handle are confined to this queue. Main receives immutable decoded values.
+
+/// A program's request to read the clipboard with OSC 5522. The host
+/// answers once, on the main thread; a request it drops is refused.
+package final class ClipboardRead {
+  package let sessionID: UUID
+  package let request: ClipboardReadRequest
+  private let send: (Data) -> Void
+  private var answered = false
+  package init(sessionID: UUID, request: ClipboardReadRequest, send: @escaping (Data) -> Void) {
+    self.sessionID = sessionID; self.request = request; self.send = send
+  }
+  deinit { if !answered { send(KittyClipboard.readReply(items: nil)) } }
+  /// Answers a listing request with the MIME types on the clipboard.
+  package func answer(types: [String]) { reply(KittyClipboard.readReply(types: types)) }
+  /// Answers with the data asked for, or refuses with nil.
+  package func answer(items: [ClipboardItem]?) { reply(KittyClipboard.readReply(items: items)) }
+  private func reply(_ data: Data) {
+    guard !answered else { return }
+    answered = true
+    send(data)
+  }
+}

@@ -37,3 +37,16 @@ decoded output at 1 MiB, with fallible growth and canonical RFC 4648 padding.
 Parser callbacks are individually bounded to 64 KiB even for larger caller
 slices. Truncated, aborted and oversized requests never become host writes.
 When the outstanding-request cap is full, decoding retains no output payload.
+
+## Kitty clipboard protocol (OSC 5522)
+
+OSC 5522 writes go through the same `ClipboardAccess` queue, bounds and
+ordering as OSC 52 writes, carrying every MIME type the program sent; each
+becomes its pasteboard type (`text/plain` is the string type, others go
+through `UTType`). Unlike OSC 52, OSC 5522 can read. Listing the MIME types on
+the clipboard is allowed without asking, as the protocol intends; reading data
+asks the user once per request, unless the request carries the one-time
+password the terminal sent with a paste event (mode 5522), which is scoped to
+the session, used up by one read and expires after 30 seconds. Reads return at
+most 1 MiB in all.
+

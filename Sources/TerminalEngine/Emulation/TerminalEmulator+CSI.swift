@@ -614,6 +614,7 @@ extension TerminalEmulator {
   private func modeReport(_ mode: Int, privateMode: Bool) -> Int {
     if privateMode, mode == 2031 { return colorSchemeReports ? 1 : 2 }
     if privateMode, mode == 2048 { return inBandResize ? 1 : 2 }
+    if privateMode, mode == 5522 { return pasteEvents ? 1 : 2 }
     if privateMode, mode == 2027 { return graphemeClustering ? 1 : 2 }
     let enabled: Bool
     if !privateMode {
@@ -716,6 +717,7 @@ extension TerminalEmulator {
       case 2048:
         inBandResize = enabled
         reportSizeInBand()
+      case 5522: pasteEvents = enabled
       case 5: reverseVideo = enabled
       case 69:
         leftRightMargins = enabled
@@ -738,7 +740,7 @@ extension TerminalEmulator {
     isoEraseProtection = false
     pen = TerminalStyle(); currentLink = nil; applicationCursor = false; applicationKeypad = false
     bracketedPaste = false; focusReporting = false; reverseVideo = false; mouseMode = 0; mouseEncoding = 0; modifyOtherKeys = 0; syncDeadline = nil
-    inBandResize = false
+    inBandResize = false; pasteEvents = false
     forgetLastPrinted()
     charsetSpecial = [false, false]; charsetSlot = 0
     var s = screen
