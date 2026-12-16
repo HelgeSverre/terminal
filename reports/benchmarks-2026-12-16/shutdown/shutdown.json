@@ -1,0 +1,132 @@
+{
+  "app" : "\/Users\/helge\/code\/terminal-benchmarks\/dist\/Terminal.app",
+  "load_after" : [
+    13.210000000000001,
+    12.369999999999999,
+    15.08
+  ],
+  "load_before" : [
+    15.51,
+    11.77,
+    15.06
+  ],
+  "method" : "fresh instance with its default shell, idle 1.5 s, then a quit request (NSRunningApplication.terminate)",
+  "rounds" : 5,
+  "samples" : {
+    "apple_terminal" : [
+      {
+        "process_gone_ms" : 239.77870799999999,
+        "window_gone_ms" : 232.85312500000001
+      },
+      {
+        "process_gone_ms" : 109.92045899999999,
+        "window_gone_ms" : 106.827
+      },
+      {
+        "process_gone_ms" : 110.41954200000001,
+        "window_gone_ms" : 107.550792
+      },
+      {
+        "process_gone_ms" : 111.1285,
+        "window_gone_ms" : 106.384666
+      },
+      {
+        "process_gone_ms" : 111.038167,
+        "window_gone_ms" : 108.076083
+      }
+    ],
+    "ghostty" : [
+      {
+        "process_gone_ms" : 20.895667,
+        "window_gone_ms" : 12.708375
+      },
+      {
+        "process_gone_ms" : 24.912040999999999,
+        "window_gone_ms" : 13.539875
+      },
+      {
+        "process_gone_ms" : 8.6049159999999993,
+        "window_gone_ms" : 6.004416
+      },
+      {
+        "process_gone_ms" : 8.8917920000000006,
+        "window_gone_ms" : 6.3434999999999997
+      },
+      {
+        "process_gone_ms" : 20.640374999999999,
+        "window_gone_ms" : 7.8394579999999996
+      }
+    ],
+    "iterm2" : [
+      {
+        "process_gone_ms" : 73.702833999999996,
+        "window_gone_ms" : 65.511167
+      },
+      {
+        "process_gone_ms" : 36.747624999999999,
+        "window_gone_ms" : 31.986249999999998
+      },
+      {
+        "process_gone_ms" : 40.361291999999999,
+        "window_gone_ms" : 34.789625000000001
+      },
+      {
+        "process_gone_ms" : 54.6815,
+        "window_gone_ms" : 42.573709000000001
+      },
+      {
+        "process_gone_ms" : 57.610374999999998,
+        "window_gone_ms" : 53.495792000000002
+      }
+    ],
+    "kitty" : [
+      {
+        "process_gone_ms" : 48.918458000000001,
+        "window_gone_ms" : 45.656708000000002
+      },
+      {
+        "process_gone_ms" : 59.119416999999999,
+        "window_gone_ms" : 53.924666999999999
+      },
+      {
+        "process_gone_ms" : 37.042499999999997,
+        "window_gone_ms" : 33.437790999999997
+      },
+      {
+        "process_gone_ms" : 39.948124999999997,
+        "window_gone_ms" : 33.256166999999998
+      },
+      {
+        "process_gone_ms" : 49.789499999999997,
+        "window_gone_ms" : 47.160708
+      }
+    ],
+    "terminal" : [
+      {
+        "process_gone_ms" : 57.764209000000001,
+        "window_gone_ms" : 53.022750000000002
+      },
+      {
+        "process_gone_ms" : 12.260166999999999,
+        "window_gone_ms" : 8.7606249999999992
+      },
+      {
+        "process_gone_ms" : 13.779999999999999,
+        "window_gone_ms" : 10.112417000000001
+      },
+      {
+        "process_gone_ms" : 16.058667,
+        "window_gone_ms" : 14.440042
+      },
+      {
+        "process_gone_ms" : 2114.643916,
+        "window_gone_ms" : 30.419499999999999
+      }
+    ]
+  },
+  "skipped" : {
+
+  },
+  "system" : "Version 15.6 (Build 24G84)",
+  "unit" : "milliseconds after the quit request"
+}

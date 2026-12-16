@@ -1,0 +1,60 @@
+{
+  "date": "16 December 2026",
+  "executable_sha256": "ce69889823d3186965b970a9f076e060fcce2fccc506691cc241c89cd3ebac95",
+  "hardware": "Apple M2 Max",
+  "loads": {
+    "input-latency": [
+      13.21,
+      13.45
+    ],
+    "interactive": [
+      13.45,
+      13.26
+    ],
+    "shutdown": [
+      15.51,
+      13.21
+    ],
+    "startup": [
+      18.19,
+      15.51
+    ],
+    "throughput": [
+      3.32,
+      4.38
+    ],
+    "workloads": [
+      4.38,
+      18.19
+    ]
+  },
+  "os": "Version 15.6 (Build 24G84)",
+  "power": "Now drawing from 'AC Power'",
+  "source_sha": "5c09b13484f22fbfbb4a196967a9d7e9e7162ec6",
+  "unmeasured": {},
+  "versions": {
+    "alacritty": {
+      "installed": "0.17.0",
+      "latest": "0.17.0"
+    },
+    "apple_terminal": {
+      "installed": "2.14"
+    },
+    "ghostty": {
+      "installed": "1.4.0",
+      "latest": "1.4.0"
+    },
+    "iterm2": {
+      "installed": "3.7.10",
+      "latest": "3.7.10"
+    },
+    "kitty": {
+      "installed": "0.51.1",
+      "latest": "0.51.1"
+    },
+    "wezterm": {
+      "installed": "20240203-110809-5046fc22",
+      "latest": "20240203-110809-5046fc22"
+    }
+  }
+}

@@ -68,22 +68,24 @@ import Testing
         "terminal": [["window_ms": 900.0, "reply_ms": 90.0], ["window_ms": 120.0, "reply_ms": 90.0],
                      ["window_ms": 130.0, "reply_ms": 92.0]],
         "apple_terminal": [["window_ms": 500.0], ["window_ms": 100.0], ["window_ms": 104.0]],
+        "kitty": [["window_ms": 0.0, "reply_ms": 0.0], ["window_ms": 0.0, "reply_ms": 0.0]],
       ]], to: directory + "/startup/startup.json")
 
       let sections = try Benchmarks.sections(in: directory)
       #expect(sections.map(\.title) == ["PTY throughput", "Startup"])
       let page = try Benchmarks.pageText(run: [
         "date": "16 December 2026", "source_sha": "0123456789abcdef", "unmeasured": ["interactive": "no permission"],
-        "versions": ["ghostty": ["installed": "1.4.0", "latest": "1.4.0"]],
+        "versions": ["ghostty": ["installed": "1.4.0", "latest": "1.4.0"]], "loads": ["startup": [2.5, 3.0]],
       ], sections: sections, report: "benchmarks-fixture")
       #expect(page.contains("In 5 measurements Helge Terminal is ahead of every other terminal in 4, "
         + "tied with the best of them in 0 and behind the best in 1."))
       #expect(page.contains("| PTY throughput | Short ASCII lines | 310 MiB/s | Ghostty, 200 MiB/s | Ahead, 1.55× |"))
       #expect(page.contains("| PTY throughput | Mixed Unicode | 155 MiB/s | Ghostty, 100 MiB/s | Ahead, 1.55× |"))
       #expect(page.contains("| Startup | Launch to a window on screen | 130 ms | Apple Terminal, 104 ms | Behind, 0.80× |"),
-              "the first launch is left out, and a loss is shown")
+              "the first launch is left out, a loss is shown, and a terminal without samples is not the best")
       #expect(page.contains("| Launch to the first reply to a program (ms) | **92.0** | not measured |"))
-      #expect(page.contains("Not measured: iTerm2 (already running; left alone)."))
+      #expect(page.contains("Not measured: iTerm2 (already running; left alone). The one-minute load average "
+        + "was 2.50 before these measurements and 3.00 after them."))
       #expect(page.contains("- `dev compare-interactive`: no permission."))
       #expect(page.contains("| Ghostty | 1.4.0 | 1.4.0 |"))
     }

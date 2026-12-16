@@ -117,22 +117,28 @@ enum Benchmarks {
     let app = Repository.path("dist/Terminal.app")
     let executable = app + "/Contents/MacOS/Terminal"
     let hash = try sha256(ofFile: executable)
-    let loadBefore = Host.loadAverage
-
-    try CompareTerminals.run([output.file("throughput")])
-    try CompareWorkloads.run([output.file("workloads")])
-    try CompareStartup.run([app, output.file("startup")])
-    try CompareShutdown.run([app, output.file("shutdown")])
+    // The one-minute load average before and after each comparison: other
+    // work on the machine during one of them shows on the page beside it.
+    var loads: [String: [Double]] = [:]
+    func measure(_ section: String, _ comparison: ([String]) throws -> Void, _ arguments: String...) throws {
+      let before = Host.loadAverage[0]
+      try comparison(arguments + [output.file(section)])
+      loads[section] = [before, Host.loadAverage[0]]
+    }
+    try measure("throughput", CompareTerminals.run)
+    try measure("workloads", CompareWorkloads.run)
+    try measure("startup", CompareStartup.run, app)
+    try measure("shutdown", CompareShutdown.run, app)
     // The last two post keys and watch the screen, which macOS allows only
     // to an app the user has given those permissions.
     var unmeasured: [String: String] = [:]
     if AXIsProcessTrusted() {
-      try CompareInputLatency.run([app, output.file("input-latency")])
+      try measure("input-latency", CompareInputLatency.run, app)
     } else {
       unmeasured["input-latency"] = "the app that ran the tool has no Accessibility permission"
     }
     if AXIsProcessTrusted(), CGPreflightScreenCaptureAccess() {
-      try CompareInteractive.run([output.file("interactive")])
+      try measure("interactive", CompareInteractive.run)
     } else {
       unmeasured["interactive"] = "the app that ran the tool has no Accessibility and Screen Recording permission"
     }
@@ -149,7 +155,7 @@ enum Benchmarks {
       "executable_sha256": hash, "versions": versions, "unmeasured": unmeasured,
       "hardware": host("sysctl", "-n", "machdep.cpu.brand_string"), "os": Host.system,
       "power": host("pmset", "-g", "batt").split(separator: "\n").first.map(String.init) ?? "",
-      "load_before": loadBefore, "load_after": Host.loadAverage,
+      "loads": loads,
     ] as [String: Any], to: "run.json")
     try writePage(from: output.path)
   }
@@ -160,11 +166,21 @@ enum Benchmarks {
     let title: String
     let unit: String
     let higherIsBetter: Bool
-    /// One number per terminal that was measured.
-    var values: [String: Double]
+    /// One number per terminal that was measured. A runner writes zero for a
+    /// terminal that gave it no samples, so only positive numbers are kept.
+    let values: [String: Double]
+
+    init(title: String, unit: String, higherIsBetter: Bool, values: [String: Double]) {
+      self.title = title
+      self.unit = unit
+      self.higherIsBetter = higherIsBetter
+      self.values = values.filter { $0.value > 0 }
+    }
   }
 
   struct Section {
+    /// The run's subdirectory holding the comparison's result files.
+    let key: String
     let title: String
     let method: String
     var measurements: [Measurement]
@@ -180,8 +196,8 @@ enum Benchmarks {
   /// How this app stands against the best of the other terminals. `factor`
   /// is how many times better this app does, so it is below 1 when behind.
   static func standing(_ measurement: Measurement) -> (best: String, factor: Double, standing: Standing)? {
-    let others = measurement.values.filter { $0.key != "terminal" && $0.value > 0 }
-    guard let ours = measurement.values["terminal"], ours > 0,
+    let others = measurement.values.filter { $0.key != "terminal" }
+    guard let ours = measurement.values["terminal"],
           let best = others.max(by: { ($0.value < $1.value) == measurement.higherIsBetter }) else { return nil }
     let factor = measurement.higherIsBetter ? ours / best.value : best.value / ours
     return (best.key, factor, abs(factor - 1) < tieMargin ? .tied : factor > 1 ? .ahead : .behind)
@@ -213,7 +229,7 @@ enum Benchmarks {
       }
       let titles = ["Short ASCII lines", "Long ASCII lines", "ANSI truecolor", "Mixed Unicode"]
       sections.append(Section(
-        title: "PTY throughput",
+        key: "throughput", title: "PTY throughput",
         method: """
           A program inside each terminal writes \(try megabytes(report, "bytes_per_run")) MiB of one kind of text \
           to an alternate screen of 100 × 30 cells and waits for the reply to a cursor-position query, which \
@@ -236,7 +252,7 @@ enum Benchmarks {
       }
       let lines = ReportValue.integer(report["history_lines"]) ?? 0
       sections.append(Section(
-        title: "Scrollback, redraw load and memory",
+        key: "workloads", title: "Scrollback, redraw load and memory",
         method: """
           One program per terminal, on a 160 × 48 primary screen with \(lines) lines of history \
           (`dev compare-workloads`). It floods styled, mixed-script lines into the scrollback five times, \
@@ -262,7 +278,7 @@ enum Benchmarks {
 
     if let report = try report("startup/startup.json") {
       sections.append(Section(
-        title: "Startup",
+        key: "startup", title: "Startup",
         method: """
           A new instance of each terminal is launched from its executable \
           \(ReportValue.integer(report["rounds"]) ?? 0) times, in rotating order; the first launch of each is \
@@ -280,7 +296,7 @@ enum Benchmarks {
 
     if let report = try report("shutdown/shutdown.json") {
       sections.append(Section(
-        title: "Quitting",
+        key: "shutdown", title: "Quitting",
         method: """
           Each terminal runs its default shell for 1.5 seconds and is then asked to quit the way Command-Q \
           does. The median of \(ReportValue.integer(report["rounds"]) ?? 0) quits is shown \
@@ -302,7 +318,7 @@ enum Benchmarks {
         })
       }
       sections.append(Section(
-        title: "Key to program",
+        key: "input-latency", title: "Key to program",
         method: """
           A key event is posted to the terminal and timed until a program inside it reads the byte, over \
           \(ReportValue.integer(report["keys"]) ?? 0) keys: with the program idle, and while it floods the \
@@ -323,7 +339,7 @@ enum Benchmarks {
                     values: values(apps) { ReportValue.number(($0[part] as? [String: Any])?[key]) })
       }
       sections.append(Section(
-        title: "Key to screen, scrolling and resizing",
+        key: "interactive", title: "Key to screen, scrolling and resizing",
         method: """
           A key event is posted and timed until a screen capture at 240 frames a second shows the change; \
           50,000 lines are scrolled with the wheel while distinct frames are counted; and a window holding \
@@ -389,8 +405,8 @@ enum Benchmarks {
       "",
       "The factor is how many times better Helge Terminal does than the best other terminal in that row: "
         + "more throughput or frames, or less time, processor use or memory. A factor within "
-        + "\(Int(tieMargin * 100))% of 1 is a tie. Every measurement of the run is on this page, and each "
-        + "section says what its numbers leave out.",
+        + "\(Int(tieMargin * 100))% of 1 is a tie. Every measurement of the run is on this page; each "
+        + "section says what its numbers leave out and how busy the machine was.",
     ]
 
     for section in sections {
@@ -407,8 +423,14 @@ enum Benchmarks {
         lines.append("| \(measurement.title) (\(measurement.unit)) | " + cells.joined(separator: " | ") + " |")
       }
       let left = section.skipped.sorted { $0.key < $1.key }.map { "\(title($0.key)) (\($0.value))" }
-      lines += ["", "The best number in each row is bold."
-        + (left.isEmpty ? "" : " Not measured: " + left.joined(separator: "; ") + ".")]
+      let load = (run["loads"] as? [String: [Double]])?[section.key] ?? []
+      var note = "The best number in each row is bold."
+      if !left.isEmpty { note += " Not measured: " + left.joined(separator: "; ") + "." }
+      if load.count == 2 {
+        note += " The one-minute load average was \(number(load[0])) before these measurements and "
+        note += "\(number(load[1])) after them."
+      }
+      lines += ["", note]
     }
 
     let unmeasured = run["unmeasured"] as? [String: String] ?? [:]
@@ -428,7 +450,6 @@ enum Benchmarks {
       lines.append("| \(reference.title) | \(version["installed"] ?? "") "
         + "| \(version["latest"] ?? "comes with macOS") |")
     }
-    func load(_ key: String) -> String { number((run[key] as? [Double])?.first ?? 0) }
     lines += [
       "",
       "The latest release is the version in [Homebrew's cask index](https://formulae.brew.sh/cask/) when the "
@@ -436,8 +457,7 @@ enum Benchmarks {
         + "measured has SHA-256 `\(run["executable_sha256"] as? String ?? "")`.",
       "",
       "\(run["hardware"] as? String ?? ""), \(run["os"] as? String ?? ""). \(run["power"] as? String ?? ""). "
-        + "The one-minute load average was \(load("load_before")) before the run and \(load("load_after")) "
-        + "after it. Every terminal is started as a separate instance with settings written for the run; "
+        + "Every terminal is started as a separate instance with settings written for the run; "
         + "instances and settings the user has are left alone. The result files are in "
         + "[reports/\(report)](../reports/\(report)).",
       "", "## Measuring again", "",
