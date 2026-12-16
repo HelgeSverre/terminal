@@ -526,7 +526,7 @@ Project width policy:
 
 - Ordinary printable scalars occupy one cell; East Asian wide/fullwidth text occupies two.
 - Ambiguous-width characters occupy one by default, with a profile option for two. Changing this option applies to new sessions in v1.
-- Supported emoji presentation sequences, regional-indicator pairs, and emoji ZWJ clusters occupy two; VS15/VS16 use the pinned emoji presentation data and the explicit repair behavior below.
+- Supported emoji presentation sequences, regional-indicator pairs and emoji ZWJ clusters occupy two. So do a regional indicator without a partner and an emoji modifier (U+1F3FB–U+1F3FF) that does not follow an `Emoji_Modifier_Base`; such a modifier starts a cell of its own rather than joining the one before, as wcwidth places it, although UAX #29 joins it. VS15/VS16 use the pinned emoji presentation data and the explicit repair behavior below.
 - Combining extensions modify their cluster rather than advancing the cursor.
 - An isolated combining mark without an attachable predecessor occupies one fallback cell. Render a dotted-circle aid, but preserve only the original text in copy/search.
 - Zero-width default-ignorable format scalars can extend a valid open cluster under the segmentation rules. With no attachable base, consume them without placement or copy text in this v1 policy; do not defer them to an unrelated future character. This includes an isolated ZWJ. A standalone combining mark uses the separate fallback policy above.

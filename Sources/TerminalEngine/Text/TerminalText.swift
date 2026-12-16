@@ -22,12 +22,20 @@ enum TerminalText {
     private var extendedPictographicTail = false
     private var zwjAfterExtendedPictographic = false
     private var linkerTail = false
+    private var afterModifierBase = false
     /// Layout by code point width, as with mode 2027 reset: every scalar
     /// with a width starts a cell, and one without joins the cell before.
     /// This is what a program that sums `wcwidth` expects.
     private(set) var legacy = false
+    /// Segment for cell placement rather than strict UAX #29: an emoji
+    /// modifier that does not follow an `Emoji_Modifier_Base` starts a cell
+    /// of its own, as wcwidth places it, instead of joining the cell before.
+    private(set) var placement = false
 
-    init(legacy: Bool = false) { self.legacy = legacy }
+    init(legacy: Bool = false, placement: Bool = false) {
+      self.legacy = legacy
+      self.placement = placement
+    }
 
     mutating func push(_ scalar: Unicode.Scalar) -> Bool {
       push(scalar, category: TerminalText.category(of: scalar))
@@ -43,7 +51,7 @@ enum TerminalText {
     @inline(__always)
     @discardableResult mutating func pushPrintableASCII() -> Bool {
       let boundary = printableASCIIStartsCluster
-      self = Segmenter(legacy: legacy)
+      self = Segmenter(legacy: legacy, placement: placement)
       previous = .other
       return boundary
     }
@@ -84,6 +92,8 @@ enum TerminalText {
       case (.some(.lv), .v), (.some(.lv), .t), (.some(.v), .v), (.some(.v), .t):
         boundary = false
       case (.some(.lvt), .t), (.some(.t), .t): boundary = false
+      case (_, .extend) where placement && !afterModifierBase && (0x1F3FB...0x1F3FF).contains(scalar.value):
+        boundary = true
       case (_, .extend), (_, .zwj), (_, .spacingMark), (.some(.prepend), _): boundary = false
       case (_, .incbConsonant) where linkerTail: boundary = false
       case (.some(.zwj), .extendedPictographic) where zwjAfterExtendedPictographic: boundary = false
@@ -105,6 +115,8 @@ enum TerminalText {
       } else if !((current == .extend || current == .zwj) && scalar.value != 0x200c) {
         linkerTail = false
       }
+      afterModifierBase = placement && current == .extendedPictographic
+        && TerminalWidth.isEmojiModifierBase(scalar.value)
       previous = current
       return boundary
     }

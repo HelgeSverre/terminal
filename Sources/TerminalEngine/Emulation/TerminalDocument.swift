@@ -84,7 +84,7 @@ struct TerminalDocument {
   // writer hold that screen exactly once without accidentally extending an
   // inout row borrow across a wrap or scroll.
   private struct PrintState {
-    var segmenter = TerminalText.Segmenter()
+    var segmenter = TerminalText.Segmenter(placement: true)
     var openCluster: (row: Int, column: Int)?
     var retainedScalars = 0
     var capped = false
@@ -100,7 +100,7 @@ struct TerminalDocument {
     var legacy = false
 
     mutating func reset() {
-      segmenter = TerminalText.Segmenter(legacy: legacy)
+      segmenter = TerminalText.Segmenter(legacy: legacy, placement: true)
       openCluster = nil
       retainedScalars = 0
       capped = false

@@ -10,9 +10,10 @@ import Foundation
 package func terminalPreeditCellWidth(_ text: String) -> Int { TerminalWidth.width(of: text) }
 
 /// Unicode-18 terminal-cell width, with the non-CJK semantics of
-/// `unicode-width` 0.2.3.  This deliberately operates on Unicode scalars
-/// instead of `Character`: platform Unicode data must not change terminal
-/// placement.
+/// `unicode-width` 0.2.3, except where wcwidth differs and terminals follow
+/// it: a regional indicator without a partner takes two cells.  This
+/// deliberately operates on Unicode scalars instead of `Character`: platform
+/// Unicode data must not change terminal placement.
 enum TerminalWidth {
   static let unicodeVersion = "18.0.0"
   static let unicodeWidthVersion = "0.2.3"
@@ -137,9 +138,12 @@ enum TerminalWidth {
       case (.emojiModifier, let value) where isEmojiModifierBase(value):
         return (0, .emojiPresentation)
 
-      // Regional indicators.
-      case (.regionalIndicator, 0x1F1E6...0x1F1FF), (.severalRegionalIndicator, 0x1F1E6...0x1F1FF):
-        return (1, .severalRegionalIndicator)
+      // Regional indicators: a lone indicator takes two cells, a pair is one
+      // two-cell flag, and longer runs pair off two cells at a time.
+      case (.regionalIndicator, 0x1F1E6...0x1F1FF):
+        return (0, .severalRegionalIndicator)
+      case (.severalRegionalIndicator, 0x1F1E6...0x1F1FF):
+        return (2, .regionalIndicator)
 
       // Emoji ZWJ, keycap, flag, modifier and tag sequences.
       case (.emojiPresentation, 0x200D), (.severalRegionalIndicator, 0x200D),
@@ -151,11 +155,11 @@ enum TerminalWidth {
         return (0, .emojiPresentation)
       case (.vs16KeycapZWJEmojiPresentation, 0x30...0x39), (.vs16KeycapZWJEmojiPresentation, 0x23), (.vs16KeycapZWJEmojiPresentation, 0x2A):
         return (0, .emojiPresentation)
-      case (.zwjEmojiPresentation, 0x1F1E6...0x1F1FF): return (1, .regionalIndicatorZWJPresentation)
+      case (.zwjEmojiPresentation, 0x1F1E6...0x1F1FF): return (2, .regionalIndicatorZWJPresentation)
       case (.regionalIndicatorZWJPresentation, 0x1F1E6...0x1F1FF), (.oddRegionalIndicatorZWJPresentation, 0x1F1E6...0x1F1FF):
-        return (-1, .evenRegionalIndicatorZWJPresentation)
+        return (-2, .evenRegionalIndicatorZWJPresentation)
       case (.evenRegionalIndicatorZWJPresentation, 0x1F1E6...0x1F1FF):
-        return (3, .oddRegionalIndicatorZWJPresentation)
+        return (4, .oddRegionalIndicatorZWJPresentation)
       case (.zwjEmojiPresentation, 0x1F3FB...0x1F3FF): return (0, .emojiModifier)
       case (.zwjEmojiPresentation, 0xE007F): return (0, .tagEndZWJEmojiPresentation)
       case (.tagEndZWJEmojiPresentation, 0xE0061...0xE007A): return (0, .tagA1EndZWJEmojiPresentation)
@@ -208,7 +212,7 @@ enum TerminalWidth {
     case 0x10C03: return (1, .oldTurkicLetterOrkhonI)
     case 0x16D67: return (1, .kiratRaiVowelSignE)
     case 0x16D68: return (1, .kiratRaiVowelSignAI)
-    case 0x1F1E6...0x1F1FF: return (1, .regionalIndicator)
+    case 0x1F1E6...0x1F1FF: return (2, .regionalIndicator)
     case 0x1F3FB...0x1F3FF: return (2, .emojiModifier)
     default: return (2, .emojiPresentation)
     }
@@ -228,7 +232,7 @@ enum TerminalWidth {
     return TerminalWidthTables.contains(TerminalWidthTables.textPresentationLeaves[index], UInt8(scalar & 0xFF))
   }
 
-  private static func isEmojiModifierBase(_ scalar: UInt32) -> Bool {
+  static func isEmojiModifierBase(_ scalar: UInt32) -> Bool {
     let index: Int
     switch scalar >> 8 { case 0x26: index = 0; case 0x27: index = 1; case 0x1F3: index = 2; case 0x1F4: index = 3; case 0x1F5: index = 4; case 0x1F6: index = 5; case 0x1F9: index = 6; case 0x1FA: index = 7; default: return false }
     return TerminalWidthTables.contains(TerminalWidthTables.emojiModifierLeaves[index], UInt8(scalar & 0xFF))
