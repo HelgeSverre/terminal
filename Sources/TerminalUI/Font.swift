@@ -108,8 +108,11 @@ package enum TerminalFont {
       selected = CTFontCreateWithFontDescriptor(descriptor, CTFontGetSize(font), nil)
       icon = true
     }
+    // CoreText draws nothing for a SOFT HYPHEN outside a line break; in a
+    // terminal it has a cell, and shows as the hyphen it stands for.
+    let drawn = text == "\u{AD}" ? "-" : text
     func line(_ value: CTFont) -> CTLine {
-      CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
+      CTLineCreateWithAttributedString(NSAttributedString(string: drawn, attributes: [
         .font: value, NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 1, alpha: 1),
         .ligature: ligatures ? 1 : 0]))
     }

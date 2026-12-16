@@ -420,7 +420,9 @@ extension TerminalText {
     fileprivate let bits: UInt8
     fileprivate init(bits: UInt8) { self.bits = bits }
     fileprivate init(computing scalar: Unicode.Scalar) {
-      let category = TerminalText.category(of: scalar)
+      // SOFT HYPHEN is a format control in Unicode, but terminals that print
+      // it give it a cell of its own, as wcwidth does: print it as text.
+      let category = scalar.value == 0xAD ? .other : TerminalText.category(of: scalar)
       let width = TerminalWidth.width(of: scalar)
       // `category(of:)` never yields the last case, so sixteen values remain.
       precondition(category.rawValue < 16 && (0...3).contains(width))

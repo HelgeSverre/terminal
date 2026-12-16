@@ -90,4 +90,40 @@ import Testing
       #expect(try #require(terminal.screen()).cursorColumn == columns, "\(text.debugDescription)")
     }
   }
+
+  /// wcwidth's answers where terminals disagree: SOFT HYPHEN and two Khmer
+  /// signs take one cell, and VS15 narrows a wide emoji to one.
+  @Test static func softHyphenKhmerSignsAndWideTextPresentation() throws {
+    #expect(TerminalWidth.width(of: "\u{AD}") == 1, "SOFT HYPHEN")
+    #expect(TerminalWidth.width(of: "\u{17A4}") == 1, "KHMER INDEPENDENT VOWEL QAA")
+    #expect(TerminalWidth.width(of: "\u{17D8}") == 1, "KHMER SIGN BEYYAL")
+    for value: UInt32 in [0x3030, 0x303D, 0x3297, 0x3299, 0x1F202, 0x1F21A, 0x1F22F, 0x1F237] {
+      let base = String(Unicode.Scalar(value)!)
+      #expect(TerminalWidth.width(of: base) == 2 && TerminalWidth.width(of: base + "\u{FE0F}") == 2)
+      #expect(TerminalWidth.width(of: base + "\u{FE0E}") == 1, "U+\(String(value, radix: 16)) VS15")
+    }
+    let hyphen = try #require(HeadlessTerminal(columns: 20, rows: 2))
+    hyphen.feed("co\u{AD}op")
+    let line = try #require(hyphen.screen())
+    #expect(line.cursorColumn == 5 && line.cells[0][2].text == "\u{AD}" && line.cells[0][3].text == "o")
+  }
+
+  /// A wide character narrowed by VS15 gives its second cell back, also at
+  /// the right margin, and one that wrapped stays on its new row (§7.2).
+  @Test static func textPresentationNarrowsAWideCharacterInPlace() throws {
+    for split in [false, true] {
+      func feed(_ terminal: HeadlessTerminal, _ text: String) {
+        if split { for scalar in text.unicodeScalars { terminal.feed(String(scalar)) } } else { terminal.feed(text) }
+      }
+      let margin = try #require(HeadlessTerminal(columns: 10, rows: 3))
+      feed(margin, "aaaaaaaa\u{3297}\u{FE0E}x")
+      var screen = try #require(margin.screen())
+      #expect(screen.cells[0][8].text == "\u{3297}\u{FE0E}" && screen.cells[0][9].text == "x", "split: \(split)")
+      #expect(screen.cursorRow == 0)
+      let wrapped = try #require(HeadlessTerminal(columns: 10, rows: 3))
+      feed(wrapped, "aaaaaaaaa\u{3297}\u{FE0E}x")
+      screen = try #require(wrapped.screen())
+      #expect(screen.cells[1][0].text == "\u{3297}\u{FE0E}" && screen.cells[1][1].text == "x", "split: \(split)")
+    }
+  }
 }
