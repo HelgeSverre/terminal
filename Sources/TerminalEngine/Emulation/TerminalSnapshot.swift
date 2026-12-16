@@ -234,6 +234,8 @@ package struct ModesSnapshot: Decodable, Equatable {
   package let newline: Bool?
   /// The OSC 22 pointer shape the program set; nil leaves it to the host.
   package var pointer_shape: String? = nil
+  /// Mode 5522: a paste announces the clipboard's MIME types instead.
+  package var paste_events: Bool? = nil
 }
 package struct ImageKey: Hashable {
   package let id: UInt32

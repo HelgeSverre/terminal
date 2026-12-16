@@ -211,6 +211,11 @@ public final class TerminalSession: @unchecked Sendable {
   /// Called once, when the child has exited and its last output is parsed.
   public var onEnd: (@MainActor (SessionEnd) -> Void)?
   package var onClipboardWrite: (@MainActor (ClipboardWriteRequest) -> Void)?
+  /// A program asks to read the clipboard (OSC 5522). Without a handler it is refused.
+  package var onClipboardRead: (@MainActor (ClipboardRead) -> Void)?
+  /// Identifies this session's clipboard requests, for a host that scopes
+  /// a paste event's password to the session.
+  package var clipboardID: UUID { clipboardSessionID }
   /// A bounded completed-file offer. No dialog or file write is initiated by
   /// the session. With no handler, offers are dismissed.
   public var onDownload: (@MainActor (TerminalDownloadRequest) -> Void)?
@@ -702,7 +707,8 @@ public final class TerminalSession: @unchecked Sendable {
         publishNeeded = true
       }
     case .clipboardDecision(let requestID, let allowed, let completion):
-      let accepted = acceptingClipboardRequests && (core?.completeClipboardRequest(requestID) ?? false)
+      let accepted = acceptingClipboardRequests && (core?.completeClipboardRequest(requestID, allowed: allowed) ?? false)
+      drainReplies()
       DispatchQueue.main.async { completion(accepted && allowed) }
     case .downloadDecision(let requestID, let take, let completion):
       let file = core?.resolveDownload(requestID, take: take)
@@ -936,9 +942,19 @@ public final class TerminalSession: @unchecked Sendable {
     enqueueWrite(data)
   }
   private func drainClipboardWrites() {
-    for (requestID, data) in core?.takeClipboardRequests() ?? [] {
+    for read in core?.takeClipboardReads() ?? [] {
+      let request = ClipboardRead(sessionID: clipboardSessionID, request: read) { [weak self] reply in
+        self?.rawInput(reply)
+      }
+      DispatchQueue.main.async { [weak self, request] in
+        guard let self, self.acceptingClipboardRequests, let handler = self.onClipboardRead else { return }
+        handler(request)
+      }
+    }
+    for (requestID, items) in core?.takeClipboardWrites() ?? [] {
+      let data = items.first { $0.mime == "text/plain" }?.data ?? Data()
       let request = ClipboardWriteRequest(
-        sessionID: clipboardSessionID, data: data,
+        sessionID: clipboardSessionID, data: data, items: items,
         live: { [weak self] in self?.acceptingClipboardRequests == true },
         completion: { [weak self] allowed, completion in
           guard let self else { DispatchQueue.main.async { completion(false) }; return }

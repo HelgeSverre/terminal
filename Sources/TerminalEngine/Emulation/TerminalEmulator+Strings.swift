@@ -77,6 +77,19 @@ extension TerminalEmulator {
         }
         screen = current
       }
+      else if command == "5522" {
+        switch kittyClipboard.consume(value) {
+        case .none: break
+        case .reply(let reply): replies.append(contentsOf: reply.utf8)
+        case .write(let items):
+          if !enqueueClipboard(items, kitty: true) {
+            replies.append(contentsOf: "\u{1b}]5522;type=write:status=EBUSY\u{1b}\\".utf8)
+          }
+        case .read(let request):
+          if clipboardReads.count < 4 { clipboardReads.append(request) }
+          else { replies.append(contentsOf: "\u{1b}]5522;type=read:status=EBUSY\u{1b}\\".utf8) }
+        }
+      }
       else if command == "22" {
         if let reply = applyPointerShape(value) { replies.append(contentsOf: reply.utf8) }
       }
@@ -211,8 +224,11 @@ extension TerminalEmulator {
     showPicture(width: width, height: height, rgba: rgba, columns: min(wide, 4096), rows: min(tall, 4096), below: false,
       frames: frames, stretch: !request.preservesAspectRatio)
   }
-  func enqueueClipboard(_ data: Data) {
-    guard data.count <= OSC52Decoder.maximumDecodedBytes, pendingClipboardRequests.count < 4 else { return }
+  func enqueueClipboard(_ data: Data) { _ = enqueueClipboard([ClipboardItem(mime: "text/plain", data: data)]) }
+  /// Queues a write for the host; false when four already wait.
+  func enqueueClipboard(_ items: [ClipboardItem], kitty: Bool = false) -> Bool {
+    guard items.reduce(0, { $0 + $1.data.count }) <= OSC52Decoder.maximumDecodedBytes,
+      pendingClipboardRequests.count < 4 else { return false }
     var requestID = nextClipboardRequestID
     repeat {
       nextClipboardRequestID &+= 1
@@ -221,7 +237,9 @@ extension TerminalEmulator {
       requestID = nextClipboardRequestID
     } while true
     pendingClipboardRequests.insert(requestID)
-    clipboardRequests.append((requestID, data))
+    if kitty { kittyClipboardWrites.insert(requestID) }
+    clipboardRequests.append((requestID, items))
+    return true
   }
   static let maximumPointerShapes = 16
 
