@@ -715,6 +715,54 @@ import TerminalInterop
     await expectOwnedReaped()
   }
 
+  @Test func inBandResizeReportsFollowThePTYSize() async throws {
+    defer { ownedSessions.forEach { $0.close() } }
+    // A program that sets mode 2048 gets a report when it sets it and one
+    // for each size the PTY takes during a drag: superseded sizes are
+    // skipped for the report as for TIOCSWINSZ, and the last is the final size.
+    let script = #"""
+      STDOUT.sync = true
+      system("stty raw -echo")
+      print "\e[?2048h"
+      print "IN_BAND_READY"
+      buffer = +""
+      reports = []
+      loop do
+        c = STDIN.read(1)
+        break if c == "q"
+        buffer << c
+        if buffer =~ /\e\[48;(\d+);(\d+);\d+;\d+t\z/
+          reports << "#{$1}x#{$2}"
+          buffer = +""
+        end
+      end
+      print "IN_BAND reports=#{reports.join(',')} size=#{`stty size`.strip.sub(' ', 'x')} END"
+      sleep 0.1
+      """#
+    let session = own(TerminalSession(launch: rubySpec(script, [])))
+    var requested = false
+    var result: String?
+    session.onSnapshot = { snapshot in
+      let text = snapshot.rows.flatMap { $0.cells }.map { $0.text }.joined()
+      if !requested && text.contains("IN_BAND_READY") {
+        requested = true
+        for columns in [60, 61, 62, 63] { session.resize(cols: columns, rows: 20) }
+        #expect(session.input("q"), "input was not admitted")
+      }
+      if let start = text.range(of: "IN_BAND reports="), let end = text.range(of: " END", range: start.upperBound..<text.endIndex) {
+        result = String(text[start.upperBound..<end.lowerBound])
+      }
+    }
+    _ = await TestEnvironment.wait(seconds: 8) { result != nil }
+    let parts = (result ?? "").split(separator: " ")
+    let reports = parts.first.map { $0.split(separator: ",").map(String.init) } ?? []
+    #expect(reports.first == "24x80", "the report when the mode is set: \(result ?? "none")")
+    #expect(reports.last == "20x63" && parts.last == "size=20x63", "the final size: \(result ?? "none")")
+    #expect((2...5).contains(reports.count), "one report per size the PTY took: \(result ?? "none")")
+    session.close()
+    await expectOwnedReaped()
+  }
+
   @Test func committedResizeBeforeLaterInput() async throws {
     defer { ownedSessions.forEach { $0.close() } }
     // The reflow fixture builds enough wide history to require the bridge's

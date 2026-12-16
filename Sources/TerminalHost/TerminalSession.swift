@@ -749,6 +749,9 @@ public final class TerminalSession: @unchecked Sendable {
           }
           EarlyChild.noteGrid(size)
         }
+        // A mode 2048 report follows the new size, which the program can
+        // then also read with TIOCGWINSZ.
+        drainReplies()
       case .rejected(let reason, _):
         resizePending = false
         precondition(queuedResizeCount > 0)
