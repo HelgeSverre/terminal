@@ -13,7 +13,7 @@ enum TerminfoSmoke {
   static let entry = "helge-terminal"
   static let required = ["am", "bce", "km", "mir", "msgr", "colors#256", "pairs#32767"]
   /// Capabilities an inherited entry could bring in that the terminal does not support.
-  static let unsupported = ["blink", "xenl", "Ms", "Cr", "Cs", "Ss", "XT"]
+  static let unsupported = ["blink", "xenl", "Cr", "Cs", "XT"]
 
   /// What `tput` must print for each capability and its parameters.
   static let strings: [(capability: String, expected: String)] = [
@@ -32,6 +32,15 @@ enum TerminfoSmoke {
     ("kend", "\u{1B}OF"),
     ("kent", "\u{1B}OM"),
     ("sgr0", "\u{1B}(B\u{1B}[0m"),
+    ("sitm", "\u{1B}[3m"),
+    ("ritm", "\u{1B}[23m"),
+    ("Ms c aGk=", "\u{1B}]52;c;aGk=\u{1B}\\"),
+    ("Ss 5", "\u{1B}[5 q"),
+    ("Se", "\u{1B}[0 q"),
+    ("Smulx 3", "\u{1B}[4:3m"),
+    ("Setulc 16711690", "\u{1B}[58:2::255:0:10m"),
+    ("Sync 1", "\u{1B}[?2026h"),
+    ("Sync 2", "\u{1B}[?2026l"),
   ]
 
   static let lineDrawingInput = "`afgijklmnopqrstuvwxyz{|}~"

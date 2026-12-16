@@ -24,7 +24,38 @@ enum TerminalQueries {
       + (rejected ? invalid : "")
   }
 
+  /// Output capabilities of the `helge-terminal` terminfo entry
+  /// (`Resources/Terminal/Terminal.terminfo`), by terminfo name, with the
+  /// entry's exact strings. A test compiles the entry and compares each one.
+  static let output: [String: String] = [
+    "pairs": "32767",
+    "acsc": "``aaffggiijjkkllmmnnooppqqrrssttuuvvwwxxyyzz{{||}}~~",
+    "setaf": "\u{1b}[%?%p1%{8}%<%t3%p1%d%e%p1%{16}%<%t9%p1%{8}%-%d%e38;5;%p1%d%;m",
+    "setab": "\u{1b}[%?%p1%{8}%<%t4%p1%d%e%p1%{16}%<%t10%p1%{8}%-%d%e48;5;%p1%d%;m",
+    "sgr0": "\u{1b}(B\u{1b}[0m",
+    "sitm": "\u{1b}[3m",
+    "ritm": "\u{1b}[23m",
+    "smcup": "\u{1b}[?1049h",
+    "rmcup": "\u{1b}[?1049l",
+    "civis": "\u{1b}[?25l",
+    "cnorm": "\u{1b}[?25h",
+    // Extensions: OSC 52 writes, DECSCUSR, styled and colored underlines,
+    // synchronized output.
+    "Ms": "\u{1b}]52;%p1%s;%p2%s\u{1b}\\",
+    "Ss": "\u{1b}[%p1%d q",
+    "Se": "\u{1b}[0 q",
+    "Smulx": "\u{1b}[4:%p1%dm",
+    "Setulc": "\u{1b}[58:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%d%;m",
+    "Sync": "\u{1b}[?2026%?%p1%{1}%-%tl%eh%;",
+  ]
+  /// Termcap names for capabilities in `output`.
+  private static let termcapNames = [
+    "pa": "pairs", "ac": "acsc", "AF": "setaf", "AB": "setab", "me": "sgr0", "ZH": "sitm", "ZR": "ritm",
+    "ti": "smcup", "te": "rmcup", "vi": "civis", "ve": "cnorm",
+  ]
+
   private static func capability(_ name: String, applicationCursor: Bool) -> String? {
+    if let value = output[termcapNames[name] ?? name] { return value }
     let cursor = applicationCursor ? "\u{1b}O" : "\u{1b}["
     switch name {
     case "TN", "name": return "helge-terminal"

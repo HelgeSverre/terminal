@@ -23,7 +23,8 @@ to inspect that compiled result.
 | 256 indexed colors and advertised SGR styles (bold, dim, conceal, reverse, underline) | Advertised | `setaf`/`setab` use standard xterm-compatible ANSI/256-color SGR; `Renderer.swift` visibly applies each listed style. Blink renders, but the entry does not advertise it until the expansion and replay test covers it. |
 | Alternate screen, application cursor/keypad | Advertised | `?1049`, `?1`, `ESC =`, and `ESC >` map to owned screen/input modes. |
 | DEC line drawing and supported keys | Advertised | `acsc` matches the DEC graphics mapping; key strings match `TerminalInputEncoder.swift`. |
-| Audible/visual bell, OSC 52, window operations, title-stack, dynamic color allocation, cursor-style extensions | Not advertised | The entry declares only capabilities its test covers. The emulator implements a visual bell, the title stack, dynamic colors and cursor styles; they have not been audited into the entry. OSC 52 writes have a separate [permission policy](osc52-clipboard.md); reads are denied. |
+| Italics, OSC 52 writes (`Ms`), cursor styles (`Ss`/`Se`), styled and colored underlines (`Smulx`/`Setulc`), synchronized output (`Sync`) | Advertised (`Ms` and the capitalized ones are `tic -x` extensions) | `dev terminfo-smoke` checks each expansion with `tput`; the SGR parser accepts the colon form `Setulc` emits. OSC 52 writes follow the [clipboard policy](osc52-clipboard.md); reads answer empty. Primary device attributes list OSC 52 as extension 52. |
+| Audible/visual bell, window operations, title-stack, dynamic color allocation | Not advertised | The entry declares only capabilities its test covers. The emulator implements a visual bell, the title stack and dynamic colors; they have not been audited into the entry. |
 | Direct-color terminfo extension | Not advertised as `RGB` | RGB SGR rendering works and `COLORTERM=truecolor` is exported, but `colors#256` remains the stable terminfo promise until direct-color ncurses behavior is tested across supported client versions. XTGETTCAP does answer `RGB` and `Tc`; only the compiled entry withholds them. |
 
 The SGR sequences use the same 256-color forms documented by
@@ -55,3 +56,11 @@ Therefore a future custom-TERM switch requires all of the following:
 Until then, `xterm-256color` is the explicit compatibility fallback from spec
 section 8.4, while the bundled entry provides an honest, version-controlled
 capability contract for packaging and future installation.
+
+## XTGETTCAP
+
+A program can ask the terminal itself, which also works over SSH. XTGETTCAP
+(`DCS + q name ST`) answers the key strings for the current cursor-key mode,
+`TN`, `Co`/`colors`, `RGB`/`Tc`, and the output capabilities listed in
+`TerminalQueries.output`, with the entry's exact strings.
+`TerminalProtocolDiscoveryTests` compiles the entry and compares every one.
