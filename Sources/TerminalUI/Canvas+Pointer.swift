@@ -44,9 +44,44 @@ extension TerminalCanvasView {
     guard ownsPointer(locationInWindow: event.locationInWindow) else { return }
     // Cursor invalidation must not turn into a synthetic pointer/key transition.
     // Mouse, modifier and snapshot events maintain the current hover target.
-    (hoveredLink == nil ? NSCursor.iBeam : NSCursor.pointingHand).set()
+    (hoveredLink == nil ? textPointer : NSCursor.pointingHand).set()
   }
-  public override func resetCursorRects() { addCursorRect(bounds, cursor: .iBeam) }
+  public override func resetCursorRects() { addCursorRect(bounds, cursor: textPointer) }
+
+  /// The pointer over the text: the shape the program set with OSC 22, or
+  /// the I-beam. A link under the pointer takes the pointing hand instead.
+  var textPointer: NSCursor { snapshot?.modes.pointer_shape.flatMap(Self.cursor(forPointerShape:)) ?? .iBeam }
+
+  /// The macOS cursor for an OSC 22 (CSS) pointer shape name.
+  static func cursor(forPointerShape name: String) -> NSCursor? {
+    switch name {
+    case "default": return .arrow
+    case "text": return .iBeam
+    case "vertical-text": return .iBeamCursorForVerticalLayout
+    case "pointer": return .pointingHand
+    case "crosshair": return .crosshair
+    case "grab": return .openHand
+    case "grabbing": return .closedHand
+    case "not-allowed", "no-drop": return .operationNotAllowed
+    case "copy": return .dragCopy
+    case "alias": return .dragLink
+    case "ew-resize": return .resizeLeftRight
+    case "e-resize": return .resizeRight
+    case "w-resize": return .resizeLeft
+    case "ns-resize": return .resizeUpDown
+    case "n-resize": return .resizeUp
+    case "s-resize": return .resizeDown
+    default: return nil
+    }
+  }
+
+  /// Shows a pointer shape the program changed, if the pointer is over this pane.
+  func pointerShapeChanged() {
+    window?.invalidateCursorRects(for: self)
+    guard let window, window.isKeyWindow, hoveredLink == nil else { return }
+    let location = window.mouseLocationOutsideOfEventStream
+    if bounds.contains(convert(location, from: nil)), ownsPointer(locationInWindow: location) { textPointer.set() }
+  }
 
   private func linkOccurrence(locationInWindow: NSPoint) -> VisibleLinkProjection.Occurrence? {
     guard let snapshot, snapshot.cols > 0, !snapshot.rows.isEmpty else { return nil }
@@ -93,7 +128,7 @@ extension TerminalCanvasView {
       ? linkOccurrence(locationInWindow: locationInWindow) : nil
     if hoveredLink != value { hoveredLink = value; redraw() }
     updateLinkTargetPreview(pointer: point)
-    if active { (value == nil ? NSCursor.iBeam : NSCursor.pointingHand).set() }
+    if active { (value == nil ? textPointer : NSCursor.pointingHand).set() }
   }
   func updateLinkTargetPreview(pointer: NSPoint? = nil) {
     guard let target = hoveredLink?.target else {

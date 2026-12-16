@@ -1063,6 +1063,7 @@ package final class TerminalEmulator {
     palette.reset()
     refreshGraphicsPalette()
     colorSchemeReports = false; inBandResize = false; titleStack.removeAll(keepingCapacity: true)
+    primary.pointerShapes.removeAll(); alternate.pointerShapes.removeAll()
     notificationParser.reset()
     multipartImage = nil
     downloads.clear()

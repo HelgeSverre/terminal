@@ -242,7 +242,8 @@ extension TerminalEmulator {
                              visible: cursor.cursorVisible, shape: Int(cursor.cursorShape)),
       modes: ModesSnapshot(application_cursor: applicationCursor, bracketed_paste: bracketedPaste,
                            focus: focusReporting, mouse: mouseMode, sgr_mouse: sgrMouse, mouse_encoding: mouseEncoding,
-                           reverse_video: reverseVideo, newline: newlineMode),
+                           reverse_video: reverseVideo, newline: newlineMode,
+                           pointer_shape: screen.pointerShapes.last),
       alternate: usingAlternate, title: title, cwd: currentDirectory, history_rows: history.count,
       palette: colors, default_fg: foreground, default_bg: background, cursor_color: palette.cursorRGB,
       selectionPresentation: TerminalSelectionPresentation(snapshotID: selectionSnapshotID,
@@ -403,6 +404,7 @@ extension TerminalEmulator {
     metadata["cursor_color"] = palette.cursorRGB
     if var modes = metadata["modes"] as? [String: Any] {
       modes["mouse_encoding"] = mouseEncoding
+      if let shape = screen.pointerShapes.last { modes["pointer_shape"] = shape }
       metadata["modes"] = modes
     }
     metadata["cwd"] = currentDirectory as Any? ?? NSNull()
