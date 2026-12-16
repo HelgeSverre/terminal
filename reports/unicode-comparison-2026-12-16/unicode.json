@@ -1,0 +1,389 @@
+{
+  "app" : "\/Users\/helge\/code\/terminal-ucs-detect\/dist\/Terminal.app",
+  "load_after" : [
+    45.259999999999998,
+    36.609999999999999,
+    28.989999999999998
+  ],
+  "load_before" : [
+    20.149999999999999,
+    20.699999999999999,
+    20.510000000000002
+  ],
+  "measured_without_feature_probes" : {
+
+  },
+  "method" : "ucs-detect 2.3.13, default test set, once per terminal in a fresh instance; a score is the share of tested strings the terminal advanced by the width the wcwidth specification gives",
+  "scores" : {
+    "alacritty" : {
+      "bundle_version" : "0.17.0",
+      "emoji_vs15_results" : {
+        "passed" : 0,
+        "percent" : 0,
+        "total" : 158
+      },
+      "emoji_vs16_results" : {
+        "passed" : 213,
+        "percent" : 50,
+        "total" : 426
+      },
+      "emoji_zwj_results" : {
+        "passed" : 10,
+        "percent" : 0.69204152249134954,
+        "total" : 1445
+      },
+      "language_results" : {
+        "languages" : 85,
+        "percent" : 92.642828143002731
+      },
+      "narrow_results" : {
+        "passed" : 6564,
+        "percent" : 99.62057975413569,
+        "total" : 6589
+      },
+      "ri_results" : {
+        "passed" : 262,
+        "percent" : 100,
+        "total" : 262
+      },
+      "seconds_elapsed" : 4.6083875830008765,
+      "sfz_results" : {
+        "passed" : 5,
+        "percent" : 100,
+        "total" : 5
+      },
+      "software" : "alacritty",
+      "software_version" : null,
+      "sri_results" : {
+        "passed" : 0,
+        "percent" : 0,
+        "total" : 26
+      },
+      "unicode_version" : "18.0.0",
+      "unicode_wide_results" : {
+        "passed" : 527,
+        "percent" : 34.466971877043818,
+        "total" : 1529
+      },
+      "wcwidth_version" : "0.9.6"
+    },
+    "apple_terminal" : {
+      "bundle_version" : "2.14",
+      "emoji_vs15_results" : {
+        "passed" : 0,
+        "percent" : 0,
+        "total" : 158
+      },
+      "emoji_vs16_results" : {
+        "passed" : 213,
+        "percent" : 50,
+        "total" : 426
+      },
+      "emoji_zwj_results" : {
+        "passed" : 0,
+        "percent" : 0,
+        "total" : 1445
+      },
+      "language_results" : {
+        "languages" : 85,
+        "percent" : 90.240910556259195
+      },
+      "narrow_results" : {
+        "passed" : 6494,
+        "percent" : 98.558203065715588,
+        "total" : 6589
+      },
+      "ri_results" : {
+        "passed" : 259,
+        "percent" : 98.854961832061079,
+        "total" : 262
+      },
+      "seconds_elapsed" : 10.948000875003345,
+      "sfz_results" : {
+        "passed" : 5,
+        "percent" : 100,
+        "total" : 5
+      },
+      "software" : "Apple_Terminal",
+      "software_version" : "455.1",
+      "sri_results" : {
+        "passed" : 0,
+        "percent" : 0,
+        "total" : 26
+      },
+      "unicode_version" : "18.0.0",
+      "unicode_wide_results" : {
+        "passed" : 520,
+        "percent" : 34.009156311314584,
+        "total" : 1529
+      },
+      "wcwidth_version" : "0.9.6"
+    },
+    "ghostty" : {
+      "bundle_version" : "1.4.0",
+      "emoji_vs15_results" : {
+        "passed" : 158,
+        "percent" : 100,
+        "total" : 158
+      },
+      "emoji_vs16_results" : {
+        "passed" : 426,
+        "percent" : 100,
+        "total" : 426
+      },
+      "emoji_zwj_results" : {
+        "passed" : 1445,
+        "percent" : 100,
+        "total" : 1445
+      },
+      "language_results" : {
+        "languages" : 85,
+        "percent" : 99.861123832478143
+      },
+      "narrow_results" : {
+        "passed" : 6584,
+        "percent" : 99.924115950827144,
+        "total" : 6589
+      },
+      "ri_results" : {
+        "passed" : 262,
+        "percent" : 100,
+        "total" : 262
+      },
+      "seconds_elapsed" : 2.9412746669986518,
+      "sfz_results" : {
+        "passed" : 5,
+        "percent" : 100,
+        "total" : 5
+      },
+      "software" : "ghostty",
+      "software_version" : "1.4.0",
+      "sri_results" : {
+        "passed" : 26,
+        "percent" : 100,
+        "total" : 26
+      },
+      "unicode_version" : "18.0.0",
+      "unicode_wide_results" : {
+        "passed" : 1528,
+        "percent" : 99.934597776324395,
+        "total" : 1529
+      },
+      "wcwidth_version" : "0.9.6"
+    },
+    "iterm2" : {
+      "bundle_version" : "3.7.10",
+      "emoji_vs15_results" : {
+        "passed" : 0,
+        "percent" : 0,
+        "total" : 158
+      },
+      "emoji_vs16_results" : {
+        "passed" : 426,
+        "percent" : 100,
+        "total" : 426
+      },
+      "emoji_zwj_results" : {
+        "passed" : 1445,
+        "percent" : 100,
+        "total" : 1445
+      },
+      "language_results" : {
+        "languages" : 85,
+        "percent" : 92.103955018323006
+      },
+      "narrow_results" : {
+        "passed" : 6572,
+        "percent" : 99.74199423281226,
+        "total" : 6589
+      },
+      "ri_results" : {
+        "passed" : 262,
+        "percent" : 100,
+        "total" : 262
+      },
+      "seconds_elapsed" : 743.61948454200319,
+      "sfz_results" : {
+        "passed" : 5,
+        "percent" : 100,
+        "total" : 5
+      },
+      "software" : "iTerm2",
+      "software_version" : "3.7.10",
+      "sri_results" : {
+        "passed" : 26,
+        "percent" : 100,
+        "total" : 26
+      },
+      "unicode_version" : "18.0.0",
+      "unicode_wide_results" : {
+        "passed" : 552,
+        "percent" : 36.102027468933947,
+        "total" : 1529
+      },
+      "wcwidth_version" : "0.9.6"
+    },
+    "kitty" : {
+      "bundle_version" : "0.51.1",
+      "emoji_vs15_results" : {
+        "passed" : 158,
+        "percent" : 100,
+        "total" : 158
+      },
+      "emoji_vs16_results" : {
+        "passed" : 417,
+        "percent" : 97.887323943661968,
+        "total" : 426
+      },
+      "emoji_zwj_results" : {
+        "passed" : 1445,
+        "percent" : 100,
+        "total" : 1445
+      },
+      "language_results" : {
+        "languages" : 85,
+        "percent" : 68.213121915168699
+      },
+      "narrow_results" : {
+        "passed" : 6564,
+        "percent" : 99.62057975413569,
+        "total" : 6589
+      },
+      "ri_results" : {
+        "passed" : 262,
+        "percent" : 100,
+        "total" : 262
+      },
+      "seconds_elapsed" : 67.377861458000552,
+      "sfz_results" : {
+        "passed" : 0,
+        "percent" : 0,
+        "total" : 5
+      },
+      "software" : "kitty",
+      "software_version" : "0.51.1",
+      "sri_results" : {
+        "passed" : 26,
+        "percent" : 100,
+        "total" : 26
+      },
+      "unicode_version" : "18.0.0",
+      "unicode_wide_results" : {
+        "passed" : 548,
+        "percent" : 35.840418574231528,
+        "total" : 1529
+      },
+      "wcwidth_version" : "0.9.6"
+    },
+    "terminal" : {
+      "bundle_version" : "0.7.2",
+      "emoji_vs15_results" : {
+        "passed" : 150,
+        "percent" : 94.936708860759495,
+        "total" : 158
+      },
+      "emoji_vs16_results" : {
+        "passed" : 426,
+        "percent" : 100,
+        "total" : 426
+      },
+      "emoji_zwj_results" : {
+        "passed" : 1445,
+        "percent" : 100,
+        "total" : 1445
+      },
+      "language_results" : {
+        "languages" : 85,
+        "percent" : 98.824630080822544
+      },
+      "narrow_results" : {
+        "passed" : 6586,
+        "percent" : 99.954469570496286,
+        "total" : 6589
+      },
+      "ri_results" : {
+        "passed" : 262,
+        "percent" : 100,
+        "total" : 262
+      },
+      "seconds_elapsed" : 1.07414350000181,
+      "sfz_results" : {
+        "passed" : 0,
+        "percent" : 0,
+        "total" : 5
+      },
+      "software" : "HelgeTerminal",
+      "software_version" : "0.7.2",
+      "sri_results" : {
+        "passed" : 0,
+        "percent" : 0,
+        "total" : 26
+      },
+      "unicode_version" : "18.0.0",
+      "unicode_wide_results" : {
+        "passed" : 1498,
+        "percent" : 97.972531066056249,
+        "total" : 1529
+      },
+      "wcwidth_version" : "0.9.6"
+    },
+    "wezterm" : {
+      "bundle_version" : "0.1.0",
+      "emoji_vs15_results" : {
+        "passed" : 0,
+        "percent" : 0,
+        "total" : 158
+      },
+      "emoji_vs16_results" : {
+        "passed" : 213,
+        "percent" : 50,
+        "total" : 426
+      },
+      "emoji_zwj_results" : {
+        "passed" : 1445,
+        "percent" : 100,
+        "total" : 1445
+      },
+      "language_results" : {
+        "languages" : 85,
+        "percent" : 86.847730631688108
+      },
+      "narrow_results" : {
+        "passed" : 6575,
+        "percent" : 99.787524662315988,
+        "total" : 6589
+      },
+      "ri_results" : {
+        "passed" : 262,
+        "percent" : 100,
+        "total" : 262
+      },
+      "seconds_elapsed" : 189.29806541599828,
+      "sfz_results" : {
+        "passed" : 5,
+        "percent" : 100,
+        "total" : 5
+      },
+      "software" : "WezTerm",
+      "software_version" : "20240203-110809-5046fc22",
+      "sri_results" : {
+        "passed" : 0,
+        "percent" : 0,
+        "total" : 26
+      },
+      "unicode_version" : "18.0.0",
+      "unicode_wide_results" : {
+        "passed" : 318,
+        "percent" : 20.797907128842379,
+        "total" : 1529
+      },
+      "wcwidth_version" : "0.9.6"
+    }
+  },
+  "skipped" : {
+
+  },
+  "system" : "Version 15.6 (Build 24G84)",
+  "ucs_detect" : "2.3.13",
+  "unit" : "percent of tested strings; seconds for elapsed"
+}

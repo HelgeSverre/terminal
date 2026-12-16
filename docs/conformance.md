@@ -55,6 +55,77 @@ expectations for DA and DA2 (4), status strings outside the bounded subset
 The earlier 2026-11-15 baseline was 320 passes, 206 failures and 41 known
 xterm deviations with the legacy reverse-wrap profile.
 
+## Unicode width: ucs-detect
+
+[ucs-detect](https://github.com/jquast/ucs-detect), Jeff Quast's Unicode test
+for terminals, prints a code point or grapheme cluster, asks the terminal
+where the cursor went, and compares that with the width the
+[wcwidth specification](https://wcwidth.readthedocs.io/en/latest/specs.html)
+gives. Its [published results](https://ucs-detect.readthedocs.io/results.html)
+compare dozens of terminals. Run the same comparison here with:
+
+```shell
+just compare-unicode reports/unicode-comparison-YYYY-MM-DD
+```
+
+The recipe builds the app and runs `dev compare-unicode`. It runs one pinned
+ucs-detect release (`CompareUnicode.release`, through `uvx`, so it needs
+[uv](https://docs.astral.sh/uv/)) once in a fresh instance of this app and of
+every installed reference terminal: Ghostty, Kitty, WezTerm, Alacritty, iTerm2
+and Apple Terminal. iTerm2 and Apple Terminal are skipped while they are
+already open. Each terminal's full report is kept as `NAME.json`, and its
+progress and errors as `NAME.json.log`. `unicode.json` has the scores, and the table is
+printed at the end. It opens windows but does not need focus. It is not a CI
+gate.
+
+A score is the share of tested strings the terminal advanced by the expected
+width, per category, as the published results compute it for ucs-detect's
+default test set:
+
+| Category | What is printed |
+| --- | --- |
+| WIDE, NARROW | Code points whose East Asian or zero width terminals disagree on |
+| ZWJ | Emoji zero-width-joiner sequences |
+| VS16, VS15 | Emoji and text variation selectors |
+| SRI, SFZ, RI | A lone regional indicator, a lone skin-tone modifier, flags |
+| LANG | Graphemes from 85 languages, combined by geometric mean |
+
+ucs-detect also probes terminal features: DEC modes, XTGETTCAP, graphics,
+clipboard. Those results are in each report but not scored here. The published
+pages also score spillover, bidi and colors from window screenshots, which
+this comparison does not take.
+
+Measured on 2026-12-16 at `59c7deb` with ucs-detect 2.3.13, on macOS 15.6 (M2
+Max) under other projects' builds. Percent of tested strings, except time:
+
+| Terminal | WIDE | NARROW | ZWJ | VS16 | VS15 | SRI | SFZ | RI | LANG | Time (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| This terminal 0.7.2 | 98.0 | 99.95 | 100 | 100 | 94.9 | 0 | 0 | 100 | 98.8 | 1.1 |
+| Ghostty 1.4.0 | 99.9 | 99.9 | 100 | 100 | 100 | 100 | 100 | 100 | 99.9 | 2.9 |
+| Kitty 0.51.1 | 35.8 | 99.6 | 100 | 97.9 | 100 | 100 | 0 | 100 | 68.2 | 67.4 |
+| iTerm2 3.7.10 | 36.1 | 99.7 | 100 | 100 | 0 | 100 | 100 | 100 | 92.1 | 743.6 |
+| WezTerm 20240203 | 20.8 | 99.8 | 100 | 50.0 | 0 | 0 | 100 | 100 | 86.8 | 189.3 |
+| Alacritty 0.17.0 | 34.5 | 99.6 | 0.7 | 50.0 | 0 | 0 | 100 | 100 | 92.6 | 4.6 |
+| Apple Terminal 2.14 | 34.0 | 98.6 | 0 | 50.0 | 0 | 0 | 100 | 98.9 | 90.2 | 10.9 |
+
+WezTerm sometimes answers a cursor report after more than ucs-detect's default
+three seconds, so the command waits up to ten. In earlier runs it also
+stopped answering after one of ucs-detect's feature probes. When a run fails,
+the command measures that terminal again without the probes, which the width
+tests don't use, and says so.
+
+Our width tables follow Rust's `unicode-width`, and ucs-detect measures the
+wcwidth specification, which Ghostty follows. The differences that remain, and
+the capabilities ucs-detect probes for that we lack or don't advertise, are
+tracked in [#34](https://github.com/HelgeSverre/terminal/issues/34):
+standalone regional indicators and skin-tone modifiers
+([#23](https://github.com/HelgeSverre/terminal/issues/23)), Brahmic spacing
+vowel signs and Khmer subscripts
+([#24](https://github.com/HelgeSverre/terminal/issues/24)), and the contested
+VS15, soft hyphen and Khmer cases
+([#25](https://github.com/HelgeSverre/terminal/issues/25)). The summary of the
+run is in [reports/unicode-comparison-2026-12-16](../reports/unicode-comparison-2026-12-16/README.md).
+
 ## Fuzzing
 
 `Tests/TerminalTests/TerminalFuzzer.swift` makes seeded cases from the
