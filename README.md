@@ -179,7 +179,8 @@ The bundle identifier is `no.helgesverre.terminal`.
 | [Architecture](docs/architecture.md) | Runtime ownership, presentation, and resize flow |
 | [Embedding](docs/embedding.md) | Using the terminal view in another app through the Swift package |
 | [Specification](docs/spec.md) | Behavioral requirements and state-machine invariants |
-| [Benchmarks](docs/benchmarking.md) | Ghostty/Kitty comparisons, SQL output, resize stress, and measurement limits |
+| [Benchmarks](docs/benchmarks.md) | The latest measurements against Ghostty, Kitty, Alacritty, WezTerm, iTerm2 and Apple Terminal |
+| [Performance measurements](docs/benchmarking.md) | How each comparison is run, its limits, and the earlier reports |
 | [Terminal compatibility](docs/terminfo.md) | Bundled capabilities and parser coverage |
 | [Protocol coverage](docs/protocol-coverage.md) · [conformance](docs/conformance.md) | Image, input and query protocols, their tests and limits; esctest and fuzzing |
 | [Desktop controls](docs/desktop-controls.md) | Profiles, shortcuts, themes, cursor, Option keys and pane commands |

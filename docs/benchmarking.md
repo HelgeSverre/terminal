@@ -1,7 +1,14 @@
 # Performance measurements
 
+[Benchmarks](benchmarks.md) holds the latest comparison with every reference
+terminal. `just benchmarks` writes it: the command stops when an installed
+reference terminal is behind its latest release, runs the comparisons described
+below at the current commit, and rewrites the page from their results, losses
+included. `just benchmarks-page REPORT_DIRECTORY` rewrites the page from a
+finished run. The reports below are earlier measurements.
+
 The [cluster and reader report](../reports/unicode-clusters-2026-11-10/README.md)
-is the current standing: three-app, headless on both screens, input latency and
+is the last hand-written standing: three-app, headless on both screens, input latency and
 the reader experiments. The
 [direct text path report](../reports/direct-text-path-2026-11-10/README.md)
 before it holds the comparison against v0.2.4, the SQL stress, and the headless
