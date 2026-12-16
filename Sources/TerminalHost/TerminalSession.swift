@@ -93,6 +93,7 @@ public final class TerminalSession: @unchecked Sendable {
   /// Owner queue only; given to the emulator when it starts.
   private var notificationsAvailable = false
   private var pointerShapes: Set<String> = []
+  private var glyphCoverage: (@Sendable (UInt32) -> Bool)?
   var master: Int32 = -1
   var pid: Int32 = -1
   var reaped = false
@@ -382,11 +383,20 @@ public final class TerminalSession: @unchecked Sendable {
     admission.lock(); defer { admission.unlock() }
     return accepting && !interactionClosed
   }
+  /// Answers programs' font coverage queries (OSC 7771, APC 25a1) with
+  /// whether the view's fonts draw a code point. Nil leaves them unanswered.
+  package func setGlyphCoverage(_ coverage: (@Sendable (UInt32) -> Bool)?) {
+    readBroker.submit { [self] in
+      glyphCoverage = coverage
+      core?.glyphCoverage = coverage
+    }
+  }
   private func start() {
     let emulator = TerminalEmulator(columns: 80, rows: 24)
     core = emulator
     emulator.notificationsAvailable = notificationsAvailable
     emulator.pointerShapes = pointerShapes
+    emulator.glyphCoverage = glyphCoverage
     emulator.enableAsynchronousGraphics()
     guard launchSpec?.isValid != false else { return fail(.invalidArguments, "Invalid launch arguments") }
     guard awaitsGrid else { return launch(columns: 80, rows: 24, cellWidth: 0, cellHeight: 0) }

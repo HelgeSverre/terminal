@@ -159,6 +159,11 @@ package final class TerminalEmulator {
   /// The OSC 22 pointer shapes the host shows (CSS cursor names). Empty,
   /// the protocol is not answered.
   @exclusivity(unchecked) package var pointerShapes: Set<String> = []
+  /// Whether the host's fonts draw a code point, for programs' coverage
+  /// queries (OSC 7771, APC 25a1). Nil leaves them unanswered.
+  @exclusivity(unchecked) package var glyphCoverage: (@Sendable (UInt32) -> Bool)?
+  /// The most code points one coverage query is answered for.
+  static let maximumCoverageQueries = 256
   /// DEC private mode 2048: report the size in band on every resize.
   @exclusivity(unchecked) var inBandResize = false
   @exclusivity(unchecked) var currentDirectory: String?
@@ -803,7 +808,9 @@ package final class TerminalEmulator {
           parser = .discardString(escaped: false, osc: false)
           sequenceBytes.removeAll(keepingCapacity: sequenceBytes.capacity <= 65_536)
         }
-        else if sequenceBytes.isEmpty && byte != 0x47 { parser = .discardString(escaped: false, osc: false) }
+        // Kitty graphics (`G`) and the Glyph Protocol (`25a1;`) are kept;
+        // any other APC is consumed unread.
+        else if sequenceBytes.isEmpty && byte != 0x47 && byte != 0x32 { parser = .discardString(escaped: false, osc: false) }
         else if byte >= 0x20 && byte != 0x7f { sequenceBytes.append(byte) }
       case .discardString(let escaped, let osc):
         if byte == 0x18 || byte == 0x1a { parser = .ground }

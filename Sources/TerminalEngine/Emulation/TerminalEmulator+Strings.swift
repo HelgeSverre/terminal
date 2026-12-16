@@ -90,6 +90,9 @@ extension TerminalEmulator {
           else { replies.append(contentsOf: KittyClipboard.status("read", "EBUSY").utf8) }
         }
       }
+      else if command == "7771" {
+        answerFontCoverage(value)
+      }
       else if command == "66" {
         applyTextSizing(value)
       }
@@ -136,6 +139,11 @@ extension TerminalEmulator {
     }
     let payload = Data(sequenceBytes)
     sequenceBytes.removeAll(keepingCapacity: sequenceBytes.capacity <= 65_536)
+    if payload.starts(with: Self.glyphProtocolPrefix) {
+      answerGlyphProtocol(String(decoding: payload.dropFirst(Self.glyphProtocolPrefix.count), as: UTF8.self))
+      return
+    }
+    guard payload.first == 0x47 else { return }
     // Printing can move history rows, but the graphics protocol is the only
     // path that needs live anchor membership.  Pruning here keeps ordinary
     // scalar output O(1) while retaining the placement cap semantics.
@@ -243,6 +251,38 @@ extension TerminalEmulator {
     clipboardRequests.append((requestID, items))
     return true
   }
+  /// mintty's Font Glyph Coverage Enquiry, `OSC 7771 ; ? ; cp ; cp … ST`
+  /// with decimal code points: the answer repeats each field, empty where
+  /// the fonts have no glyph.
+  func answerFontCoverage(_ value: String) {
+    guard let covers = glyphCoverage else { return }
+    let fields = value.split(separator: ";", omittingEmptySubsequences: false)
+    guard fields.first == "?" else { return }
+    let answers = fields.dropFirst().prefix(Self.maximumCoverageQueries).map { field -> String in
+      guard let value = UInt32(field), covers(value) else { return "" }
+      return String(field)
+    }
+    replies.append(contentsOf: "\u{1b}]7771;!\(answers.map { ";" + $0 }.joined())\u{1b}\\".utf8)
+  }
+
+  static let glyphProtocolPrefix = Data("25a1;".utf8)
+  /// The Glyph Protocol, `APC 25a1 ; verb ; … ST`: `s` asks for support,
+  /// answered with no registration formats, and `q ; cp=HEX` whether the
+  /// fonts draw a code point, answered `status=system` or empty.
+  func answerGlyphProtocol(_ value: String) {
+    guard let covers = glyphCoverage else { return }
+    let fields = value.split(separator: ";", omittingEmptySubsequences: false)
+    switch fields.first {
+    case "s":
+      replies.append(contentsOf: "\u{1b}_25a1;s;fmt=\u{1b}\\".utf8)
+    case "q":
+      guard let field = fields.dropFirst().first(where: { $0.hasPrefix("cp=") }),
+        let value = UInt32(field.dropFirst(3), radix: 16) else { return }
+      replies.append(contentsOf: "\u{1b}_25a1;q;cp=\(String(value, radix: 16));status=\(covers(value) ? "system" : "")\u{1b}\\".utf8)
+    default: break
+    }
+  }
+
   /// Kitty's text sizing protocol, OSC 66, for width only: `w=` gives the
   /// number of cells the text occupies (1–7), whatever its Unicode width.
   /// Scale `s` is taken as 1, as the protocol asks of a terminal without
