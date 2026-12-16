@@ -160,6 +160,10 @@ import TerminalEngine
       terminal.feed("\u{1b}[\(arguments)*y")
       return String(decoding: terminal.takeReplies(), as: UTF8.self)
     }
+    // A program cannot read the screen back unless the host allows it.
+    #expect(checksum("7;1;1;1;1;1").isEmpty)
+    #expect(terminal.screen()?.rows.prefix(2) == ["AB", "C"], "the request is consumed, not printed")
+    terminal.setRectangleChecksums(true)
     #expect(checksum("7;1;1;1;1;1") == "\u{1b}P7!~0041\u{1b}\\", "one cell: A")
     #expect(checksum("1;1;1;1;2;2") == "\u{1b}P1!~00E6\u{1b}\\", "A + B + C + an empty cell as a space")
     #expect(checksum("2;1;4;1;4") == String(format: "\u{1b}P2!~%04X\u{1b}\\", 0x20 * 10), "defaults run to the edge")

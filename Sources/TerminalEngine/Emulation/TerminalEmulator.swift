@@ -140,6 +140,10 @@ package final class TerminalEmulator {
   @exclusivity(unchecked) var titleStack: [(title: String?, icon: String?)] = []
   @exclusivity(unchecked) var identity = TerminalIdentity.helgeTerminal
   @exclusivity(unchecked) var colorSchemeReports = false
+  /// Whether DECRQCRA is answered. Its checksum of a one-cell rectangle is
+  /// that cell's character, so a program can read back the whole screen,
+  /// including text it did not write. Off; a conformance harness turns it on.
+  @exclusivity(unchecked) var answersRectangleChecksums = false
   /// DEC private mode 2048: report the size in band on every resize.
   @exclusivity(unchecked) var inBandResize = false
   @exclusivity(unchecked) var currentDirectory: String?

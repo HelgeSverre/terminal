@@ -3,7 +3,8 @@ import TerminalInterop
 
 // Runs esctest2 (Thomas Dickey's terminal conformance suite) against the
 // emulator: esctest runs on a PTY whose other end is the emulator, which
-// answers its queries, DECRQCRA included, as the app would.
+// answers its queries as the app would. It also answers DECRQCRA, which the
+// app does not: esctest reads the screen back through it.
 //
 //   esctest ESCTEST-DIR KNOWN-GOOD REPORT [--update] [esctest options…]
 //
@@ -30,6 +31,7 @@ import TerminalInterop
     guard let core = helge_terminal_create(UInt32(columns), UInt32(rows)) else { print("no emulator"); exit(1) }
     defer { helge_terminal_destroy(core) }
     _ = helge_terminal_resize_pixels(core, UInt32(columns), UInt32(rows), 10, 20)
+    swiftTerminalSetRectangleChecksums(core, true)
     // esctest's reset() forces black text on white before every case and its
     // OSC 110/111 tests expect a reset to return to those resource defaults.
     // Configure this test host accordingly; application resets still return

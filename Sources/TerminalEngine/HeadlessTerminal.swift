@@ -135,6 +135,11 @@ public final class HeadlessTerminal {
   /// The state mode 2027 starts in: grapheme clusters (true, the default)
   /// or one cell run per code point with a width (false).
   public func setGraphemeClustering(_ enabled: Bool) { core.setGraphemeClusteringDefault(enabled) }
+  /// Whether DECRQCRA, the checksum of a rectangle of the screen, is
+  /// answered (false, the default). A one-cell rectangle gives that cell's
+  /// character, so a program can read the screen back; conformance suites
+  /// such as esctest read it this way.
+  public func setRectangleChecksums(_ enabled: Bool) { core.answersRectangleChecksums = enabled }
   @discardableResult public func resize(columns: Int, rows: Int) -> Bool {
     cancelPendingSelection()
     guard columns > 0, rows > 0, columns <= 4096, rows <= 4096,

@@ -93,7 +93,9 @@ An instance is used from one thread at a time. A `Screen` holds:
 
 `screen(scrolledBack: n)` gives the window `n` rows into the history without
 moving the terminal, `setColors(_:)` sets the colors programs are told,
-`setGraphemeClustering(_:)` sets the state mode 2027 starts in, and
+`setGraphemeClustering(_:)` sets the state mode 2027 starts in,
+`setRectangleChecksums(_:)` lets programs read the screen back through
+DECRQCRA (off by default; conformance suites such as esctest need it), and
 `encode(_:modifiers:)` gives the bytes a key sends in the terminal's current
 modes, for the host to write to its transport.
 The headless API also provides bounded selection and incremental search. Capture

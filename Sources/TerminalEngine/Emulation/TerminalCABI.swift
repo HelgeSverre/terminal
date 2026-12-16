@@ -85,6 +85,7 @@ typealias SnapshotCallback = @convention(c) (UnsafeMutableRawPointer?, UnsafePoi
 /// Swift host configuration includes cursor/selection colors without changing
 /// the layout of the version-1 C snapshot ABI.
 package func swiftTerminalSetColorScheme(_ pointer: OpaquePointer?, colors: TerminalColorScheme) { core(pointer)?.setColorScheme(colors) }
+package func swiftTerminalSetRectangleChecksums(_ pointer: OpaquePointer?, _ enabled: Bool) { core(pointer)?.answersRectangleChecksums = enabled }
 @_cdecl("helge_terminal_set_identity") func swift_terminal_set_identity(_ pointer: OpaquePointer?, _ name: UnsafePointer<CChar>?, _ version: UnsafePointer<CChar>?) {
   func bounded(_ pointer: UnsafePointer<CChar>?) -> String? {
     guard let pointer else { return nil }

@@ -275,6 +275,7 @@ extension TerminalEmulator {
       }
     case 0x79 where last == 0x2a:
       clearsPending = false
+      guard answersRectangleChecksums else { break }
       func value(_ index: Int, _ fallback: Int) -> Int { index < params.count && params[index] > 0 ? params[index] : fallback }
       let originRow = originMode ? s.topMargin : 0, originColumn = originMode && leftRightMargins ? s.leftMargin : 0
       let lastRow = originMode ? s.bottomMargin : rowCount - 1, lastColumn = originMode && leftRightMargins ? s.rightMargin : columns - 1
