@@ -28,6 +28,14 @@ import Testing
     #expect(icon.fonts.allSatisfy { !$0.hasPrefix("Menlo") }, "\(icon.fonts)")
   }
 
+  /// A printed SOFT HYPHEN has a cell, and its cell shows a hyphen.
+  @Test func aSoftHyphenIsDrawnAsAHyphen() {
+    let font = TerminalFont.core(size: 28)
+    let drawn = TerminalFont.rasterize("\u{AD}", font: font, width: 17, height: 40)
+    #expect(drawn.pixels == TerminalFont.rasterize("-", font: font, width: 17, height: 40).pixels)
+    #expect(drawn.pixels.contains { $0 != 0 })
+  }
+
   /// The fonts that come with the package resolve by name without being
   /// installed, each with a bold face.
   @Test func theBundledFamiliesAreThere() {

@@ -11,9 +11,11 @@ package func terminalPreeditCellWidth(_ text: String) -> Int { TerminalWidth.wid
 
 /// Unicode-18 terminal-cell width, with the non-CJK semantics of
 /// `unicode-width` 0.2.3, except where wcwidth differs and terminals follow
-/// it: a regional indicator without a partner takes two cells, a spacing mark
-/// other than a virama takes one (in the generated tables), and a Khmer
-/// subscript consonant after COENG keeps its cell.  This deliberately operates
+/// it: a regional indicator without a partner takes two cells; a spacing mark
+/// other than a virama, SOFT HYPHEN and KHMER INDEPENDENT VOWEL QAA take one
+/// (in the generated tables), and so do KHMER SIGN BEYYAL and every text
+/// presentation sequence; a Khmer subscript consonant after COENG keeps its
+/// cell.  This deliberately operates
 /// on Unicode scalars instead of `Character`: platform Unicode data must not
 /// change terminal placement.
 enum TerminalWidth {
@@ -90,7 +92,9 @@ enum TerminalWidth {
       if scalar == 0xFE0E { return (0, next.settingTextPresentation) }
 
       if next.isTextPresentation {
-        if startsNonIdeographicTextPresentationSequence(scalar) { return (1, .default) }
+        if startsNonIdeographicTextPresentationSequence(scalar) || isWideTextPresentationBase(scalar) {
+          return (1, .default)
+        }
         next = next.unsettingTextPresentation
       }
 
@@ -201,7 +205,7 @@ enum TerminalWidth {
     case 0x05DC: return (1, .hebrewLetterLamed)
     case 0x0622...0x0882: return (1, .joiningGroupAlef)
     case 0x1780...0x17AF: return (1, .default)
-    case 0x17D8: return (3, .default)
+    case 0x17D8: return (1, .default)
     case 0x1A10: return (1, .bugineseLetterYa)
     case 0x2D31...0x2D6F: return (1, .tifinaghConsonant)
     case 0xA4FC...0xA4FD: return (1, .lisuToneLetterMyaNaJeu)
@@ -229,6 +233,15 @@ enum TerminalWidth {
     let index: Int
     switch scalar >> 8 { case 0x23: index = 0; case 0x25: index = 1; case 0x26: index = 2; case 0x27: index = 3; case 0x2B: index = 4; case 0x1F0: index = 5; case 0x1F3: index = 6; case 0x1F4: index = 7; case 0x1F5: index = 8; case 0x1F6: index = 9; default: return false }
     return TerminalWidthTables.contains(TerminalWidthTables.textPresentationLeaves[index], UInt8(scalar & 0xFF))
+  }
+
+  /// The East Asian Wide bases of text presentation sequences, which
+  /// unicode-width leaves two cells wide and wcwidth narrows like the rest.
+  private static func isWideTextPresentationBase(_ scalar: UInt32) -> Bool {
+    switch scalar {
+    case 0x3030, 0x303D, 0x3297, 0x3299, 0x1F202, 0x1F21A, 0x1F22F, 0x1F237: return true
+    default: return false
+    }
   }
 
   static func isEmojiModifierBase(_ scalar: UInt32) -> Bool {
