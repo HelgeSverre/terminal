@@ -81,12 +81,14 @@ final class OwnedProcess {
   private let process = Process()
   let launchedAt: UInt64
 
-  /// Launches the executable. `environment` adds to the inherited one.
-  init(executable: String, arguments: [String], environment: [String: String] = [:]) throws {
+  /// Launches the executable. `environment` adds to the inherited one, and
+  /// the variables named in `removing` are left out of it.
+  init(executable: String, arguments: [String], environment: [String: String] = [:], removing: [String] = []) throws {
     process.executableURL = URL(fileURLWithPath: executable)
     process.arguments = arguments
-    if !environment.isEmpty {
+    if !environment.isEmpty || !removing.isEmpty {
       process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, added in added }
+        .filter { !removing.contains($0.key) }
     }
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
@@ -223,8 +225,9 @@ extension Array where Element == Double {
 /// median and range; a column with one value shows that value.
 enum Table {
   static func print(rows: [String], skipped: [String: String],
-                    columns: [(title: String, values: (String) -> [Double])], decimals: Int = 0) {
-    let width = max(22, (columns.map(\.title.count).max() ?? 0) + 3)
+                    columns: [(title: String, values: (String) -> [Double])], decimals: Int = 0,
+                    minimumWidth: Int = 22) {
+    let width = max(minimumWidth, (columns.map(\.title.count).max() ?? 0) + 3)
     func cell(_ text: String, _ width: Int) -> String { text.padding(toLength: width, withPad: " ", startingAt: 0) }
     func number(_ value: Double) -> String { String(format: "%.\(decimals)f", value) }
     Swift.print(cell("terminal", 16) + columns.map { cell($0.title, width) }.joined())

@@ -296,7 +296,7 @@ gallery-panes: build _dev
 @benchmark-interactive output="reports/interactive-comparison": diagnostic-build _dev
     target/native/dev compare-interactive "$1"
 
-# Compare warm startup time with Ghostty, Kitty, iTerm2 and Apple Terminal.
+# Compare warm startup time with Ghostty, Kitty, WezTerm, Alacritty, iTerm2 and Apple Terminal.
 [group('bench')]
 @benchmark-startup output="reports/startup-comparison" rounds="10": diagnostic-build _dev
     target/native/dev compare-startup dist/Terminal.app "$1" "$2"
@@ -311,10 +311,15 @@ gallery-panes: build _dev
 @benchmark-input-latency output="reports/input-latency-comparison" keys="100": diagnostic-build _dev
     target/native/dev compare-input-latency dist/Terminal.app "$1" "$2"
 
-# Compare quit time with Ghostty, Kitty, iTerm2 and Apple Terminal.
+# Compare quit time with Ghostty, Kitty, WezTerm, Alacritty, iTerm2 and Apple Terminal.
 [group('bench')]
 @benchmark-shutdown output="reports/shutdown-comparison" rounds="5": diagnostic-build _dev
     target/native/dev compare-shutdown dist/Terminal.app "$1" "$2"
+
+# Run ucs-detect in the app and every installed reference terminal and compare Unicode width scores.
+[group('bench')]
+@compare-unicode output="reports/unicode-comparison" minutes="30": build _dev
+    target/native/dev compare-unicode dist/Terminal.app "$1" "$2"
 
 [group('bench')]
 @benchmark-apps baseline candidate output="reports/app-comparison": _dev

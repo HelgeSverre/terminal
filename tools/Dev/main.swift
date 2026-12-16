@@ -42,6 +42,7 @@ let commands = [
   Benchmarks.command,
   Benchmarks.pageCommand,
   CompareTerminalApps.command,
+  CompareUnicode.command,
   ProfileTerminal.command,
   DiagnoseStream.command,
   // Releases.

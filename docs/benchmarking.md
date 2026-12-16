@@ -253,7 +253,7 @@ and the current criterion are recorded in the
 [performance research findings](archive/swift-performance-research/synthesis.md).
 
 `just benchmark-startup` and `just benchmark-shutdown` compare launch and quit
-times with Ghostty, Kitty, iTerm2 and Apple Terminal, launching a disposable
+times with Ghostty, Kitty, WezTerm, Alacritty, iTerm2 and Apple Terminal, launching a disposable
 instance of each per sample. `just benchmark-visible-startup` watches the
 screen for the window and for the shell's first output, and needs Screen
 Recording permission for the app the command runs in.

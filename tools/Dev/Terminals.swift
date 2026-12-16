@@ -28,6 +28,12 @@ struct Terminal {
     let ghostty = ["--config-default-files=false", "--config-file=" + ghosttyConfiguration]
     let kitty = ["--config", "NONE", "--session", "none", "-o", "confirm_os_window_close=0",
                  "-o", "macos_quit_when_last_window_closed=yes"]
+    // A process of its own that reads no wezterm.lua and checks for no update.
+    let wezterm = ["--skip-config", "--config", "check_for_updates=false",
+                   "--config", "window_close_confirmation=\"NeverPrompt\"", "start", "--always-new-process"]
+    let alacrittyConfiguration = output.file("alacritty.toml")
+    try "".write(toFile: alacrittyConfiguration, atomically: true, encoding: .utf8)
+    let alacritty = ["--config-file", alacrittyConfiguration]
     let all = [
       Terminal(name: "terminal", executable: app + "/Contents/MacOS/Terminal") { stamp, output in
         ["--first-frame-file", output + ".frame", "--exit-after-command", "--execute", stamp, output]
@@ -37,6 +43,12 @@ struct Terminal {
       },
       Terminal(name: "kitty", executable: "/Applications/kitty.app/Contents/MacOS/kitty", bare: kitty) {
         kitty + [$0, $1]
+      },
+      Terminal(name: "wezterm", executable: "/Applications/WezTerm.app/Contents/MacOS/wezterm-gui", bare: wezterm) {
+        wezterm + ["--", $0, $1]
+      },
+      Terminal(name: "alacritty", executable: "/Applications/Alacritty.app/Contents/MacOS/alacritty", bare: alacritty) {
+        alacritty + ["-e", $0, $1]
       },
       // iTerm2 keeps each shell in a server process that outlives the app,
       // restores those sessions into the next instance, and then asks before
