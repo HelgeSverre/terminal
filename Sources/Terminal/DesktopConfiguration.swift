@@ -11,6 +11,8 @@ struct DesktopConfiguration: Codable, Equatable {
   var theme: TerminalUserTheme? = nil
   var cursorStyle: UInt8? = nil
   var visualBell = true
+  /// Which panes' programs may post desktop notifications.
+  var notifications = ProgramNotificationPolicy.background
   var leftOptionSendsEscape: Bool? = nil
   var rightOptionSendsEscape: Bool? = nil
 
@@ -70,6 +72,7 @@ extension DesktopConfiguration {
     theme = try values.decodeIfPresent(TerminalUserTheme.self, forKey: .theme)
     cursorStyle = try values.decodeIfPresent(UInt8.self, forKey: .cursorStyle)
     visualBell = try values.decodeIfPresent(Bool.self, forKey: .visualBell) ?? true
+    notifications = try values.decodeIfPresent(ProgramNotificationPolicy.self, forKey: .notifications) ?? .background
     leftOptionSendsEscape = try values.decodeIfPresent(Bool.self, forKey: .leftOptionSendsEscape)
     rightOptionSendsEscape = try values.decodeIfPresent(Bool.self, forKey: .rightOptionSendsEscape)
   }
