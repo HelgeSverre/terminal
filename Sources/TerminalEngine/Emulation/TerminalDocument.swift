@@ -26,6 +26,9 @@ struct TerminalScreen: Equatable {
   // Alternate-screen selection must restore the cursor that screen owns.
   var cursorVisible = true
   var cursorShape: UInt8 = 0
+  /// OSC 22 mouse pointer shapes, the current one last. Each screen has its
+  /// own, so a full-screen program's shapes go when it leaves the alternate one.
+  var pointerShapes: [String] = []
   // OSC 133 prompt identity is screen-local and survives resize by row ID.
   var promptPhase = PromptPhase.none
   var atPrompt: Bool { promptPhase != .none }

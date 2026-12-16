@@ -254,7 +254,9 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     if snapshot?.cursor.row != value.cursor.row || snapshot?.cursor.col != value.cursor.col {
       cursorBlinkEpoch = CACurrentMediaTime()
     }
+    let pointerShape = snapshot?.modes.pointer_shape
     snapshot = value
+    if pointerShape != value.modes.pointer_shape { pointerShapeChanged() }
     accessibleCache = nil
     if hasMarkedText() { inputContext?.invalidateCharacterCoordinates() }
     if previousSelectionRevision != value.selection.revision,

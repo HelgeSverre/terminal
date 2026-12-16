@@ -232,6 +232,8 @@ package struct ModesSnapshot: Decodable, Equatable {
   package var mouse_encoding: Int? = nil
   package let reverse_video: Bool
   package let newline: Bool?
+  /// The OSC 22 pointer shape the program set; nil leaves it to the host.
+  package var pointer_shape: String? = nil
 }
 package struct ImageKey: Hashable {
   package let id: UInt32

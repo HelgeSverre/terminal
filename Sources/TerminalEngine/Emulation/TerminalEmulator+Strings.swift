@@ -77,6 +77,9 @@ extension TerminalEmulator {
         }
         screen = current
       }
+      else if command == "22" {
+        if let reply = applyPointerShape(value) { replies.append(contentsOf: reply.utf8) }
+      }
       else if command == "9" || command == "777" || command == "99" {
         // A host that does not post notifications does not claim them either.
         guard notificationsAvailable else { return }
@@ -220,6 +223,52 @@ extension TerminalEmulator {
     pendingClipboardRequests.insert(requestID)
     clipboardRequests.append((requestID, data))
   }
+  /// The OSC 22 pointer shapes a host can show: the CSS cursor names with a
+  /// macOS cursor. Programs can push only these, and a query reports them.
+  static let pointerShapeNames: Set<String> = [
+    "default", "text", "vertical-text", "pointer", "crosshair", "grab", "grabbing", "not-allowed", "no-drop",
+    "copy", "alias", "ew-resize", "e-resize", "w-resize", "ns-resize", "n-resize", "s-resize",
+  ]
+  static let maximumPointerShapes = 16
+
+  /// Kitty's pointer shape protocol: `OSC 22 ; [=]name` sets the current
+  /// shape (empty resets), `>names` pushes, `<` pops and `?names` queries.
+  func applyPointerShape(_ value: String) -> String? {
+    let operation = value.first.flatMap { "=><?".contains($0) ? $0 : nil }
+    let names = (operation == nil ? Substring(value) : value.dropFirst()).split(separator: ",").map(String.init)
+    var s = screen
+    switch operation {
+    case "?":
+      let answers = names.map { name -> String in
+        switch name {
+        case "__current__": return s.pointerShapes.last ?? "0"
+        // The pane shows the I-beam, also while a program reports the mouse.
+        case "__default__", "__grabbed__": return "text"
+        default: return Self.pointerShapeNames.contains(name) ? "1" : "0"
+        }
+      }
+      return "\u{1b}]22;\(answers.joined(separator: ","))\u{1b}\\"
+    case ">":
+      for name in names where Self.pointerShapeNames.contains(name) {
+        if s.pointerShapes.count == Self.maximumPointerShapes { s.pointerShapes.removeFirst() }
+        s.pointerShapes.append(name)
+      }
+    case "<":
+      if !s.pointerShapes.isEmpty { s.pointerShapes.removeLast() }
+    default:
+      if names.isEmpty {
+        s.pointerShapes.removeAll()
+      } else if let name = names.first(where: Self.pointerShapeNames.contains) {
+        if s.pointerShapes.isEmpty { s.pointerShapes.append(name) } else { s.pointerShapes[s.pointerShapes.count - 1] = name }
+      }
+    }
+    if s.pointerShapes != screen.pointerShapes {
+      screen = s
+      changed(document: false, screen: false)
+    }
+    return nil
+  }
+
   func sanitizedTitle(_ value: String) -> String { Self.sanitizedText(value, limit: 4096) }
   /// `value` without control scalars and the bidirectional controls that
   /// can disguise a host or path, cut at `limit` UTF-8 bytes.
