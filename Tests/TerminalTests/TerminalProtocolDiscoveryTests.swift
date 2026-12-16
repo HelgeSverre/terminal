@@ -159,6 +159,30 @@ import TerminalInterop
     return output
   }
 
+  /// Mode 2048 reports the size in band when it is set and after each
+  /// resize, in cells and pixels, until it is reset.
+  @Test func inBandResizeReportsTheSize() throws {
+    let core = try terminal()
+    #expect(core.setCellSize(width: 8, height: 16))
+    _ = core.takeReplies()
+    #expect(ask(core, "\u{1b}[?2048$p") == "\u{1b}[?2048;2$y")
+    #expect(ask(core, "\u{1b}[?2048h") == "\u{1b}[48;5;12;80;96t", "reported when set")
+    #expect(ask(core, "\u{1b}[?2048$p") == "\u{1b}[?2048;1$y")
+    func resized(_ change: () -> Void) -> String { change(); return String(decoding: core.takeReplies(), as: UTF8.self) }
+    #expect(resized { core.resize(columns: 20, rows: 6) } == "\u{1b}[48;6;20;96;160t")
+    #expect(resized { core.setCellSize(width: 9, height: 18) } == "\u{1b}[48;6;20;108;180t", "a new cell size")
+    #expect(resized { core.resize(columns: 20, rows: 6) }.isEmpty, "no change, no report")
+    for reset in ["\u{1b}[?2048l", "\u{1b}[!p", "\u{1b}c"] {
+      core.feed("\u{1b}[?2048h")
+      _ = core.takeReplies()
+      core.feed(reset)
+      _ = core.takeReplies()
+      #expect(resized { core.resize(columns: 21, rows: 6) }.isEmpty, "after \(reset.debugDescription)")
+      core.resize(columns: 20, rows: 6)
+      #expect(ask(core, "\u{1b}[?2048$p") == "\u{1b}[?2048;2$y")
+    }
+  }
+
   @Test func capabilitiesAreBoundedAndDoNotOverclaim() throws {
     let core = try terminal()
     func hex(_ text: String) -> String { text.utf8.map { String(format: "%02x", $0) }.joined() }

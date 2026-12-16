@@ -140,6 +140,8 @@ package final class TerminalEmulator {
   @exclusivity(unchecked) var titleStack: [(title: String?, icon: String?)] = []
   @exclusivity(unchecked) var identity = TerminalIdentity.helgeTerminal
   @exclusivity(unchecked) var colorSchemeReports = false
+  /// DEC private mode 2048: report the size in band on every resize.
+  @exclusivity(unchecked) var inBandResize = false
   @exclusivity(unchecked) var currentDirectory: String?
   @exclusivity(unchecked) var commandHistory = TerminalCommandHistory()
   @exclusivity(unchecked) var applicationCursor = false
@@ -1044,7 +1046,7 @@ package final class TerminalEmulator {
     currentLink = nil
     palette.reset()
     refreshGraphicsPalette()
-    colorSchemeReports = false; titleStack.removeAll(keepingCapacity: true)
+    colorSchemeReports = false; inBandResize = false; titleStack.removeAll(keepingCapacity: true)
     multipartImage = nil
     downloads.clear()
     sixelPalette = nil; sixelDisplayMode = false; sixelCursorRight = false; sixelPrivateColorRegisters = false
@@ -1127,7 +1129,9 @@ package final class TerminalEmulator {
     guard geometry.isValid else { return .rejected(.invalidGeometry, retained: resizeGeometry) }
     guard pendingResize == nil, !selection.hasPendingWork, pendingPresentedContent == nil else { return .rejected(.resizeInProgress, retained: resizeGeometry) }
     if geometry.columns == columns && geometry.rows == rowCount {
+      let changed = geometry.cellWidth != cellPixelWidth || geometry.cellHeight != cellPixelHeight
       cellPixelWidth = geometry.cellWidth; cellPixelHeight = geometry.cellHeight
+      if changed { reportSizeInBand() }
       return .committed(resizeGeometry)
     }
     pendingResize = PendingResize(geometry: geometry, revision: revision,
@@ -1204,7 +1208,15 @@ package final class TerminalEmulator {
       documentGeneration: selectionDocumentGeneration, geometryEpoch: geometryEpoch, snapshotID: selectionSnapshotID)
     pending.transaction.retire()
     pendingResize = nil
+    reportSizeInBand()
     return .committed(resizeGeometry)
+  }
+  /// The in-band resize report of mode 2048, `CSI 48 ; rows ; columns ;
+  /// height ; width t`, with the text area in pixels as XTWINOPS 14 gives it.
+  func reportSizeInBand() {
+    guard inBandResize else { return }
+    replies.append(contentsOf:
+      "\u{1b}[48;\(rowCount);\(columns);\(rowCount * cellPixelHeight);\(columns * cellPixelWidth)t".utf8)
   }
   package func cancelResize() { pendingResize?.transaction.retire(); pendingResize = nil }
   package func resize(columns nextColumns: Int, rows nextRows: Int) -> Bool {
