@@ -10,6 +10,8 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   private let rendering: TerminalRendering?
   let clipboard: ClipboardAccess?
   var configuration: TerminalViewConfiguration
+  /// What the program is told about this view's fonts (OSC 7771, APC 25a1).
+  private var glyphCoverage: GlyphCoverage?
   private let fastRender = FastRenderBridge()
   private var lastDeliveredTitle: String?
   private var surface: TerminalRendering.SurfaceLease?
@@ -212,6 +214,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     }
     session.onViewStatus = { [weak self] status in self?.onStatus?(status) }
     session.setPointerShapes(Self.pointerShapes)
+    answerGlyphCoverage()
     session.onClipboardWrite = { [weak self] request in
       guard let self, let clipboard = self.clipboard else {
         request.resolve(false) { _ in }
@@ -229,6 +232,14 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     }
   }
   public required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
+
+  /// Lets the program ask which code points this view's fonts draw.
+  private func answerGlyphCoverage() {
+    guard glyphCoverage == nil || glyphCoverage?.family != configuration.fontFamily else { return }
+    let coverage = GlyphCoverage(family: configuration.fontFamily)
+    glyphCoverage = coverage
+    session.setGlyphCoverage { coverage.covers($0) }
+  }
   package func detachRenderingSurface() {
     fastRender.detach()
     guard let surface else { return }
@@ -283,6 +294,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     self.configuration = configuration
     fontPoints = configuration.fontSize
     session.configure(configuration.session)
+    answerGlyphCoverage()
     findBar?.apply(TerminalChromeColors(configuration.session.colors))
     updateLinkTargetPreview()
     updateGeometry()
