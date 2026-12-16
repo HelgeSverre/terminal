@@ -65,4 +65,29 @@ import Testing
     terminal.feed("🇳🇴")
     #expect(try #require(terminal.screen()).cursorColumn == 4)
   }
+
+  /// A spacing vowel sign that Unicode also lists as Grapheme_Extend takes a
+  /// cell beside its consonant, and a Khmer subscript consonant keeps its
+  /// cell, as wcwidth gives them. A virama that forms a conjunct takes none.
+  @Test static func spacingVowelSignsAndKhmerSubscriptsTakeACell() throws {
+    let pairs: [(UInt32, UInt32, String)] = [
+      (0x0995, 0x09BE, "Bengali AA"), (0x0B95, 0x0BBE, "Tamil AA"), (0x0C95, 0x0CC0, "Kannada II"),
+      (0x0C95, 0x0CC2, "Kannada UU"), (0x0C95, 0x0CC7, "Kannada EE"), (0x0C95, 0x0CC8, "Kannada AI"),
+      (0x0C95, 0x0CCA, "Kannada O"), (0x0C95, 0x0CCB, "Kannada OO"), (0x0D15, 0x0D3E, "Malayalam AA"),
+      (0x0D9A, 0x0DCF, "Sinhala AELA-PILLA"), (0x11315, 0x1133E, "Grantha AA"),
+    ]
+    for (consonant, sign, label) in pairs {
+      var text = ""
+      text.unicodeScalars.append(contentsOf: [Unicode.Scalar(consonant)!, Unicode.Scalar(sign)!])
+      #expect(TerminalWidth.width(of: text) == 2, "\(label)")
+    }
+    #expect(TerminalWidth.width(of: "\u{1780}\u{17D2}\u{1781}") == 2, "Khmer KA, COENG, KHA")
+    #expect(TerminalWidth.width(of: "\u{179F}\u{17D2}\u{178F}") == 2, "Khmer SA, COENG, TA")
+    #expect(TerminalWidth.width(of: "\u{1B13}\u{1B44}") == 1, "Balinese KA, ADEG ADEG (a virama)")
+    for (text, columns) in [("\u{0995}\u{09BE}x", 3), ("\u{1780}\u{17D2}\u{1781}x", 3)] {
+      let terminal = try #require(HeadlessTerminal(columns: 20, rows: 2))
+      terminal.feed(text)
+      #expect(try #require(terminal.screen()).cursorColumn == columns, "\(text.debugDescription)")
+    }
+  }
 }

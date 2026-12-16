@@ -19,6 +19,13 @@ deliberately stays on Unicode17.
   previously extracted from `unicode-width` 0.2.3 `src/gen/tables.rs`. Compact
   three-byte range endpoints have already been decoded little-endian, matching
   the former generator. It contains data, not a new width algorithm.
+- `spacing-marks-18.0.0.txt` contains 194 ordered `lower;upper` records
+  (hexadecimal scalar bounds): every scalar of general category `Mc` in
+  `DerivedGeneralCategory-18.0.0.txt` except the six whose
+  `Indic_Syllabic_Category` in `IndicSyllabicCategory-18.0.0.txt` is `Virama`.
+  The width generator gives these at least one cell, as wcwidth does; the
+  pinned unicode-width table counts the 61 that are also `Grapheme_Extend` as
+  zero. It is Unicode data under `LICENSE-UNICODE`.
 - `unicode18-inputs.json` records the upstream-source hashes and each neutral
   input's hash/size. Both Swift generators also pin their input hashes in code;
   changing data requires a deliberate generator update. The corpus test checks
