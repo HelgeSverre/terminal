@@ -120,13 +120,16 @@ Hold Cmd over an HTTP, HTTPS, or mailto URL to underline it, then Cmd-click to
 open it. Plain URLs and OSC 8 hyperlinks use the same link actions. Dropping
 files into a pane pastes their quoted paths.
 
-## Crash recovery
+## Recovery after a crash, logout or restart
 
-After an unclean exit, the next launch restores windows, tab groups, split
-panes, working directories and the latest plain-text history checkpoint. The
-history is faint and ends with a dated `Restored` marker. Each pane starts a
-fresh login shell; processes are not reattached. Quitting normally, closing the
-last window, and an orderly logout or restart discard saved sessions.
+After an unclean exit, a logout, a restart or a shutdown, the next launch
+restores windows, tab groups, split panes, working directories and the latest
+plain-text history checkpoint. The history is faint and ends with a dated
+`Restored` marker. Each pane starts a fresh login shell; processes are not
+reattached, because none survives the end of the login session. Before a
+logout, restart or shutdown the app writes the layout and the history of
+every pane once more, for at most two seconds. Quitting normally and closing
+the last window discard saved sessions.
 
 A recognised program has a `Resume` and `Dismiss` strip. `Shell > Resume All`
 accepts every current offer. Nothing runs until one of these actions is used.

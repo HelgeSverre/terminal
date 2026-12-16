@@ -285,6 +285,67 @@ import Testing
     #expect(completionCalls.value == 2)
   }
 
+  @Test func keepForNextLaunchSavesWhatIsOwedThenKeepsTheState() {
+    let scheduler = FakeScheduler()
+    var layoutSaves = 0
+    var saved: [String] = []
+    var cleanExitCalls = 0
+    var keepStateCalls = 0
+    let completionCalls = Counter()
+    var captures: [(pane: String, force: Bool, completion: RecoveryCoordinator.CaptureCompletion)] = []
+
+    func make() -> RecoveryCoordinator {
+      RecoveryCoordinator(
+        now: { scheduler.now },
+        schedule: { scheduler.schedule(delay: $0, action: $1) },
+        isPaneAlive: { _ in true },
+        saveLayout: { layoutSaves += 1 },
+        captureCheckpoint: { pane, force, completion in captures.append((pane, force, completion)) },
+        saveScrollback: { pane, text, _ in saved.append("\(pane):\(text)") },
+        cleanExit: { cleanExitCalls += 1; $0() },
+        keepState: { keepStateCalls += 1; $0() }
+      )
+    }
+
+    // Nothing owed: the layout is saved and the state kept at once.
+    let idle = make()
+    idle.keepForNextLaunch { completionCalls.value += 1 }
+    #expect(idle.isStopped)
+    #expect((layoutSaves, keepStateCalls, completionCalls.value) == (1, 1, 1))
+
+    // Two panes owe a checkpoint: both are captured, forced, before the stop.
+    let busy = make()
+    busy.output(paneID: "a")
+    busy.output(paneID: "b")
+    busy.keepForNextLaunch { completionCalls.value += 1 }
+    #expect(layoutSaves == 2)
+    #expect(captures.map(\.pane) == ["a"])
+    #expect(captures[0].force)
+    #expect(!busy.isStopped)
+    captures[0].completion("one", 1, nil)
+    scheduler.advance(by: 0)
+    #expect(captures.map(\.pane) == ["a", "b"])
+    // A capture asking for a retry is not waited for.
+    captures[1].completion(nil, 0, 5)
+    #expect(busy.isStopped)
+    #expect(saved == ["a:one"])
+    #expect((keepStateCalls, completionCalls.value, cleanExitCalls) == (2, 2, 0))
+    #expect(scheduler.activeCount == 0)
+
+    // A second call stops waiting; the late capture is not written.
+    let slow = make()
+    slow.output(paneID: "a")
+    slow.keepForNextLaunch { completionCalls.value += 1 }
+    #expect(!slow.isStopped)
+    slow.keepForNextLaunch()
+    #expect(slow.isStopped)
+    #expect((keepStateCalls, completionCalls.value) == (3, 3))
+    captures[2].completion("late", 1, nil)
+    #expect(saved == ["a:one"])
+    slow.cancelForNormalQuit()
+    #expect(cleanExitCalls == 0)
+  }
+
   @Test func reentrancyDuplicateCompletionAndTeardownSafety() {
     let scheduler = FakeScheduler()
     var saved: [String] = []

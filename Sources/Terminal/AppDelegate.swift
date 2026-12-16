@@ -378,6 +378,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       },
       cleanExit: { completion in
         recovery.cleanExit(completion: completion)
+      },
+      keepState: { completion in
+        recovery.keepForNextLaunch(completion: completion)
       }
     )
   }
@@ -670,13 +673,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // the quit it allowed did not happen. Waiting for an answer that was
     // already given would never end.
     guard !terminationRequested else { return terminationReply?.isSent == true ? .terminateNow : .terminateLater }
+    let reply = TerminationReply()
+    terminationReply = reply
+    // AppKit's terminate-later loop runs in modalPanel mode, so a default-mode
+    // dispatch callback can remain blocked by the very termination it resolves.
+    let modes: [RunLoop.Mode] = [.modalPanel, .default]
+    let cleanups = DispatchGroup()
+    // A logout, restart or shutdown ends the programs whatever the app does.
+    // The saved state is then kept, and the next launch restores it as after
+    // a crash. The last layout and the checkpoints still owed are written
+    // while the panes are open, so this comes before the quit is recorded
+    // and the windows close after it; two seconds is the limit for it.
+    if let coordinator = recoveryCoordinator,
+      Self.endsLoginSession(NSAppleEventManager.shared().currentAppleEvent) {
+      let kept = DispatchGroup()
+      kept.enter()
+      coordinator.keepForNextLaunch { kept.leave() }
+      terminationRequested = true
+      resumePending = nil
+      let limit = Timer(timeInterval: 2, repeats: false) { [weak self] _ in
+        MainActor.assumeIsolated { self?.recoveryCoordinator?.keepForNextLaunch() }
+      }
+      modes.forEach { RunLoop.main.add(limit, forMode: $0) }
+      kept.notify(queue: .global(qos: .userInteractive)) {
+        RunLoop.main.perform(inModes: modes) { [weak self] in
+          MainActor.assumeIsolated {
+            limit.invalidate()
+            self?.closeWindowsForTermination(cleanups: cleanups, reply: reply, modes: modes)
+          }
+        }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+      }
+      return .terminateLater
+    }
     terminationRequested = true
     resumePending = nil
-    let cleanups = DispatchGroup()
     if let coordinator = recoveryCoordinator {
       cleanups.enter()
       coordinator.cancelForNormalQuit { cleanups.leave() }
     }
+    closeWindowsForTermination(cleanups: cleanups, reply: reply, modes: modes)
+    return .terminateLater
+  }
+  /// Whether the quit request comes from a logout, restart or shutdown.
+  nonisolated static func endsLoginSession(_ event: NSAppleEventDescriptor?) -> Bool {
+    guard let reason = event?.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))?.enumCodeValue else { return false }
+    return [kAELogOut, kAEReallyLogOut, kAERestart, kAEShutDown].contains { OSType($0) == reason }
+  }
+  private func closeWindowsForTermination(cleanups: DispatchGroup, reply: TerminationReply, modes: [RunLoop.Mode]) {
     windows.forEach { $0.close() }
     // Closing hangs every child up. The app leaves as soon as the last one
     // has been reaped, which for a shell at its prompt is a few milliseconds.
@@ -684,15 +728,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // is what brings the app here. A child that ignores the hang-up is killed
     // by its session after two seconds; the timer is the limit for anything
     // that outlasts even that.
-    let reply = TerminationReply()
-    terminationReply = reply
-    // AppKit's terminate-later loop runs in modalPanel mode, so a default-mode
-    // dispatch callback can remain blocked by the very termination it resolves.
-    let modes: [RunLoop.Mode] = [.modalPanel, .default]
     Self.waitForTerminationCleanups(cleanups: cleanups, reply: reply, modes: modes)
     let limit = Timer(timeInterval: 3, repeats: false) { _ in reply.send() }
     modes.forEach { RunLoop.main.add(limit, forMode: $0) }
-    return .terminateLater
   }
   private nonisolated static func waitForTerminationCleanups(
     cleanups: DispatchGroup, reply: TerminationReply, modes: [RunLoop.Mode]

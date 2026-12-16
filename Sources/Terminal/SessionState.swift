@@ -168,6 +168,15 @@ final class SessionStateStore: @unchecked Sendable {
     }
   }
 
+  /// Ends this run's writing once the writes already queued are done, and
+  /// leaves the saved state for the next launch to restore.
+  func keepForNextLaunch(completion: @escaping @Sendable () -> Void = {}) {
+    queue.async { [self] in
+      stopLock.lock(); stopping = true; stopLock.unlock()
+      completion()
+    }
+  }
+
   private func scrollbackURL(_ pane: PaneID) -> URL {
     directory.appendingPathComponent("panes/\(pane.string).scrollback")
   }

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 import TerminalInterop
@@ -109,6 +110,44 @@ import Darwin
     #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty)
     store = SessionStateStore.open(directory: dir)
     #expect(store?.restored == nil)
+    await clean(store)
+  }
+
+  @Test func onlyAQuitThatEndsTheLoginSessionKeepsState() {
+    func quit(_ reason: Int?) -> NSAppleEventDescriptor {
+      let event = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEQuitApplication),
+        targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+      if let reason {
+        event.setAttribute(NSAppleEventDescriptor(enumCode: OSType(reason)), forKeyword: AEKeyword(kAEQuitReason))
+      }
+      return event
+    }
+    for reason in [kAELogOut, kAEReallyLogOut, kAERestart, kAEShutDown] {
+      #expect(AppDelegate.endsLoginSession(quit(Int(reason))))
+    }
+    #expect(!AppDelegate.endsLoginSession(quit(nil)))
+    #expect(!AppDelegate.endsLoginSession(quit(Int(kAEQuitAll))))
+    #expect(!AppDelegate.endsLoginSession(nil))
+  }
+
+  @Test func keepingForNextLaunchWritesQueuedSavesAndRestores() async throws {
+    let dir = try directory(), layout = fixture()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var store = try open(dir) as SessionStateStore?
+    let pane = layout.windows[0].panes[0].id
+    // Both writes are still queued when the run is told to keep its state.
+    store?.save(layout)
+    store?.saveScrollback("history", rows: 1, pane: pane)
+    await withCheckedContinuation { continuation in store?.keepForNextLaunch { continuation.resume() } }
+    var later = layout
+    later.windows[0].panes[0].title = "after the quit"
+    var complete = false
+    store?.save(later) { complete = true }
+    #expect(!(await TestEnvironment.wait(seconds: 0.2) { complete }))
+    store = nil
+    store = try open(dir)
+    #expect(store?.restored == layout)
+    #expect(store?.scrollback(pane).text == "history")
     await clean(store)
   }
 
