@@ -211,6 +211,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
       display(value)
     }
     session.onViewStatus = { [weak self] status in self?.onStatus?(status) }
+    session.setPointerShapes(Self.pointerShapes)
     session.onClipboardWrite = { [weak self] request in
       guard let self, let clipboard = self.clipboard else {
         request.resolve(false) { _ in }

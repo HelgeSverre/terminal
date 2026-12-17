@@ -92,6 +92,7 @@ public final class TerminalSession: @unchecked Sendable {
   var core: TerminalEmulator?
   /// Owner queue only; given to the emulator when it starts.
   private var notificationsAvailable = false
+  private var pointerShapes: Set<String> = []
   var master: Int32 = -1
   var pid: Int32 = -1
   var reaped = false
@@ -174,6 +175,13 @@ public final class TerminalSession: @unchecked Sendable {
   /// A desktop notification the program asked for (OSC 9, 777 or 99), or
   /// its request to close one. The host decides whether to show it.
   package var onNotification: (@MainActor (TerminalNotificationRequest) -> Void)?
+  /// The OSC 22 pointer shapes the view shows; a program can set only these.
+  package func setPointerShapes(_ shapes: Set<String>) {
+    readBroker.submit { [self] in
+      pointerShapes = shapes
+      core?.pointerShapes = shapes
+    }
+  }
   /// Whether the host posts notifications, so the terminal accepts and
   /// answers them (OSC 9, 777 and 99). Off by default.
   package func setNotificationsAvailable(_ available: Bool) {
@@ -374,6 +382,7 @@ public final class TerminalSession: @unchecked Sendable {
     let emulator = TerminalEmulator(columns: 80, rows: 24)
     core = emulator
     emulator.notificationsAvailable = notificationsAvailable
+    emulator.pointerShapes = pointerShapes
     emulator.enableAsynchronousGraphics()
     guard launchSpec?.isValid != false else { return fail(.invalidArguments, "Invalid launch arguments") }
     guard awaitsGrid else { return launch(columns: 80, rows: 24, cellWidth: 0, cellHeight: 0) }
