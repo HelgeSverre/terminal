@@ -108,7 +108,7 @@ enum AppBundle {
       let lock = NSLock()
       var results: [Int: Result<String, any Error>] = [:]
     }
-    let slices = Slices(), architectures = releaseArchitectures
+    let slices = Slices(), architectures = try architectures(in: ProcessInfo.processInfo.environment)
     DispatchQueue.concurrentPerform(iterations: architectures.count) { index in
       let architecture = architectures[index]
       let result = Result { try compileWholeModule(for: architecture, into: directory + "/" + architecture, diagnostics: diagnostics) }
@@ -124,6 +124,17 @@ enum AppBundle {
 
   /// The architectures a release holds and the oldest macOS it runs on.
   static let releaseArchitectures = ["arm64", "x86_64"]
+  /// The architectures to compile: all of them, unless
+  /// `TERMINAL_RELEASE_ARCHITECTURES` names fewer, comma separated, for a
+  /// quicker check. CI checks arm64 on every push; a release holds both.
+  static func architectures(in environment: [String: String]) throws -> [String] {
+    guard let value = environment["TERMINAL_RELEASE_ARCHITECTURES"] else { return releaseArchitectures }
+    let chosen = value.split(separator: ",").map(String.init)
+    guard !chosen.isEmpty, Set(chosen).isSubset(of: releaseArchitectures) else {
+      throw Failure("TERMINAL_RELEASE_ARCHITECTURES must name some of \(releaseArchitectures.joined(separator: ", "))")
+    }
+    return chosen
+  }
   static let minimumSystem = "14.0"
 
   private static func compileWholeModule(for architecture: String, into directory: String, diagnostics: Bool) throws -> String {

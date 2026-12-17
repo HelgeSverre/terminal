@@ -85,8 +85,9 @@ jobs:
             reports/gpu-policy
             reports/test-timing
 
-  # The release build and the embedding check run beside the tests rather
-  # than after them, so they add nothing to the time to feedback.
+  # The release build runs beside the tests rather than after them, so it
+  # adds nothing to the time to feedback. It compiles the arm64 slice; the
+  # release workflow builds and checks the universal app.
   release:
     name: macOS · Release build
     if: ${{ !github.event.inputs.test_target || github.event.inputs.test_target == 'test' }}
@@ -111,19 +112,28 @@ jobs:
         # The checkout is newer than the cached tool; an exact hit is built from these sources.
         if: steps.dev-tool.outputs.cache-hit == 'true'
         run: touch target/native/dev
-      - name: Build ad-hoc signed WMO release bundle
+      - name: Build ad-hoc signed WMO release bundle (arm64)
+        env:
+          TERMINAL_RELEASE_ARCHITECTURES: arm64
         run: just release-build
       - name: Verify the release bundle
         run: just _verify-bundle
 
-  embedding:
-    name: macOS · Embedding check
+  # Conformance also runs the Swift 6 embedding check: both are short, and
+  # sharing a runner keeps CI to three macOS runners at once.
+  conformance:
+    name: Terminal protocol conformance
     if: ${{ !github.event.inputs.test_target || github.event.inputs.test_target == 'test' }}
     runs-on: macos-26
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: brew install just
+      - name: Run esctest against the emulator
+        run: |
+          mkdir -p reports
+          set -o pipefail
+          just esctest 2>&1 | tee reports/esctest-ci.txt
       - name: Ensure Metal compiler is available
         run: |
           if ! xcrun -sdk macosx metal --version; then
@@ -133,20 +143,6 @@ jobs:
       - *dev-tool-current
       - name: Check Swift 6 consumer embedding
         run: just embedding-check
-
-  conformance:
-    name: Terminal protocol conformance
-    if: ${{ !github.event.inputs.test_target || github.event.inputs.test_target == 'test' }}
-    runs-on: macos-26
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: brew install just
-      - name: Run esctest against the emulator
-        run: |
-          mkdir -p reports
-          set -o pipefail
-          just esctest 2>&1 | tee reports/esctest-ci.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -160,7 +156,7 @@ jobs:
   # must not hide a failed conformance check.
   macos:
     name: macOS · Swift native tests
-    needs: [headless, release, embedding, conformance]
+    needs: [headless, release, conformance]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -168,13 +164,11 @@ jobs:
         env:
           HEADLESS_RESULT: ${{ needs.headless.result }}
           RELEASE_RESULT: ${{ needs.release.result }}
-          EMBEDDING_RESULT: ${{ needs.embedding.result }}
           CONFORMANCE_RESULT: ${{ needs.conformance.result }}
           TEST_TARGET: ${{ github.event.inputs.test_target || 'test' }}
         run: |
           test "$HEADLESS_RESULT" = success
           if [ "$TEST_TARGET" = test ]; then
             test "$RELEASE_RESULT" = success
-            test "$EMBEDDING_RESULT" = success
             test "$CONFORMANCE_RESULT" = success
           fi

@@ -57,14 +57,23 @@ and [runtime environment](https://github.com/swiftlang/swift-package-manager/blo
 are the parity references. Validate helper operation whenever changing Xcode.
 
 The release build (`just release-build`, then `just _verify-bundle` on its
-bundle) and the Swift 6 embedding check run as their own jobs beside the
-headless tests and conformance, not after the tests: in sequence they added
-about 390 seconds to the headless job. The release build compiles its arm64 and
-x86_64 slices side by side. The headless job installs `just` first and the PTY
-tests' programs (fish, Neovim, tmux, fzf) in the background while the tests
-build.
+bundle) runs as its own job beside the headless tests, and the Swift 6
+embedding check runs in the conformance job after esctest, not after the
+tests: in sequence they added about 390 seconds to the headless job. CI uses
+three macOS runners at once; a fourth job waited about two minutes for a
+runner. On every push the release build compiles the arm64 slice only
+(`TERMINAL_RELEASE_ARCHITECTURES=arm64`); both slices took 174–276 seconds.
+The release workflow builds the universal app, so an x86_64-only compile
+error surfaces there. The headless job installs `just` first and the
+PTY tests' programs (fish, Neovim, tmux, fzf) in the background while the
+tests build.
 
-For a completed ordinary CI run, save all jobs (currently six) and summarize
+Run [50079616158](https://github.com/HelgeSverre/terminal/actions/runs/50079616158),
+with four parallel jobs and both slices, had 459 seconds of complete feedback:
+headless 216 s, conformance 174 s, embedding 116 s, and the release build 333 s
+after waiting 120 s for a runner.
+
+For a completed ordinary CI run, save all jobs (currently four) and summarize
 them using the compiled developer tool:
 
 ```shell
