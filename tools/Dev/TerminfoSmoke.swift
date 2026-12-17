@@ -15,7 +15,9 @@ enum TerminfoSmoke {
   /// Capabilities an inherited entry could bring in that the terminal does not support.
   static let unsupported = ["blink", "xenl", "Cr", "Cs", "XT"]
 
-  /// What `tput` must print for each capability and its parameters.
+  /// What `tput` must print for capabilities with parameters, and for those
+  /// XTGETTCAP does not answer. The strings XTGETTCAP answers are compared
+  /// with the compiled entry by `TerminalProtocolDiscoveryTests`.
   static let strings: [(capability: String, expected: String)] = [
     ("clear", "\u{1B}[H\u{1B}[2J"),
     ("cup 1 2", "\u{1B}[2;3H"),
@@ -23,20 +25,13 @@ enum TerminfoSmoke {
     ("setaf 201", "\u{1B}[38;5;201m"),
     ("setab 9", "\u{1B}[101m"),
     ("setab 201", "\u{1B}[48;5;201m"),
-    ("acsc", "``aaffggiijjkkllmmnnooppqqrrssttuuvvwwxxyyzz{{||}}~~"),
-    ("smcup", "\u{1B}[?1049h"),
-    ("rmcup", "\u{1B}[?1049l"),
     ("smkx", "\u{1B}[?1h\u{1B}="),
     ("rmkx", "\u{1B}[?1l\u{1B}>"),
     ("khome", "\u{1B}OH"),
     ("kend", "\u{1B}OF"),
     ("kent", "\u{1B}OM"),
-    ("sgr0", "\u{1B}(B\u{1B}[0m"),
-    ("sitm", "\u{1B}[3m"),
-    ("ritm", "\u{1B}[23m"),
     ("Ms c aGk=", "\u{1B}]52;c;aGk=\u{1B}\\"),
     ("Ss 5", "\u{1B}[5 q"),
-    ("Se", "\u{1B}[0 q"),
     ("Smulx 3", "\u{1B}[4:3m"),
     ("Setulc 16711690", "\u{1B}[58:2::255:0:10m"),
     ("Sync 1", "\u{1B}[?2026h"),
