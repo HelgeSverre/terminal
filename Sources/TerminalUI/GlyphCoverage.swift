@@ -14,6 +14,7 @@ final class GlyphCoverage: @unchecked Sendable {
 
   init(family: String?) {
     self.family = family
+    // A character map is the same at every size, so one size answers for all.
     font = TerminalFont.core(size: 14, family: family)
   }
 

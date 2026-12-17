@@ -268,17 +268,35 @@ extension TerminalEmulator {
   static let glyphProtocolPrefix = Data("25a1;".utf8)
   /// The Glyph Protocol, `APC 25a1 ; verb ; … ST`: `s` asks for support,
   /// answered with no registration formats, and `q ; cp=HEX` whether the
-  /// fonts draw a code point, answered `status=system` or empty.
+  /// fonts draw a code point, answered `status=system` or empty. A query
+  /// it cannot answer gets a `reason=` instead (§5.4): `unsupported` for a
+  /// grapheme cluster, `malformed_query` for anything but one valid `cp`.
   func answerGlyphProtocol(_ value: String) {
     guard let covers = glyphCoverage else { return }
     let fields = value.split(separator: ";", omittingEmptySubsequences: false)
+    func reply(_ text: String) { replies.append(contentsOf: "\u{1b}_25a1;\(text)\u{1b}\\".utf8) }
+    func hex(_ digits: Substring) -> UInt32? {
+      (1...8).contains(digits.count) && digits.allSatisfy(\.isHexDigit) ? UInt32(digits, radix: 16) : nil
+    }
     switch fields.first {
     case "s":
-      replies.append(contentsOf: "\u{1b}_25a1;s;fmt=\u{1b}\\".utf8)
+      reply("s;fmt=")
     case "q":
-      guard let field = fields.dropFirst().first(where: { $0.hasPrefix("cp=") }),
-        let value = UInt32(field.dropFirst(3), radix: 16) else { return }
-      replies.append(contentsOf: "\u{1b}_25a1;q;cp=\(String(value, radix: 16));status=\(covers(value) ? "system" : "")\u{1b}\\".utf8)
+      let keys = fields.dropFirst()
+      let points = keys.filter { $0.hasPrefix("cp=") }, clusters = keys.filter { $0.hasPrefix("grapheme=") }
+      if points.isEmpty, clusters.count == 1 {
+        let scalars = clusters[0].dropFirst(9).split(separator: ",", omittingEmptySubsequences: false).map(hex)
+        guard (1...32).contains(scalars.count), scalars.allSatisfy({ $0.flatMap(Unicode.Scalar.init) != nil }) else {
+          return reply("q;reason=malformed_query")
+        }
+        return reply("q;grapheme=\(scalars.map { String($0!, radix: 16) }.joined(separator: ","));reason=unsupported")
+      }
+      guard points.count == 1, clusters.isEmpty, let value = hex(points[0].dropFirst(3)) else {
+        return reply("q;reason=malformed_query")
+      }
+      let point = "cp=\(String(value, radix: 16))"
+      guard Unicode.Scalar(value) != nil else { return reply("q;\(point);reason=malformed_query") }
+      reply("q;\(point);status=\(covers(value) ? "system" : "")")
     default: break
     }
   }
