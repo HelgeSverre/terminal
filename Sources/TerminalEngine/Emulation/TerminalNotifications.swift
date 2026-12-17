@@ -54,14 +54,14 @@ struct TerminalNotificationParser {
     if !digits.isEmpty, value.utf8.count == digits.count || value.utf8.dropFirst(digits.count).first == 0x3b {
       return nil
     }
-    return Self.made(title: value, body: "")
+    return Self.finished(title: value, body: "")
   }
 
   /// urxvt's `OSC 777 ; notify ; title ; body`.
   func osc777(_ value: String) -> TerminalNotificationRequest? {
     let fields = value.split(separator: ";", maxSplits: 2, omittingEmptySubsequences: false)
     guard fields.first == "notify", fields.count >= 2 else { return nil }
-    return Self.made(title: String(fields[1]), body: fields.count > 2 ? String(fields[2]) : "")
+    return Self.finished(title: String(fields[1]), body: fields.count > 2 ? String(fields[2]) : "")
   }
 
   /// Kitty's `OSC 99 ; metadata ; payload`: a finished notification or a
@@ -122,7 +122,7 @@ struct TerminalNotificationParser {
       // Icons, buttons and later payload types are ignored, as the
       // protocol asks, but a chunk still finishes its notification.
       if done, let index = assembling.firstIndex(where: { $0.key == key }) {
-        return (finish(assembling.remove(at: index).request), nil)
+        return (Self.finish(assembling.remove(at: index).request), nil)
       }
       return (nil, nil)
     }
@@ -139,9 +139,9 @@ struct TerminalNotificationParser {
       request.identifier = identifier
     }
     if payloadType == "title" {
-      request.title = Self.clean(request.title + text, limit: Self.maximumTitleBytes)
+      request.title = TerminalEmulator.sanitizedText(request.title + text, limit: Self.maximumTitleBytes)
     } else {
-      request.body = Self.clean(request.body + text, limit: Self.maximumBodyBytes)
+      request.body = TerminalEmulator.sanitizedText(request.body + text, limit: Self.maximumBodyBytes)
     }
     if let actions {
       for action in actions.split(separator: ",") {
@@ -161,27 +161,22 @@ struct TerminalNotificationParser {
       assembling.append((key, request))
       return (nil, nil)
     }
-    return (finish(request), nil)
+    return (Self.finish(request), nil)
   }
 
   /// A notification with no title takes its body as the title; one with
   /// neither is not shown.
-  private func finish(_ request: TerminalNotificationRequest) -> TerminalNotificationRequest? {
+  private static func finish(_ request: TerminalNotificationRequest) -> TerminalNotificationRequest? {
     var request = request
     if request.title.isEmpty { request.title = request.body; request.body = "" }
     return request.title.isEmpty ? nil : request
   }
 
-  private static func made(title: String, body: String) -> TerminalNotificationRequest? {
+  /// A notification from text, cleaned like a title and bounded.
+  private static func finished(title: String, body: String) -> TerminalNotificationRequest? {
     var request = TerminalNotificationRequest()
-    request.title = clean(title, limit: maximumTitleBytes)
-    request.body = clean(body, limit: maximumBodyBytes)
-    if request.title.isEmpty { request.title = request.body; request.body = "" }
-    return request.title.isEmpty ? nil : request
-  }
-
-  /// Control and bidirectional-override scalars removed, as for titles.
-  static func clean(_ text: String, limit: Int) -> String {
-    TerminalEmulator.sanitizedText(text, limit: limit)
+    request.title = TerminalEmulator.sanitizedText(title, limit: maximumTitleBytes)
+    request.body = TerminalEmulator.sanitizedText(body, limit: maximumBodyBytes)
+    return finish(request)
   }
 }

@@ -169,6 +169,9 @@ package final class TerminalEmulator {
   /// than `maximumNotificationRequests` between two takes are dropped.
   @exclusivity(unchecked) var notificationRequests: [TerminalNotificationRequest] = []
   @exclusivity(unchecked) var notificationParser = TerminalNotificationParser()
+  /// Whether the host posts notifications. Off, OSC 9, 777 and 99 are
+  /// consumed without a request or a reply.
+  @exclusivity(unchecked) package var notificationsAvailable = false
   static let maximumNotificationRequests = 8
   package func takeNotificationRequests() -> [TerminalNotificationRequest] {
     defer { notificationRequests.removeAll() }

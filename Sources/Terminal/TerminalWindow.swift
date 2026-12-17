@@ -277,6 +277,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
       guard let pane, let owner = pane.window?.windowController as? TerminalWindow, owner.visualBellEnabled else { return }
       owner.panePresentation(for: pane)?.indicateBell()
     }
+    pane.session.setNotificationsAvailable(notificationPolicy != .off)
     pane.session.onNotification = { [weak pane] request in
       guard let pane, let owner = pane.window?.windowController as? TerminalWindow else { return }
       owner.postNotification(request, from: pane)
@@ -329,6 +330,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
   func applyPanePresentationPreferences(_ preferences: TerminalPreferences) {
     visualBellEnabled = preferences.desktop.visualBell
     notificationPolicy = preferences.desktop.notifications
+    for pane in panes { pane.session.setNotificationsAvailable(notificationPolicy != .off) }
     if updatePanePresentation(preferences) { reconcileLayout() }
   }
   /// The pane that pane commands act on: the one holding keyboard focus,

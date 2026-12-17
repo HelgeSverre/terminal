@@ -5,7 +5,17 @@ import Testing
 
 /// Desktop notifications from programs: OSC 9, OSC 777 and Kitty's OSC 99.
 @Suite struct ProgramNotificationTests {
-  private func terminal() throws -> HeadlessTerminal { try #require(HeadlessTerminal(columns: 20, rows: 4)) }
+  private func terminal() throws -> HeadlessTerminal {
+    let terminal = try #require(HeadlessTerminal(columns: 20, rows: 4))
+    terminal.core.notificationsAvailable = true
+    return terminal
+  }
+
+  @Test func aHostThatDoesNotPostClaimsNothing() throws {
+    let terminal = try #require(HeadlessTerminal(columns: 20, rows: 4))
+    terminal.feed(osc("99;i=probe:p=?;") + osc("9;done") + osc("99;;done"))
+    #expect(terminal.takeReplies().isEmpty && terminal.core.takeNotificationRequests().isEmpty)
+  }
   private func osc(_ payload: String) -> String { "\u{1b}]\(payload)\u{1b}\\" }
   private func requests(_ output: String, into terminal: HeadlessTerminal? = nil) throws -> [TerminalNotificationRequest] {
     let terminal = try terminal ?? self.terminal()
