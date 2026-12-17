@@ -54,6 +54,7 @@ let commands = [
   // The app bundle, the tool and the sources themselves.
   AppBundle.command,
   Sources.command,
+  UnicodeWidthTables.command,
   TestPipeline.command,
   TestBuildCache.command,
   EmbeddingCheck.command,
