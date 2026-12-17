@@ -43,8 +43,16 @@ From the repository root, regenerate the checked-in runtime sources with:
 mkdir -p target/native
 xcrun swiftc -parse-as-library tools/GenerateUnicode18.swift -o target/native/generate-unicode18
 target/native/generate-unicode18
-xcrun swiftc -parse-as-library tools/GenerateTerminalWidth.swift -o target/native/generate-terminal-width
-target/native/generate-terminal-width
+just unicode-width
+```
+
+`just unicode-width` runs `dev unicode-width` (`tools/Dev/UnicodeWidthTables.swift`),
+and `UnicodeWidthTablesTests` checks that the checked-in tables are what it
+makes. To extract `spacing-marks-18.0.0.txt` again, download the two Unicode
+18.0.0 files and pass them; their SHA-256 must match `unicode18-inputs.json`:
+
+```shell
+just unicode-width --spacing-marks DerivedGeneralCategory.txt IndicSyllabicCategory.txt
 ```
 
 The grapheme generator stores the exact categories in deduplicated 256-scalar

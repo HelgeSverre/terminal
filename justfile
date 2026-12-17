@@ -316,6 +316,11 @@ gallery-panes: build _dev
 @benchmark-shutdown output="reports/shutdown-comparison" rounds="5": diagnostic-build _dev
     target/native/dev compare-shutdown dist/Terminal.app "$1" "$2"
 
+# Regenerate the terminal width tables from tools/unicode; pass --spacing-marks with two Unicode files to re-extract those first.
+[group('check')]
+unicode-width *args: _dev
+    target/native/dev unicode-width {{args}}
+
 # Run ucs-detect in the app and every installed reference terminal and compare Unicode width scores.
 [group('bench')]
 @compare-unicode output="reports/unicode-comparison" minutes="30": build _dev

@@ -1,24 +1,84 @@
-// Generates Sources/TerminalEngine/Text/TerminalWidthTables.swift from the exact generated tables
-// extracted from pinned unicode-width 0.2.3 into tools/unicode. This is a data
-// formatter, not a Unicode-property implementation: its output preserves the
-// crate's scalar decisions, with one deliberate exception taken from pinned
-// Unicode data: a spacing mark (general category Mc) other than a virama takes
-// a cell, as wcwidth gives it, where the crate counts a Grapheme_Extend one as
-// zero, and so do SOFT HYPHEN and KHMER INDEPENDENT VOWEL QAA. Invoke with:
-// xcrun swiftc -parse-as-library tools/GenerateTerminalWidth.swift -o
-// target/native/generate-terminal-width && target/native/generate-terminal-width
 import CryptoKit
 import Foundation
 
-@main enum GenerateTerminalWidth {
-  static func main() throws {
-    let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-    let input = root.appendingPathComponent("tools/unicode/terminal-width-18.0.0.json")
-    let output = root.appendingPathComponent("Sources/TerminalEngine/Text/TerminalWidthTables.swift")
-    let data = try Data(contentsOf: input)
-    let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    guard digest == "5659728c03da5ff3d09aedf3ee6f54e797efc903650f7724cf76b2b43d9c7ec3" else {
-      fatalError("width input checksum changed: \(digest)")
+/// Writes Sources/TerminalEngine/Text/TerminalWidthTables.swift from the
+/// tables extracted from pinned unicode-width 0.2.3 into tools/unicode. It
+/// formats data and implements no Unicode property: the output keeps the
+/// crate's scalar decisions, with deliberate exceptions where wcwidth differs.
+/// A spacing mark (general category Mc) other than a virama takes a cell
+/// where the crate counts a Grapheme_Extend one as zero, and so do SOFT
+/// HYPHEN and KHMER INDEPENDENT VOWEL QAA.
+///
+/// With `--spacing-marks`, it first extracts tools/unicode/spacing-marks-18.0.0.txt
+/// from the two Unicode files named, checked against their pinned hashes.
+enum UnicodeWidthTables {
+  static let command = Command(
+    name: "unicode-width", usage: "[--spacing-marks DerivedGeneralCategory.txt IndicSyllabicCategory.txt]",
+    summary: "Regenerate the terminal width tables from the pinned Unicode data in tools/unicode.",
+    run: run)
+
+  static let tables = "Sources/TerminalEngine/Text/TerminalWidthTables.swift"
+  static let spacingMarks = "tools/unicode/spacing-marks-18.0.0.txt"
+  static let generalCategoryHash = "d6b151d2d40ee9b1876d26f417980f45ffae47b6055ccf7203cb31f07a030f94"
+  static let indicSyllabicCategoryHash = "a2b3aacf6b3e7bad4ca351ef985d9543825e20280ff280c25f646d9bc4ce304c"
+
+  static func run(_ arguments: [String]) throws {
+    let root = URL(fileURLWithPath: Repository.root)
+    switch arguments.count {
+    case 0: break
+    case 3 where arguments[0] == "--spacing-marks":
+      let marks = try spacingMarks(
+        generalCategory: try pinned(arguments[1], generalCategoryHash),
+        indicSyllabicCategory: try pinned(arguments[2], indicSyllabicCategoryHash))
+      try Data(marks.utf8).write(to: root.appendingPathComponent(spacingMarks))
+      print("Extracted \(marks.split(separator: "\n").count) spacing-mark ranges into \(spacingMarks)")
+    default: throw Failure.usage(command)
+    }
+    let (source, summary) = try generate(root: root)
+    try Data(source.utf8).write(to: root.appendingPathComponent(tables))
+    print(summary)
+  }
+
+  /// The scalars of general category Mc that are not viramas, as ordered
+  /// `lower;upper` hexadecimal ranges, one a line.
+  static func spacingMarks(generalCategory: String, indicSyllabicCategory: String) throws -> String {
+    func records(_ text: String, _ value: String) throws -> [ClosedRange<UInt32>] {
+      try text.split(separator: "\n").compactMap { line -> ClosedRange<UInt32>? in
+        let fields = line.prefix { $0 != "#" }.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard fields.count == 2, fields[1] == value else { return nil }
+        let bounds = fields[0].components(separatedBy: "..").map { UInt32($0, radix: 16) }
+        guard let lower = bounds.first ?? nil, let upper = bounds.last ?? nil, lower <= upper else {
+          throw Failure("unreadable Unicode record: \(line)")
+        }
+        return lower...upper
+      }
+    }
+    let viramas = Set(try records(indicSyllabicCategory, "Virama").joined())
+    var ranges: [ClosedRange<UInt32>] = []
+    for scalar in try records(generalCategory, "Mc").joined().sorted() where !viramas.contains(scalar) {
+      if let last = ranges.last, last.upperBound + 1 == scalar {
+        ranges[ranges.count - 1] = last.lowerBound...scalar
+      } else {
+        ranges.append(scalar...scalar)
+      }
+    }
+    func hex(_ value: UInt32) -> String { String(value, radix: 16) }
+    return ranges.map { "\(hex($0.lowerBound));\(hex($0.upperBound))\n" }.joined()
+  }
+
+  /// The contents of the file at `path`, when its SHA-256 is `hash`.
+  private static func pinned(_ path: String, _ hash: String) throws -> String {
+    let data = try Data(contentsOf: URL(fileURLWithPath: path))
+    guard digest(data) == hash else { throw Failure("\(path) is not the pinned Unicode 18.0.0 file: \(digest(data))") }
+    return String(decoding: data, as: UTF8.self)
+  }
+  private static func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+
+  /// The width tables' source, and a line saying what was made.
+  static func generate(root: URL) throws -> (source: String, summary: String) {
+    let data = try Data(contentsOf: root.appendingPathComponent("tools/unicode/terminal-width-18.0.0.json"))
+    guard digest(data) == "5659728c03da5ff3d09aedf3ee6f54e797efc903650f7724cf76b2b43d9c7ec3" else {
+      throw Failure("width input checksum changed: \(digest(data))")
     }
     let tables = try JSONDecoder().decode(Tables.self, from: data)
     guard tables.unicodeVersion == "18.0.0", tables.unicodeWidthVersion == "0.2.3",
@@ -26,11 +86,10 @@ import Foundation
       tables.widthLeaves.count == 5280, tables.emojiPresentationLeaves.count == 896,
       tables.nonTransparentZeroWidths.count == 74,
       tables.textPresentationLeaves.count == 10, tables.emojiModifierLeaves.count == 8
-    else { fatalError("incomplete pinned width tables") }
-    let marksData = try Data(contentsOf: root.appendingPathComponent("tools/unicode/spacing-marks-18.0.0.txt"))
-    let marksDigest = SHA256.hash(data: marksData).map { String(format: "%02x", $0) }.joined()
-    guard marksDigest == "62d495225b0ab1e998336088a2b2080495558111d2a807153aed30270b6b88be" else {
-      fatalError("spacing-mark input checksum changed: \(marksDigest)")
+    else { throw Failure("incomplete pinned width tables") }
+    let marksData = try Data(contentsOf: root.appendingPathComponent(spacingMarks))
+    guard digest(marksData) == "62d495225b0ab1e998336088a2b2080495558111d2a807153aed30270b6b88be" else {
+      throw Failure("spacing-mark input checksum changed: \(digest(marksData))")
     }
     let marks = String(decoding: marksData, as: UTF8.self).split(separator: "\n").map { line in
       let bounds = line.split(separator: ";").map { Int($0, radix: 16)! }
@@ -39,16 +98,16 @@ import Foundation
     var codes = decode(root: tables.widthRoot, middle: tables.widthMiddle, leaves: tables.widthLeaves)
     let packed = pack(codes)
     guard packed.root == tables.widthRoot, packed.middle == tables.widthMiddle, packed.leaves == tables.widthLeaves
-    else { fatalError("repacking the pinned width table does not reproduce it") }
+    else { throw Failure("repacking the pinned width table does not reproduce it") }
     var widened = 0
     for scalar in marks.joined() {
-      guard codes[scalar] != 3 else { fatalError("spacing mark U+\(String(scalar, radix: 16)) has a sequence rule") }
+      guard codes[scalar] != 3 else { throw Failure("spacing mark U+\(String(scalar, radix: 16)) has a sequence rule") }
       if codes[scalar] == 0 { codes[scalar] = 1; widened += 1 }
     }
     // Two scalars wcwidth gives one cell and the crate does not: SOFT HYPHEN,
     // a visible hyphen in a terminal, and KHMER INDEPENDENT VOWEL QAA, which
     // the crate counts as wide.
-    guard codes[0x00AD] == 0, codes[0x17A4] == 2 else { fatalError("the pinned table changed under the exceptions") }
+    guard codes[0x00AD] == 0, codes[0x17A4] == 2 else { throw Failure("the pinned table changed under the exceptions") }
     codes[0x00AD] = 1
     codes[0x17A4] = 1
     let (rootBytes, middleBytes, leafBytes) = pack(codes)
@@ -58,7 +117,7 @@ import Foundation
     let modifierLeaves = tables.emojiModifierLeaves.map { $0.map { ($0[0], $0[1]) } }
 
     let generated = """
-    // Generated by tools/GenerateTerminalWidth.swift from unicode-width 0.2.3
+    // Generated by `dev unicode-width` (tools/Dev/UnicodeWidthTables.swift) from unicode-width 0.2.3
     // (Unicode 18.0.0), pinned in tools/unicode/terminal-width-18.0.0.json, with
     // the spacing marks in tools/unicode/spacing-marks-18.0.0.txt, U+00AD and
     // U+17A4 given one cell. Do not edit.
@@ -108,8 +167,9 @@ import Foundation
       }
     }
     """
-    try generated.write(to: output, atomically: true, encoding: .utf8)
-    print("Generated Unicode 18 terminal width tables: root=\(rootBytes.count), middle=\(middleBytes.count), leaves=\(leafBytes.count); \(widened) spacing marks widened")
+    let summary = "Generated Unicode 18 terminal width tables: root=\(rootBytes.count), middle=\(middleBytes.count), "
+      + "leaves=\(leafBytes.count); \(widened) spacing marks widened"
+    return (generated, summary)
   }
 
   /// The two-bit width code of every scalar below U+200000. The table has 256
