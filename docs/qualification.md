@@ -73,6 +73,19 @@ with four parallel jobs and both slices, had 459 seconds of complete feedback:
 headless 216 s, conformance 174 s, embedding 116 s, and the release build 333 s
 after waiting 120 s for a runner.
 
+With the arm64 slice and three runners, run
+[50090712410](https://github.com/HelgeSverre/terminal/actions/runs/50090712410)
+(manual, at `ef2c305`, warm caches, no other workflow running) had **224
+seconds** of complete feedback: release build 218 s (191 s compiling),
+conformance 217 s (esctest 138 s, embedding check 54 s) and headless 169 s
+(101 s native test step). One run, not a median. A push that changes engine
+sources spends longer building the tests; the stack merged at `593cc43` took
+405 s for that build alone. A push that changes `tools/Dev` misses the
+developer tool's cache and compiles it in the release and conformance jobs,
+about 150 seconds each, as run
+[50083186256](https://github.com/HelgeSverre/terminal/actions/runs/50083186256)
+did (447 s).
+
 For a completed ordinary CI run, save all jobs (currently four) and summarize
 them using the compiled developer tool:
 
