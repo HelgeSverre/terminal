@@ -38,7 +38,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install test tools
-        run: brew install just fish neovim tmux fzf
+        # just now; the PTY tests' programs install while the tests build.
+        run: |
+          brew install just
+          mkdir -p reports
+          (brew install fish neovim tmux fzf > reports/brew.log 2>&1; echo $? > reports/brew.status) &
       - name: Ensure Metal compiler is available
         run: |
           if ! xcrun -sdk macosx metal --version; then
@@ -58,18 +62,14 @@ jobs:
           TERMINAL_CI_GPU_POLICY: paravirtual
           TERMINAL_TEST_SHARDS: "2"
         run: |
-          mkdir -p reports
           set -o pipefail
-          just "${{ github.event.inputs.test_target || 'test' }}" 2>&1 | tee reports/ci-tests.txt
+          just _test-build 2>&1 | tee reports/ci-tests.txt
+          while [ ! -f reports/brew.status ]; do sleep 1; done
+          if [ "$(cat reports/brew.status)" != 0 ]; then cat reports/brew.log; exit 1; fi
+          just "${{ github.event.inputs.test_target || 'test' }}" 2>&1 | tee -a reports/ci-tests.txt
       - name: Verify the application bundle
         if: ${{ !github.event.inputs.test_target || github.event.inputs.test_target == 'test' || github.event.inputs.test_target == 'glyph-rendering-tests' }}
         run: just _verify-bundle
-      - name: Check Swift 6 consumer embedding
-        if: ${{ !github.event.inputs.test_target || github.event.inputs.test_target == 'test' }}
-        run: just embedding-check
-      - name: Build ad-hoc signed WMO release bundle
-        if: ${{ !github.event.inputs.test_target || github.event.inputs.test_target == 'test' }}
-        run: just release-build
       - name: Collect glyph residency crash report
         if: always()
         run: |
@@ -84,6 +84,55 @@ jobs:
             reports/crash-reports
             reports/gpu-policy
             reports/test-timing
+
+  # The release build and the embedding check run beside the tests rather
+  # than after them, so they add nothing to the time to feedback.
+  release:
+    name: macOS · Release build
+    if: ${{ !github.event.inputs.test_target || github.event.inputs.test_target == 'test' }}
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: brew install just
+      - name: Ensure Metal compiler is available
+        run: |
+          if ! xcrun -sdk macosx metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+      - &dev-tool-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: dev-tool
+        with:
+          path: target/native/dev
+          key: dev-tool-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.DEVELOPER_DIR }}-${{ hashFiles('tools/Dev/**') }}
+      - &dev-tool-current
+        name: Keep the cached developer tool current
+        # The checkout is newer than the cached tool; an exact hit is built from these sources.
+        if: steps.dev-tool.outputs.cache-hit == 'true'
+        run: touch target/native/dev
+      - name: Build ad-hoc signed WMO release bundle
+        run: just release-build
+      - name: Verify the release bundle
+        run: just _verify-bundle
+
+  embedding:
+    name: macOS · Embedding check
+    if: ${{ !github.event.inputs.test_target || github.event.inputs.test_target == 'test' }}
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: brew install just
+      - name: Ensure Metal compiler is available
+        run: |
+          if ! xcrun -sdk macosx metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+      - *dev-tool-cache
+      - *dev-tool-current
+      - name: Check Swift 6 consumer embedding
+        run: just embedding-check
 
   conformance:
     name: Terminal protocol conformance
@@ -111,17 +160,21 @@ jobs:
   # must not hide a failed conformance check.
   macos:
     name: macOS · Swift native tests
-    needs: [headless, conformance]
+    needs: [headless, release, embedding, conformance]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Require every selected gate
         env:
           HEADLESS_RESULT: ${{ needs.headless.result }}
+          RELEASE_RESULT: ${{ needs.release.result }}
+          EMBEDDING_RESULT: ${{ needs.embedding.result }}
           CONFORMANCE_RESULT: ${{ needs.conformance.result }}
           TEST_TARGET: ${{ github.event.inputs.test_target || 'test' }}
         run: |
           test "$HEADLESS_RESULT" = success
           if [ "$TEST_TARGET" = test ]; then
+            test "$RELEASE_RESULT" = success
+            test "$EMBEDDING_RESULT" = success
             test "$CONFORMANCE_RESULT" = success
           fi

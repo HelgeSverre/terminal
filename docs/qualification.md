@@ -56,7 +56,15 @@ SwiftPM's [runner invocation](https://github.com/swiftlang/swift-package-manager
 and [runtime environment](https://github.com/swiftlang/swift-package-manager/blob/swift-6.2-RELEASE/Sources/Commands/Utilities/TestingSupport.swift)
 are the parity references. Validate helper operation whenever changing Xcode.
 
-For a completed ordinary CI run, save all jobs (currently four) and summarize
+The release build (`just release-build`, then `just _verify-bundle` on its
+bundle) and the Swift 6 embedding check run as their own jobs beside the
+headless tests and conformance, not after the tests: in sequence they added
+about 390 seconds to the headless job. The release build compiles its arm64 and
+x86_64 slices side by side. The headless job installs `just` first and the PTY
+tests' programs (fish, Neovim, tmux, fzf) in the background while the tests
+build.
+
+For a completed ordinary CI run, save all jobs (currently six) and summarize
 them using the compiled developer tool:
 
 ```shell

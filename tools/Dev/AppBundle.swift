@@ -102,11 +102,21 @@ enum AppBundle {
     // The package fetches the updater; this build only links against it.
     try Console.quietly(["swift", "package", "--package-path", Repository.root, "--scratch-path", packageDirectory, "resolve"],
                        adding: ["TERMINAL_DEVELOPMENT": "1"])
-    let slices = try releaseArchitectures.map {
-      try compileWholeModule(for: $0, into: directory + "/" + $0, diagnostics: diagnostics)
+    // The slices are independent: compiling them side by side takes about
+    // as long as one.
+    final class Slices: @unchecked Sendable {
+      let lock = NSLock()
+      var results: [Int: Result<String, any Error>] = [:]
     }
+    let slices = Slices(), architectures = releaseArchitectures
+    DispatchQueue.concurrentPerform(iterations: architectures.count) { index in
+      let architecture = architectures[index]
+      let result = Result { try compileWholeModule(for: architecture, into: directory + "/" + architecture, diagnostics: diagnostics) }
+      slices.lock.lock(); slices.results[index] = result; slices.lock.unlock()
+    }
+    let compiled = try architectures.indices.map { try slices.results[$0]!.get() }
     for program in ["TerminalApp", "TerminalLauncher"] {
-      try Console.quietly(["/usr/bin/lipo", "-create"] + slices.map { $0 + "/" + program }
+      try Console.quietly(["/usr/bin/lipo", "-create"] + compiled.map { $0 + "/" + program }
         + ["-output", directory + "/" + program])
     }
     return directory
