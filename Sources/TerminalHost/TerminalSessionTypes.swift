@@ -133,7 +133,7 @@ package final class ClipboardWriteRequest {
   package init(sessionID: UUID, data: Data, items: [ClipboardItem]? = nil, live: @escaping () -> Bool,
        completion: @escaping (Bool, @escaping @MainActor (Bool) -> Void) -> Void) {
     self.sessionID = sessionID; self.data = data; self.live = live; self.completion = completion
-    self.items = items ?? [ClipboardItem(mime: "text/plain", data: data)]
+    self.items = items ?? [.text(data)]
   }
   package var isLive: Bool { live() }
   package func resolve(_ allowed: Bool, _ result: @escaping @MainActor (Bool) -> Void) {

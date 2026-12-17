@@ -121,17 +121,20 @@ package final class TerminalEmulator {
   }
   @exclusivity(unchecked) var replies = Data()
   @exclusivity(unchecked) var nextClipboardRequestID: UInt64 = 1
-  /// Clipboard writes waiting for the host: OSC 52's text, or the MIME
-  /// types of an OSC 5522 write, whose id is also in `kittyClipboardWrites`.
+  /// Clipboard writes not yet taken by the host: OSC 52's text, or the
+  /// MIME types of an OSC 5522 write.
   @exclusivity(unchecked) var clipboardRequests: [(UInt64, [ClipboardItem])] = []
-  @exclusivity(unchecked) var kittyClipboardWrites = Set<UInt64>()
   @exclusivity(unchecked) var kittyClipboard = KittyClipboard()
   /// OSC 5522 reads waiting for the host; the session answers them.
   @exclusivity(unchecked) var clipboardReads: [ClipboardReadRequest] = []
   /// DEC private mode 5522: a paste announces the clipboard's MIME types
   /// with OSC 5522 instead of sending text.
   @exclusivity(unchecked) var pasteEvents = false
-  @exclusivity(unchecked) var pendingClipboardRequests = Set<UInt64>()
+  /// Clipboard writes the host has not decided on, each true when it came
+  /// with OSC 5522 and is answered.
+  @exclusivity(unchecked) var pendingClipboardRequests: [UInt64: Bool] = [:]
+  /// The most clipboard writes, and reads, that wait for the host at once.
+  static let maximumPendingClipboardRequests = 4
   @exclusivity(unchecked) var palette = TerminalPalette()
   private var sixelPalette: [UInt32]?
   // xterm's DECSDM convention: set = fixed at the top-left, reset = scroll
@@ -666,7 +669,7 @@ package final class TerminalEmulator {
           switch sequenceBytes.count {
           case 5:
             if sequenceBytes == Self.osc52Prefix {
-              parser = .osc52(OSC52Decoder(acceptingWrites: pendingClipboardRequests.count < 4), escaped: false)
+              parser = .osc52(OSC52Decoder(acceptingWrites: pendingClipboardRequests.count < Self.maximumPendingClipboardRequests), escaped: false)
               sequenceBytes.removeAll(keepingCapacity: true)
             }
           case 10:
@@ -1460,7 +1463,7 @@ package final class TerminalEmulator {
   package func takeReplies() -> Data { defer { replies.removeAll(keepingCapacity: true) }; return replies }
   /// Writes as text, for C hosts: OSC 52's, or an OSC 5522 write's text/plain.
   package func takeClipboardRequests() -> [(UInt64, Data)] {
-    takeClipboardWrites().map { ($0.id, $0.items.first { $0.mime == "text/plain" }?.data ?? Data()) }
+    takeClipboardWrites().map { ($0.id, $0.items.plainText) }
   }
   package func takeClipboardWrites() -> [(id: UInt64, items: [ClipboardItem])] {
     defer { clipboardRequests.removeAll(keepingCapacity: true) }
@@ -1468,10 +1471,9 @@ package final class TerminalEmulator {
   }
   /// Retires a write the host decided on. An OSC 5522 write is answered.
   package func completeClipboardRequest(_ requestID: UInt64, allowed: Bool = true) -> Bool {
-    if kittyClipboardWrites.remove(requestID) != nil {
-      replies.append(contentsOf: KittyClipboard.writeReply(allowed: allowed).utf8)
-    }
-    return pendingClipboardRequests.remove(requestID) != nil
+    guard let kitty = pendingClipboardRequests.removeValue(forKey: requestID) else { return false }
+    if kitty { replies.append(contentsOf: KittyClipboard.writeReply(allowed: allowed).utf8) }
+    return true
   }
   package func takeClipboardReads() -> [ClipboardReadRequest] {
     defer { clipboardReads.removeAll() }

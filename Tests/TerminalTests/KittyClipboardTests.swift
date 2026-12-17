@@ -1,23 +1,12 @@
 import AppKit
 import Testing
+@testable import TerminalApp
 @testable import TerminalEngine
 @testable import TerminalHost
 @testable import TerminalUI
 
 /// Kitty's clipboard protocol (OSC 5522) and its paste events (mode 5522).
 @Suite(.serialized) @MainActor struct KittyClipboardTests {
-  private final class Line: TerminalTransport, @unchecked Sendable {
-    private let lock = NSLock()
-    private var storedConnection: TerminalConnection?
-    private var storedSent = Data()
-    var connection: TerminalConnection? { lock.lock(); defer { lock.unlock() }; return storedConnection }
-    var sent: String { lock.lock(); defer { lock.unlock() }; return String(decoding: storedSent, as: UTF8.self) }
-    func clear() { lock.lock(); storedSent.removeAll(); lock.unlock() }
-    func start(_ connection: TerminalConnection, columns: Int, rows: Int) {
-      lock.lock(); storedConnection = connection; lock.unlock()
-    }
-    func send(_ bytes: Data) { lock.lock(); storedSent.append(bytes); lock.unlock() }
-  }
   private static func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString() }
   private static func osc(_ payload: String) -> String { "\u{1b}]5522;\(payload)\u{1b}\\" }
   private static func status(_ type: String, _ status: String) -> String { osc("type=\(type):status=\(status)") }
@@ -84,10 +73,13 @@ import Testing
     let pasteboard = NSPasteboard(name: NSPasteboard.Name("no.helgesverre.terminal.tests.kitty.\(UUID().uuidString)"))
     defer { pasteboard.releaseGlobally() }
     pasteboard.clearContents()
-    var asked: [[String]] = []
-    var allow = false
-    let clipboard = ClipboardAccess(pasteboard: pasteboard, decideRead: { types, _, answer in asked.append(types); answer(allow) })
-    let line = Line()
+    // What the user is asked, and answers.
+    final class User { var asked: [[String]] = []; var answer = ClipboardReadAnswer.deny; var remembered = 0 }
+    let user = User()
+    let clipboard = ClipboardAccess(pasteboard: pasteboard, decideRead: { types, _, reply in
+      user.asked.append(types); reply(user.answer)
+    })
+    let line = RecordingTransport()
     let session = TerminalSession(transport: line)
     defer { session.close() }
     let view = TerminalCanvasView(frame: .zero, session: session, rendering: nil, clipboard: clipboard)
@@ -103,12 +95,12 @@ import Testing
     program(Self.osc("type=read;\(Self.b64("."))"))
     #expect(await TestEnvironment.wait { line.sent.contains(Self.status("read", "DONE")) })
     #expect(line.sent.contains("mime=\(Self.b64("."));\(Self.b64("text/plain text/html"))"), "listing asks nobody")
-    #expect(asked.isEmpty)
+    #expect(user.asked.isEmpty)
 
     line.clear()
     program(Self.osc("type=read;\(Self.b64("text/plain"))"))
     #expect(await TestEnvironment.wait { line.sent == Self.status("read", "EPERM") }, "refused: \(line.sent)")
-    #expect(asked == [["text/plain"]])
+    #expect(user.asked == [["text/plain"]])
 
     // A paste where the program set mode 5522 announces the types with a
     // password that reads them once without asking.
@@ -124,11 +116,47 @@ import Testing
     let read = Self.osc("type=read:pw=\(password):name=\(Self.b64("Paste event"));\(Self.b64("text/html"))")
     program(read)
     #expect(await TestEnvironment.wait { line.sent.contains(Self.status("read", "DONE")) })
-    #expect(line.sent.contains(";\(Self.b64("<i>copied</i>"))") && asked.count == 1)
+    #expect(line.sent.contains(";\(Self.b64("<i>copied</i>"))") && user.asked.count == 1)
     line.clear()
-    allow = true
+    user.answer = .allowOnce
     program(read)
     #expect(await TestEnvironment.wait { line.sent.contains(Self.status("read", "DONE")) })
-    #expect(asked.count == 2, "the password is used up")
+    #expect(user.asked.count == 2, "the password is used up")
+
+    // Always Allow is remembered: the host is told once, and later reads
+    // ask nobody.
+    clipboard.onAlwaysAllowReads = { user.remembered += 1 }
+    user.answer = .alwaysAllow
+    for _ in 0..<2 {
+      line.clear()
+      program(Self.osc("type=read;\(Self.b64("text/plain"))"))
+      #expect(await TestEnvironment.wait { line.sent.contains(Self.status("read", "DONE")) })
+      #expect(line.sent.contains(";\(Self.b64("copied"))"))
+    }
+    #expect(user.asked.count == 3 && user.remembered == 1 && clipboard.allowsReads)
+  }
+
+  @Test func aRefusedWriteLeavesTheClipboardAlone() async throws {
+    let pasteboard = NSPasteboard(name: NSPasteboard.Name("no.helgesverre.terminal.tests.kitty.\(UUID().uuidString)"))
+    defer { pasteboard.releaseGlobally() }
+    pasteboard.clearContents()
+    pasteboard.setString("mine", forType: .string)
+    let clipboard = ClipboardAccess(pasteboard: pasteboard, decide: { _, _, completion in completion(.deny); return nil })
+    let line = RecordingTransport()
+    let session = TerminalSession(transport: line)
+    defer { session.close() }
+    let view = TerminalCanvasView(frame: .zero, session: session, rendering: nil, clipboard: clipboard)
+    #expect(await TestEnvironment.wait { line.connection != nil })
+    line.connection?.receive(Data((Self.osc("type=write") + Self.osc("type=wdata:mime=\(Self.b64("text/plain"));\(Self.b64("theirs"))")
+      + Self.osc("type=wdata")).utf8))
+    #expect(await TestEnvironment.wait { line.sent.contains(Self.status("write", "EPERM")) }, "\(line.sent)")
+    #expect(pasteboard.string(forType: .string) == "mine")
+    _ = view
+  }
+
+  @Test func readingWithoutAskingIsSavedAndOffByDefault() throws {
+    #expect(!DesktopConfiguration.standard.allowsClipboardReads)
+    #expect(try DesktopConfiguration.decode(Data(#"{"allowsClipboardReads":true}"#.utf8)).allowsClipboardReads)
+    #expect(try !DesktopConfiguration.decode(Data(#"{"visualBell":false}"#.utf8)).allowsClipboardReads)
   }
 }
