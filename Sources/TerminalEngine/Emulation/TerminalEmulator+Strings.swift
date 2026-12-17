@@ -266,11 +266,17 @@ extension TerminalEmulator {
   }
 
   static let glyphProtocolPrefix = Data("25a1;".utf8)
+  /// The code points a program may register glyphs for (§4).
+  static let glyphRegistrationBlock: ClosedRange<UInt32> = 0x100000...0x1003FF
   /// The Glyph Protocol, `APC 25a1 ; verb ; … ST`: `s` asks for support,
   /// answered with no registration formats, and `q ; cp=HEX` whether the
   /// fonts draw a code point, answered `status=system` or empty. A query
   /// it cannot answer gets a `reason=` instead (§5.4): `unsupported` for a
   /// grapheme cluster, `malformed_query` for anything but one valid `cp`.
+  /// With no formats there is nothing to register: `r` is refused, as
+  /// `out_of_namespace` outside the registration block and
+  /// `unsupported_format` inside it, and `c` clears the empty glossary.
+  /// Both follow the request's `reply=` (§6.1).
   func answerGlyphProtocol(_ value: String) {
     guard let covers = glyphCoverage else { return }
     let fields = value.split(separator: ";", omittingEmptySubsequences: false)
@@ -297,6 +303,19 @@ extension TerminalEmulator {
       let point = "cp=\(String(value, radix: 16))"
       guard Unicode.Scalar(value) != nil else { return reply("q;\(point);reason=malformed_query") }
       reply("q;\(point);status=\(covers(value) ? "system" : "")")
+    case "r", "c":
+      let verb = fields[0], keys = fields.dropFirst()
+      let level = keys.first { $0.hasPrefix("reply=") }.map { $0.dropFirst(6) } ?? "1"
+      let value = keys.first { $0.hasPrefix("cp=") }.flatMap { hex($0.dropFirst(3)) }
+      let point = value.map { ";cp=\(String($0, radix: 16))" } ?? ""
+      let failure: String?
+      if value.map({ !Self.glyphRegistrationBlock.contains($0) }) ?? (verb == "r") {
+        failure = "out_of_namespace"
+      } else {
+        failure = verb == "r" ? "unsupported_format" : nil
+      }
+      if let failure, level != "0" { reply("\(verb)\(point);status=1;reason=\(failure)") }
+      else if failure == nil, level == "1" { reply("\(verb)\(point);status=0") }
     default: break
     }
   }

@@ -31,6 +31,18 @@ import Testing
     #expect(ask(terminal, "\u{1b}_25a1;q;cp=D800\u{1b}\\") == "\u{1b}_25a1;q;cp=d800;reason=malformed_query\u{1b}\\", "a surrogate")
     #expect(ask(terminal, "\u{1b}_25a1;q;grapheme=1F468,200D,1F469\u{1b}\\")
       == "\u{1b}_25a1;q;grapheme=1f468,200d,1f469;reason=unsupported\u{1b}\\")
+    // Nothing can be registered, and clearing the empty glossary succeeds.
+    func apc(_ text: String) -> String { "\u{1b}_25a1;\(text)\u{1b}\\" }
+    #expect(ask(terminal, apc("r;cp=100000;fmt=vg;AAAA")) == apc("r;cp=100000;status=1;reason=unsupported_format"))
+    #expect(ask(terminal, apc("r;cp=e0a0;AAAA")) == apc("r;cp=e0a0;status=1;reason=out_of_namespace"))
+    #expect(ask(terminal, apc("r;AAAA")) == apc("r;status=1;reason=out_of_namespace"))
+    #expect(ask(terminal, apc("r;cp=100000;reply=0;AAAA")).isEmpty, "reply=0 is silent")
+    #expect(ask(terminal, apc("r;cp=100000;reply=2;AAAA")) == apc("r;cp=100000;status=1;reason=unsupported_format"),
+            "reply=2 still reports failures")
+    #expect(ask(terminal, apc("c")) == apc("c;status=0"))
+    #expect(ask(terminal, apc("c;cp=1003ff")) == apc("c;cp=1003ff;status=0"))
+    #expect(ask(terminal, apc("c;cp=1003ff;reply=2")).isEmpty, "reply=2 hides success")
+    #expect(ask(terminal, apc("c;cp=41")) == apc("c;cp=41;status=1;reason=out_of_namespace"))
     // Kitty graphics still reach their parser.
     #expect(ask(terminal, "\u{1b}_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\u{1b}\\").contains("i=31"))
   }
