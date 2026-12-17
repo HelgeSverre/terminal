@@ -6,17 +6,6 @@ import Testing
 
 /// Font glyph coverage queries: mintty's OSC 7771 and the Glyph Protocol's APC 25a1.
 @Suite(.serialized) @MainActor struct GlyphCoverageTests {
-  private final class Line: TerminalTransport, @unchecked Sendable {
-    private let lock = NSLock()
-    private var storedConnection: TerminalConnection?
-    private var storedSent = Data()
-    var connection: TerminalConnection? { lock.lock(); defer { lock.unlock() }; return storedConnection }
-    var sent: String { lock.lock(); defer { lock.unlock() }; return String(decoding: storedSent, as: UTF8.self) }
-    func start(_ connection: TerminalConnection, columns: Int, rows: Int) {
-      lock.lock(); storedConnection = connection; lock.unlock()
-    }
-    func send(_ bytes: Data) { lock.lock(); storedSent.append(bytes); lock.unlock() }
-  }
   private func ask(_ terminal: HeadlessTerminal, _ query: String) -> String {
     terminal.feed(query)
     return String(decoding: terminal.takeReplies(), as: UTF8.self)
@@ -33,7 +22,15 @@ import Testing
     #expect(ask(terminal, "\u{1b}_25a1;q;cp=1F600\u{1b}\\") == "\u{1b}_25a1;q;cp=1f600;status=\u{1b}\\")
     let many = ask(terminal, "\u{1b}]7771;?;" + Array(repeating: "65", count: 300).joined(separator: ";") + "\u{7}")
     #expect(many.components(separatedBy: ";65").count - 1 == TerminalEmulator.maximumCoverageQueries)
-    #expect(ask(terminal, "\u{1b}]7771;65\u{7}").isEmpty && ask(terminal, "\u{1b}_25a1;q;nothing\u{1b}\\").isEmpty)
+    #expect(ask(terminal, "\u{1b}]7771;65\u{7}").isEmpty, "not a query")
+    // A query it cannot answer gets a reason, with the code point when it has one.
+    let malformed = "\u{1b}_25a1;q;reason=malformed_query\u{1b}\\"
+    for query in ["nothing", "cp=", "cp=xyz", "cp=+41", "cp=41;cp=42", "cp=41;grapheme=41", "grapheme=", "grapheme=41,zz"] {
+      #expect(ask(terminal, "\u{1b}_25a1;q;\(query)\u{1b}\\") == malformed, "\(query)")
+    }
+    #expect(ask(terminal, "\u{1b}_25a1;q;cp=D800\u{1b}\\") == "\u{1b}_25a1;q;cp=d800;reason=malformed_query\u{1b}\\", "a surrogate")
+    #expect(ask(terminal, "\u{1b}_25a1;q;grapheme=1F468,200D,1F469\u{1b}\\")
+      == "\u{1b}_25a1;q;grapheme=1f468,200d,1f469;reason=unsupported\u{1b}\\")
     // Kitty graphics still reach their parser.
     #expect(ask(terminal, "\u{1b}_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\u{1b}\\").contains("i=31"))
   }
@@ -47,7 +44,7 @@ import Testing
   }
 
   @Test func aProgramAsksThroughTheView() async {
-    let line = Line()
+    let line = RecordingTransport()
     let session = TerminalSession(transport: line)
     defer { session.close() }
     let view = TerminalCanvasView(frame: .zero, session: session, rendering: nil, clipboard: nil)

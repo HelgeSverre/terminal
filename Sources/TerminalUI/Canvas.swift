@@ -214,7 +214,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     }
     session.onViewStatus = { [weak self] status in self?.onStatus?(status) }
     session.setPointerShapes(Self.pointerShapes)
-    answerGlyphCoverage()
+    updateGlyphCoverage()
     session.onClipboardWrite = { [weak self] request in
       guard let self, let clipboard = self.clipboard else {
         request.resolve(false) { _ in }
@@ -234,7 +234,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   public required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
 
   /// Lets the program ask which code points this view's fonts draw.
-  private func answerGlyphCoverage() {
+  private func updateGlyphCoverage() {
     guard glyphCoverage == nil || glyphCoverage?.family != configuration.fontFamily else { return }
     let coverage = GlyphCoverage(family: configuration.fontFamily)
     glyphCoverage = coverage
@@ -294,7 +294,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     self.configuration = configuration
     fontPoints = configuration.fontSize
     session.configure(configuration.session)
-    answerGlyphCoverage()
+    updateGlyphCoverage()
     findBar?.apply(TerminalChromeColors(configuration.session.colors))
     updateLinkTargetPreview()
     updateGeometry()
