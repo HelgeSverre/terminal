@@ -126,7 +126,7 @@ package final class TerminalEmulator {
   @exclusivity(unchecked) var clipboardRequests: [(UInt64, [ClipboardItem])] = []
   @exclusivity(unchecked) var kittyClipboard = KittyClipboard()
   /// OSC 5522 reads waiting for the host; the session answers them.
-  @exclusivity(unchecked) var clipboardReads: [ClipboardReadRequest] = []
+  @exclusivity(unchecked) var clipboardReads: [KittyClipboard.Read] = []
   /// DEC private mode 5522: a paste announces the clipboard's MIME types
   /// with OSC 5522 instead of sending text.
   @exclusivity(unchecked) var pasteEvents = false
@@ -1475,7 +1475,7 @@ package final class TerminalEmulator {
     if kitty { replies.append(contentsOf: KittyClipboard.writeReply(allowed: allowed).utf8) }
     return true
   }
-  package func takeClipboardReads() -> [ClipboardReadRequest] {
+  package func takeClipboardReads() -> [KittyClipboard.Read] {
     defer { clipboardReads.removeAll() }
     return clipboardReads
   }

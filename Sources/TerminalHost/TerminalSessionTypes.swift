@@ -147,13 +147,16 @@ package final class ClipboardWriteRequest {
 
 /// A program's request to read the clipboard with OSC 5522. The host
 /// answers once, on the main thread; a request it drops is refused.
-package final class ClipboardRead {
+package final class ClipboardReadRequest {
   package let sessionID: UUID
-  package let request: ClipboardReadRequest
+  /// The MIME types asked for, or nil to ask which there are.
+  package let types: [String]?
+  /// The one-time password of a paste event the program sent, if any.
+  package let password: String?
   private let send: (Data) -> Void
   private var answered = false
-  package init(sessionID: UUID, request: ClipboardReadRequest, send: @escaping (Data) -> Void) {
-    self.sessionID = sessionID; self.request = request; self.send = send
+  package init(sessionID: UUID, read: KittyClipboard.Read, send: @escaping (Data) -> Void) {
+    self.sessionID = sessionID; types = read.types; password = read.password; self.send = send
   }
   deinit { if !answered { send(KittyClipboard.readReply(items: nil)) } }
   /// Answers a listing request with the MIME types on the clipboard.

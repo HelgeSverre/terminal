@@ -45,8 +45,8 @@ import Testing
     terminal.feed(Self.osc("type=read;\(Self.b64("."))") + Self.osc("type=read:pw=\(Self.b64("s3cret")):name=\(Self.b64("Paste event"));\(Self.b64("text/plain image/png"))")
       + Self.osc("type=read:pw=\(Self.b64("nameless"));\(Self.b64("text/plain"))"))
     #expect(terminal.core.takeClipboardReads() == [
-      ClipboardReadRequest(types: nil, password: nil), ClipboardReadRequest(types: ["text/plain", "image/png"], password: "s3cret"),
-      ClipboardReadRequest(types: ["text/plain"], password: nil),
+      KittyClipboard.Read(types: nil, password: nil), KittyClipboard.Read(types: ["text/plain", "image/png"], password: "s3cret"),
+      KittyClipboard.Read(types: ["text/plain"], password: nil),
     ], "a password without a name does not count")
     terminal.feed(Self.osc("type=read:loc=primary;\(Self.b64("."))"))
     #expect(String(decoding: terminal.takeReplies(), as: UTF8.self) == Self.status("read", "ENOSYS"))

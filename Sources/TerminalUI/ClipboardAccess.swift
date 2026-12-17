@@ -92,13 +92,13 @@ public final class ClipboardAccess {
   /// reading data needs the user's, once per request, unless the user
   /// allowed every read or the request carries the password of the
   /// session's latest paste event.
-  @MainActor package func read(_ read: ClipboardRead, from window: NSWindow?) {
+  @MainActor package func read(_ read: ClipboardReadRequest, from window: NSWindow?) {
     precondition(Thread.isMainThread)
-    guard let types = read.request.types else {
+    guard let types = read.types else {
       read.answer(types: Self.mimeTypes(on: pasteboard))
       return
     }
-    if let password = read.request.password, let paste = pastePasswords[read.sessionID],
+    if let password = read.password, let paste = pastePasswords[read.sessionID],
       paste.password == password, paste.expires > ProcessInfo.processInfo.systemUptime {
       pastePasswords[read.sessionID] = nil
       read.answer(items: items(types))
