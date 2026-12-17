@@ -936,16 +936,13 @@ package final class TerminalEmulator {
     forgetLastPrinted()
     changed()
   }
-  /// OSC 66 text with an explicit width: one cell of up to two cells holds
-  /// the text, and blanks fill the rest, so the cursor moves `width` cells.
+  /// OSC 66 text as one cell of `width` cells (1 or 2), whatever its
+  /// Unicode width.
   func putSized(_ text: String, width: Int) {
-    let cells = min(2, width)
     guard let effect = document.printSized(
-      text, width: cells, usingAlternate: usingAlternate, leftRightMargins: leftRightMargins,
+      text, width: width, usingAlternate: usingAlternate, leftRightMargins: leftRightMargins,
       autoWrap: autoWrap, insertMode: insertMode, attributes: attributes) else { return }
     apply(effect)
-    for _ in cells..<width { put(" ") }
-    resetClusterBoundary()
   }
   func put(_ scalar: Unicode.Scalar) {
     guard let effect = document.print(

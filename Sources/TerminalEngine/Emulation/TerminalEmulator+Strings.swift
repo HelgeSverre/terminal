@@ -243,11 +243,12 @@ extension TerminalEmulator {
     clipboardRequests.append((requestID, items))
     return true
   }
-  /// Kitty's text sizing protocol, OSC 66, at scale 1: `w=` gives the
+  /// Kitty's text sizing protocol, OSC 66, for width only: `w=` gives the
   /// number of cells the text occupies (1–7), whatever its Unicode width.
-  /// Scaled text (`s` above 1) is not drawn, so a program's detection probe
-  /// sees width without scale. Fractional sizes (`n`, `d`, `v`, `h`) leave
-  /// the cells unchanged and are drawn at the normal size.
+  /// Scale `s` is taken as 1, as the protocol asks of a terminal without
+  /// it, so its detection probe sees width without scale. Fractional sizes
+  /// (`n`, `d`, `v`, `h`) leave the cells unchanged and are drawn at the
+  /// normal size.
   func applyTextSizing(_ value: String) {
     let parts = value.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false)
     guard parts.count == 2, parts[1].utf8.count <= 4096 else { return }
@@ -256,7 +257,7 @@ extension TerminalEmulator {
       guard let equals = field.firstIndex(of: "=") else { continue }
       let key = field[..<equals], number = Int(field[field.index(after: equals)...])
       switch key {
-      case "s": guard number == 1 else { return }
+      case "s": guard let number, (1...7).contains(number) else { return }
       case "w": guard let number, (0...7).contains(number) else { return }; width = number
       default: break
       }
@@ -266,9 +267,28 @@ extension TerminalEmulator {
     guard !text.isEmpty else { return }
     if width == 0 {
       for scalar in text.unicodeScalars { put(scalar) }
-    } else {
-      putSized(text, width: width)
+      return
     }
+    let clusters = TerminalText.clusters(in: text)
+    let widths = clusters.map { max(1, TerminalText.cellWidth(of: $0)) }
+    // One character given one or two cells, or text too wide for them,
+    // becomes a single cell of that width.
+    if width <= 2, clusters.count == 1 || widths.reduce(0, +) > width {
+      putSized(text, width: width)
+      return
+    }
+    // Otherwise each character keeps its own cells, as many as fit, and
+    // blanks fill the rest.
+    resetClusterBoundary()
+    var used = 0
+    for (cluster, cells) in zip(clusters, widths) {
+      guard used + cells <= width else { break }
+      for scalar in cluster.unicodeScalars { put(scalar) }
+      resetClusterBoundary()
+      used += cells
+    }
+    for _ in used..<width { put(" ") }
+    resetClusterBoundary()
   }
 
   static let maximumPointerShapes = 16
