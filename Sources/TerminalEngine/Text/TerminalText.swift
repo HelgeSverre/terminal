@@ -23,24 +23,27 @@ enum TerminalText {
     private var zwjAfterExtendedPictographic = false
     private var linkerTail = false
     private var afterModifierBase = false
-    /// Layout by code point width, as with mode 2027 reset: every scalar
-    /// with a width starts a cell, and one without joins the cell before.
-    /// This is what a program that sums `wcwidth` expects.
-    private(set) var legacy = false
-    /// Segment for cell placement rather than strict UAX #29: an emoji
-    /// modifier that does not follow an `Emoji_Modifier_Base` starts a cell
-    /// of its own, as wcwidth places it, instead of joining the cell before.
-    private(set) var placement = false
-
-    init(legacy: Bool = false, placement: Bool = false) {
-      self.legacy = legacy
-      self.placement = placement
+    /// Where boundaries fall.
+    enum Rules {
+      /// UAX #29 extended grapheme clusters.
+      case graphemes
+      /// UAX #29 for placing text in cells: an emoji modifier that does not
+      /// follow an `Emoji_Modifier_Base` starts a cell of its own, as
+      /// wcwidth places it, instead of joining the cell before.
+      case cells
+      /// Layout by code point width, as with mode 2027 reset: every scalar
+      /// with a width starts a cell, and one without joins the cell before.
+      /// This is what a program that sums `wcwidth` expects.
+      case codePoints
     }
+    let rules: Rules
+
+    init(_ rules: Rules = .graphemes) { self.rules = rules }
 
     mutating func push(_ scalar: Unicode.Scalar) -> Bool {
       push(scalar, category: TerminalText.category(of: scalar))
     }
-    @inline(__always) private mutating func pushLegacy(width: Int) -> Bool {
+    @inline(__always) private mutating func pushCodePoint(width: Int) -> Bool {
       previous = .other
       return width > 0
     }
@@ -51,15 +54,15 @@ enum TerminalText {
     @inline(__always)
     @discardableResult mutating func pushPrintableASCII() -> Bool {
       let boundary = printableASCIIStartsCluster
-      self = Segmenter(legacy: legacy, placement: placement)
+      self = Segmenter(rules)
       previous = .other
       return boundary
     }
     /// Whether a scalar in U+0020...U+007E pushed now would start a cluster.
-    @inline(__always) var printableASCIIStartsCluster: Bool { previous != .prepend || legacy }
+    @inline(__always) var printableASCIIStartsCluster: Bool { previous != .prepend || rules == .codePoints }
 
     mutating func push(_ scalar: Unicode.Scalar, category current: Category) -> Bool {
-      if legacy { return pushLegacy(width: TerminalWidth.width(of: scalar)) }
+      if rules == .codePoints { return pushCodePoint(width: TerminalWidth.width(of: scalar)) }
       return push(scalar, category: current, isIncbLinker: Unicode18GraphemeTables.isIncbLinker(scalar.value))
     }
 
@@ -72,7 +75,7 @@ enum TerminalText {
     mutating func push(_ scalar: Unicode.Scalar, class scalarClass: ScalarClass) -> Bool {
       // Ordinary text after ordinary text is a boundary that changes nothing.
       if scalarClass.isPlainText, isAfterPlainText { return true }
-      if legacy { return pushLegacy(width: scalarClass.width) }
+      if rules == .codePoints { return pushCodePoint(width: scalarClass.width) }
       return push(scalar, category: scalarClass.category, isIncbLinker: scalarClass.isIncbLinker)
     }
 
@@ -92,7 +95,7 @@ enum TerminalText {
       case (.some(.lv), .v), (.some(.lv), .t), (.some(.v), .v), (.some(.v), .t):
         boundary = false
       case (.some(.lvt), .t), (.some(.t), .t): boundary = false
-      case (_, .extend) where placement && !afterModifierBase && (0x1F3FB...0x1F3FF).contains(scalar.value):
+      case (_, .extend) where rules == .cells && !afterModifierBase && (0x1F3FB...0x1F3FF).contains(scalar.value):
         boundary = true
       case (_, .extend), (_, .zwj), (_, .spacingMark), (.some(.prepend), _): boundary = false
       case (_, .incbConsonant) where linkerTail: boundary = false
@@ -115,7 +118,7 @@ enum TerminalText {
       } else if !((current == .extend || current == .zwj) && scalar.value != 0x200c) {
         linkerTail = false
       }
-      afterModifierBase = placement && current == .extendedPictographic
+      afterModifierBase = rules == .cells && current == .extendedPictographic
         && TerminalWidth.isEmojiModifierBase(scalar.value)
       previous = current
       return boundary

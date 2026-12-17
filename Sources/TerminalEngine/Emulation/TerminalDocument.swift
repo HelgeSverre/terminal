@@ -84,7 +84,7 @@ struct TerminalDocument {
   // writer hold that screen exactly once without accidentally extending an
   // inout row borrow across a wrap or scroll.
   private struct PrintState {
-    var segmenter = TerminalText.Segmenter(placement: true)
+    var segmenter = TerminalText.Segmenter(.cells)
     var openCluster: (row: Int, column: Int)?
     var retainedScalars = 0
     var capped = false
@@ -100,7 +100,7 @@ struct TerminalDocument {
     var legacy = false
 
     mutating func reset() {
-      segmenter = TerminalText.Segmenter(legacy: legacy, placement: true)
+      segmenter = TerminalText.Segmenter(legacy ? .codePoints : .cells)
       openCluster = nil
       retainedScalars = 0
       capped = false
@@ -728,7 +728,7 @@ struct TerminalDocument {
                 // `candidate` joins the cluster before it. When this run began
                 // that cluster, take the rest of it from the buffer and admit
                 // the whole; otherwise the code below extends its cell.
-                guard lead >= 0, !segmenter.legacy else { break }
+                guard lead >= 0, segmenter.rules != .codePoints else { break }
                 var clusterEnd = end + 1
                 while clusterEnd < limit {
                   let followingScalar = scalars[clusterEnd]
