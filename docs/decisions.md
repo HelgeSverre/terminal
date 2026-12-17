@@ -57,10 +57,15 @@ resource-recovery gates remain open.
 
 ## Unicode and resource identity
 
-Width and segmentation retain the pinned Unicode 18 behavior from the Rust
-implementation. Neutral inputs, provenance, licenses and Swift generators live
-under `tools/unicode`; regeneration requires no Cargo registry or Rust source.
-The official 853-case grapheme corpus and targeted width fixtures are mandatory.
+Segmentation retains the pinned Unicode 18 behavior from the Rust
+implementation. Width does too, except where wcwidth differs and terminals
+follow it (ucs-detect measures against wcwidth): a regional indicator without a
+partner and an emoji modifier without a base take two cells, spacing marks
+other than viramas and Khmer subscripts take their cell, and VS15, SOFT HYPHEN
+and two Khmer signs follow wcwidth (`docs/spec.md` §7.1). Neutral inputs,
+provenance, licenses and Swift generators live under `tools/unicode`;
+regeneration requires no Cargo registry or Rust source. The official 853-case
+grapheme corpus and targeted width fixtures are mandatory.
 
 Rows retain stable identities and copy-on-write storage; scalar text lives in
 inline slots while multi-scalar text and links use sparse row payloads. Swift's
