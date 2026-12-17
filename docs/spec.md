@@ -88,7 +88,7 @@ Required terminal capabilities:
 
 Kitty graphics, sixel, terminal-controlled image/file transfer, tmux control mode, session daemon/reattachment, remote-control sockets, plugins, arbitrary shaders, transparency/blur, HDR, bidirectional visual reordering, ligature animation, and persistent raw terminal recordings are later features. Ordinary tmux inside the PTY is in scope.
 
-The model reserves an attachment seam for images, but the first release must consume unsupported APC/DCS sequences safely and report only actual capabilities. A newer protocol such as explicit text sizing must not be claimed merely because ordinary Unicode width works. OSC 66 is implemented for width only (`w=` at scale 1): the text occupies exactly the cells given, in one cell of up to two cells with blanks after it; scaled text (`s` above 1) is not drawn, so the protocol's detection probe sees width without scale.
+The model reserves an attachment seam for images, but the first release must consume unsupported APC/DCS sequences safely and report only actual capabilities. A newer protocol such as explicit text sizing must not be claimed merely because ordinary Unicode width works. OSC 66 is implemented for width only: the text occupies exactly the `w=` cells given, each character in its own cells as far as they fit and blanks after it (one character in one or two cells is a single cell of that width); scale `s` is taken as 1, as the protocol asks of a terminal without it, so its detection probe sees width without scale.
 
 ## 2. Architecture and ownership
 
