@@ -13,6 +13,9 @@ struct DesktopConfiguration: Codable, Equatable {
   var visualBell = true
   /// Which panes' programs may post desktop notifications.
   var notifications = ProgramNotificationPolicy.background
+  /// Whether programs read the clipboard (OSC 5522) without asking. The
+  /// prompt's Always Allow turns it on.
+  var allowsClipboardReads = false
   var leftOptionSendsEscape: Bool? = nil
   var rightOptionSendsEscape: Bool? = nil
 
@@ -73,6 +76,7 @@ extension DesktopConfiguration {
     cursorStyle = try values.decodeIfPresent(UInt8.self, forKey: .cursorStyle)
     visualBell = try values.decodeIfPresent(Bool.self, forKey: .visualBell) ?? true
     notifications = try values.decodeIfPresent(ProgramNotificationPolicy.self, forKey: .notifications) ?? .background
+    allowsClipboardReads = try values.decodeIfPresent(Bool.self, forKey: .allowsClipboardReads) ?? false
     leftOptionSendsEscape = try values.decodeIfPresent(Bool.self, forKey: .leftOptionSendsEscape)
     rightOptionSendsEscape = try values.decodeIfPresent(Bool.self, forKey: .rightOptionSendsEscape)
   }

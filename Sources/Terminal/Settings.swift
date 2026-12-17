@@ -19,6 +19,8 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
   private let cursorStyle = SettingsPopUpButton(frame: .zero, pullsDown: false)
   private let visualBell = SettingsCheckbox(checkboxWithTitle: "Visual bell", target: nil, action: nil)
   private let notifications = SettingsPopUpButton(frame: .zero, pullsDown: false)
+  private let clipboardReads = SettingsCheckbox(
+    checkboxWithTitle: "Programs read the clipboard without asking", target: nil, action: nil)
   private var desktop = DesktopConfiguration.standard
   private var desktopEditor: DesktopSettingsEditor?
   private let followTail = SettingsCheckbox(
@@ -231,6 +233,9 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
       .check("Confirm before quitting", confirmBeforeQuit,
         Presentation(id: "confirm-before-quit", accessibilityLabel: "Confirm before quitting",
           hint: "Ask before closing a terminal window with Command-Q or quitting the app.")),
+      .check("Programs read the clipboard without asking", clipboardReads,
+        Presentation(id: "clipboard-reads", accessibilityLabel: "Programs read the clipboard without asking",
+          hint: "Off asks each time a program reads the clipboard. Always Allow in that prompt turns this on.")),
       .text("Keep sessions after quitting", "For Quit Helge Terminal only. Enter minutes or Off.",
         quitRetention, Presentation(id: "quit-retention", accessibilityLabel: "Keep sessions after quitting",
           hint: "Enter minutes from 1 to 1,440, or Off to end the sessions.", width: 90), chooseDirectory: false),
@@ -459,6 +464,7 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
     cursorStyle.selectItem(at: Int(desktop.cursorStyle ?? 0))
     visualBell.state = desktop.visualBell ? .on : .off
     select(desktop.notifications)
+    clipboardReads.state = desktop.allowsClipboardReads ? .on : .off
     followTail.state = prefs.followTailOnInput ? .on : .off
     confirmBeforeQuit.state = prefs.confirmBeforeQuit ? .on : .off
     quitRetention.stringValue = prefs.quitRetentionMinutes == 0 ? "Off" : String(prefs.quitRetentionMinutes)
@@ -493,6 +499,7 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
     let policies = ProgramNotificationPolicy.allCases
     desktop.notifications = policies.indices.contains(notifications.indexOfSelectedItem)
       ? policies[notifications.indexOfSelectedItem] : .background
+    desktop.allowsClipboardReads = clipboardReads.state == .on
     let dimIndex = inactivePaneDim.selectedSegment
     let dim = PaneInactiveDim.allCases.indices.contains(dimIndex)
       ? PaneInactiveDim.allCases[dimIndex] : .five
@@ -521,6 +528,7 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
       cursorStyle.selectItem(at: Int(value.cursorStyle ?? 0))
       visualBell.state = value.visualBell ? .on : .off
       select(value.notifications)
+      clipboardReads.state = value.allowsClipboardReads ? .on : .off
       validate()
     }
     desktopEditor?.showWindow(nil)

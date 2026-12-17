@@ -2,9 +2,17 @@ import Foundation
 
 /// One representation of clipboard contents: a MIME type and its bytes.
 package struct ClipboardItem: Equatable, Sendable {
+  /// The MIME type of text, which OSC 52 writes and C hosts receive.
+  package static let plainText = "text/plain"
   package let mime: String
   package let data: Data
   package init(mime: String, data: Data) { self.mime = mime; self.data = data }
+  package static func text(_ data: Data) -> Self { Self(mime: plainText, data: data) }
+}
+
+extension [ClipboardItem] {
+  /// The text among the items, or nothing.
+  package var plainText: Data { first { $0.mime == ClipboardItem.plainText }?.data ?? Data() }
 }
 
 /// A program's request to read the clipboard with Kitty's OSC 5522. With
@@ -101,9 +109,7 @@ package struct KittyClipboard {
 
   /// The answer to a read: the MIME types there are (`types`), the data
   /// asked for, or a refusal (`nil`), in 4096-byte chunks.
-  package static func readReply(types: [String]) -> Data {
-    readReply(items: [ClipboardItem(mime: ".", data: Data(types.joined(separator: " ").utf8))])
-  }
+  package static func readReply(types: [String]) -> Data { readReply(items: listing(types)) }
   package static func readReply(items: [ClipboardItem]?, password: String? = nil) -> Data {
     guard let items else { return Data(status("read", "EPERM").utf8) }
     let pw = password.map { ":pw=\(Data($0.utf8).base64EncodedString())" } ?? ""
@@ -123,11 +129,15 @@ package struct KittyClipboard {
   /// What a program in mode 5522 receives when the user pastes: the MIME
   /// types on the clipboard and a password that reads them once, unasked.
   package static func pasteAnnouncement(types: [String], password: String) -> Data {
-    readReply(items: [ClipboardItem(mime: ".", data: Data(types.joined(separator: " ").utf8))], password: password)
+    readReply(items: listing(types), password: password)
   }
   static func writeReply(allowed: Bool) -> String { status("write", allowed ? "DONE" : "EPERM") }
 
-  private static func status(_ type: String, _ status: String) -> String {
+  /// The MIME types on the clipboard, as the protocol lists them.
+  private static func listing(_ types: [String]) -> [ClipboardItem] {
+    [ClipboardItem(mime: ".", data: Data(types.joined(separator: " ").utf8))]
+  }
+  static func status(_ type: String, _ status: String) -> String {
     "\u{1b}]5522;type=\(type):status=\(status)\u{1b}\\"
   }
   private static func text(_ base64: Substring) -> String? {

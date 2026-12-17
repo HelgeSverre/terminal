@@ -7,17 +7,6 @@ import TerminalEngine
 /// What a host decides or reads through the view, over a transport so no
 /// process is involved.
 @Suite(.serialized) @MainActor struct EmbeddingHooksTests {
-  private final class Line: TerminalTransport, @unchecked Sendable {
-    private let lock = NSLock()
-    private var storedConnection: TerminalConnection?
-    private var storedSent = Data()
-    var connection: TerminalConnection? { lock.lock(); defer { lock.unlock() }; return storedConnection }
-    var sent: String { lock.lock(); defer { lock.unlock() }; return String(decoding: storedSent, as: UTF8.self) }
-    func start(_ connection: TerminalConnection, columns: Int, rows: Int) {
-      lock.lock(); storedConnection = connection; lock.unlock()
-    }
-    func send(_ bytes: Data) { lock.lock(); storedSent.append(bytes); lock.unlock() }
-  }
   private func osc52(_ text: String) -> Data {
     Data("\u{1b}]52;c;\(Data(text.utf8).base64EncodedString())\u{07}".utf8)
   }
@@ -31,7 +20,7 @@ import TerminalEngine
       asked.append(text)
       decide(!text.hasPrefix("secret"))
     }
-    let line = Line()
+    let line = RecordingTransport()
     let session = TerminalSession(transport: line)
     defer { session.close() }
     let view = TerminalCanvasView(frame: .zero, session: session, rendering: nil, clipboard: clipboard)
@@ -48,7 +37,7 @@ import TerminalEngine
   }
 
   @Test func aPasteIsBracketedWhenTheProgramAsked() async {
-    let line = Line()
+    let line = RecordingTransport()
     let session = TerminalSession(transport: line)
     defer { session.close() }
     #expect(await TestEnvironment.wait { line.connection != nil })
@@ -62,7 +51,7 @@ import TerminalEngine
   }
 
   @Test func aHostSendsKeysWithoutAnEvent() async {
-    let line = Line()
+    let line = RecordingTransport()
     let session = TerminalSession(transport: line)
     defer { session.close() }
     #expect(await TestEnvironment.wait { line.connection != nil })
@@ -83,7 +72,7 @@ import TerminalEngine
   /// The context menu reaches the host before it is shown. The test stops
   /// there: showing a menu would block on the user.
   @Test func theHostEditsTheContextMenuAndDecidesLinks() {
-    let session = TerminalSession(transport: Line())
+    let session = TerminalSession(transport: RecordingTransport())
     defer { session.close() }
     let view = TerminalCanvasView(frame: .zero, session: session, rendering: nil, clipboard: nil)
     var titles: [String] = []
@@ -102,7 +91,7 @@ import TerminalEngine
   }
 
   @Test func theViewGivesItsSelectionAndItsMenuToTheHost() async {
-    let line = Line()
+    let line = RecordingTransport()
     let session = TerminalSession(transport: line)
     defer { session.close() }
     let view = TerminalCanvasView(frame: NSRect(x: 0, y: 0, width: 600, height: 300), session: session,
@@ -126,7 +115,7 @@ import TerminalEngine
   }
 
   @Test func theInsetAndTheChromeFollowTheConfiguration() {
-    let session = TerminalSession(transport: Line())
+    let session = TerminalSession(transport: RecordingTransport())
     defer { session.close() }
     let view = TerminalCanvasView(frame: .zero, session: session, rendering: nil, clipboard: nil)
     let standard = view.contentSize(columns: 80, rows: 24)

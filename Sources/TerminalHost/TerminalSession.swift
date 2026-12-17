@@ -149,7 +149,9 @@ public final class TerminalSession: @unchecked Sendable {
   /// The working directory the child last reported, as an OSC 7 location.
   @MainActor package internal(set) var deliveredDirectory: String?
   private lazy var historySearch = HistorySearch(session: self)
-  private let clipboardSessionID = UUID()
+  /// Identifies this session's clipboard requests, for a host that scopes
+  /// a paste event's password to the session.
+  package let clipboardSessionID = UUID()
   package var onSnapshot: (@MainActor (TerminalSnapshot) -> Void)?
   /// Called synchronously on the session owner queue when a snapshot is
   /// published, allowing the renderer to start encoding without waiting for a
@@ -213,9 +215,6 @@ public final class TerminalSession: @unchecked Sendable {
   package var onClipboardWrite: (@MainActor (ClipboardWriteRequest) -> Void)?
   /// A program asks to read the clipboard (OSC 5522). Without a handler it is refused.
   package var onClipboardRead: (@MainActor (ClipboardRead) -> Void)?
-  /// Identifies this session's clipboard requests, for a host that scopes
-  /// a paste event's password to the session.
-  package var clipboardID: UUID { clipboardSessionID }
   /// A bounded completed-file offer. No dialog or file write is initiated by
   /// the session. With no handler, offers are dismissed.
   public var onDownload: (@MainActor (TerminalDownloadRequest) -> Void)?
@@ -952,9 +951,8 @@ public final class TerminalSession: @unchecked Sendable {
       }
     }
     for (requestID, items) in core?.takeClipboardWrites() ?? [] {
-      let data = items.first { $0.mime == "text/plain" }?.data ?? Data()
       let request = ClipboardWriteRequest(
-        sessionID: clipboardSessionID, data: data, items: items,
+        sessionID: clipboardSessionID, data: items.plainText, items: items,
         live: { [weak self] in self?.acceptingClipboardRequests == true },
         completion: { [weak self] allowed, completion in
           guard let self else { DispatchQueue.main.async { completion(false) }; return }

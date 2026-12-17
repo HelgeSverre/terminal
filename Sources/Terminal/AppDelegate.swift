@@ -105,6 +105,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #endif
     renderingSetup = setup
     super.init()
+    clipboardAccess.allowsReads = TerminalPreferences.current.desktop.allowsClipboardReads
+    clipboardAccess.onAlwaysAllowReads = { [weak self] in
+      var preferences = TerminalPreferences.current
+      preferences.desktop.allowsClipboardReads = true
+      self?.applyPreferences(preferences)
+    }
   }
   var acceptsAutomation: Bool { !terminationRequested }
   /// The login shell the first window will run, when it is safe to start it
@@ -653,6 +659,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
   func applyPreferences(_ preferences: TerminalPreferences) {
     preferences.save()
+    clipboardAccess.allowsReads = preferences.desktop.allowsClipboardReads
     windows.lazy.flatMap { $0.panes }.forEach { $0.apply(preferences.view) }
     windows.forEach { $0.applyPanePresentationPreferences(preferences) }
     menu()

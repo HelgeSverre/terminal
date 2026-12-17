@@ -83,11 +83,11 @@ extension TerminalEmulator {
         case .reply(let reply): replies.append(contentsOf: reply.utf8)
         case .write(let items):
           if !enqueueClipboard(items, kitty: true) {
-            replies.append(contentsOf: "\u{1b}]5522;type=write:status=EBUSY\u{1b}\\".utf8)
+            replies.append(contentsOf: KittyClipboard.status("write", "EBUSY").utf8)
           }
         case .read(let request):
-          if clipboardReads.count < 4 { clipboardReads.append(request) }
-          else { replies.append(contentsOf: "\u{1b}]5522;type=read:status=EBUSY\u{1b}\\".utf8) }
+          if clipboardReads.count < Self.maximumPendingClipboardRequests { clipboardReads.append(request) }
+          else { replies.append(contentsOf: KittyClipboard.status("read", "EBUSY").utf8) }
         }
       }
       else if command == "22" {
@@ -224,20 +224,19 @@ extension TerminalEmulator {
     showPicture(width: width, height: height, rgba: rgba, columns: min(wide, 4096), rows: min(tall, 4096), below: false,
       frames: frames, stretch: !request.preservesAspectRatio)
   }
-  func enqueueClipboard(_ data: Data) { _ = enqueueClipboard([ClipboardItem(mime: "text/plain", data: data)]) }
-  /// Queues a write for the host; false when four already wait.
+  func enqueueClipboard(_ data: Data) { _ = enqueueClipboard([.text(data)]) }
+  /// Queues a write for the host; false when as many as it may hold wait.
   func enqueueClipboard(_ items: [ClipboardItem], kitty: Bool = false) -> Bool {
     guard items.reduce(0, { $0 + $1.data.count }) <= OSC52Decoder.maximumDecodedBytes,
-      pendingClipboardRequests.count < 4 else { return false }
+      pendingClipboardRequests.count < Self.maximumPendingClipboardRequests else { return false }
     var requestID = nextClipboardRequestID
     repeat {
       nextClipboardRequestID &+= 1
       if nextClipboardRequestID == 0 { nextClipboardRequestID = 1 }
-      if requestID != 0 && !pendingClipboardRequests.contains(requestID) { break }
+      if requestID != 0 && pendingClipboardRequests[requestID] == nil { break }
       requestID = nextClipboardRequestID
     } while true
-    pendingClipboardRequests.insert(requestID)
-    if kitty { kittyClipboardWrites.insert(requestID) }
+    pendingClipboardRequests[requestID] = kitty
     clipboardRequests.append((requestID, items))
     return true
   }

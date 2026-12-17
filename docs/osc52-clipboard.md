@@ -45,8 +45,11 @@ ordering as OSC 52 writes, carrying every MIME type the program sent; each
 becomes its pasteboard type (`text/plain` is the string type, others go
 through `UTType`). Unlike OSC 52, OSC 5522 can read. Listing the MIME types on
 the clipboard is allowed without asking, as the protocol intends; reading data
-asks the user once per request, unless the request carries the one-time
-password the terminal sent with a paste event (mode 5522), which is scoped to
-the session, used up by one read and expires after 30 seconds. Reads return at
-most 1 MiB in all.
+asks the user (Deny, Allow Once or Always Allow), unless the request carries
+the one-time password the terminal sent with a paste event (mode 5522), which
+is scoped to the session, used up by one read and expires after 30 seconds.
+Always Allow is saved: later reads are not asked about, until "Programs read
+the clipboard without asking" is turned off in Settings → General (the
+`allowsClipboardReads` key of the desktop configuration). Reads return at most
+1 MiB in all.
 

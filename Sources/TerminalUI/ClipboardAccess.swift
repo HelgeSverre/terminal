@@ -8,6 +8,11 @@ package enum ClipboardAccessDecision {
   case allow, deny
 }
 
+/// The user's answer to a program that asks to read the clipboard.
+package enum ClipboardReadAnswer {
+  case deny, allowOnce, alwaysAllow
+}
+
 // The only native owner of OSC 52 policy and pasteboard writes. Programs may
 // write the clipboard without asking: this is a personal terminal, and a
 // prompt per write (or per pane) only got in the way. `decide` stays as a
@@ -43,8 +48,13 @@ public final class ClipboardAccess {
   package static let pastePasswordLifetime: TimeInterval = 30
   /// Asks whether a program may read the clipboard: the types it wants,
   /// the pane's window, and the answer on the main thread.
-  package typealias ReadDecision = @MainActor ([String], NSWindow?, @escaping (Bool) -> Void) -> Void
+  package typealias ReadDecision = @MainActor ([String], NSWindow?, @escaping (ClipboardReadAnswer) -> Void) -> Void
   private let decideRead: ReadDecision
+  /// Whether programs read the clipboard without asking: the user chose
+  /// Always Allow. The host keeps the choice and sets it at launch.
+  package var allowsReads = false
+  /// Called when the user chooses Always Allow, for the host to remember.
+  package var onAlwaysAllowReads: (@MainActor () -> Void)?
   /// Every accepted writer receives a monotonically newer permit. This is the
   /// single ordering point for OSC 52 decisions and explicit user copies.
   private var latestWritePermit: UInt64 = 0
@@ -79,8 +89,9 @@ public final class ClipboardAccess {
   }
 
   /// A program's OSC 5522 read. Listing the MIME types needs no permission;
-  /// reading data needs the user's, once per request, unless the request
-  /// carries the password of the session's latest paste event.
+  /// reading data needs the user's, once per request, unless the user
+  /// allowed every read or the request carries the password of the
+  /// session's latest paste event.
   @MainActor package func read(_ read: ClipboardRead, from window: NSWindow?) {
     precondition(Thread.isMainThread)
     guard let types = read.request.types else {
@@ -93,8 +104,14 @@ public final class ClipboardAccess {
       read.answer(items: items(types))
       return
     }
-    decideRead(types, window) { [weak self] allowed in
-      read.answer(items: allowed ? self?.items(types) : nil)
+    guard !allowsReads else { read.answer(items: items(types)); return }
+    decideRead(types, window) { [weak self] answer in
+      guard let self, answer != .deny else { read.answer(items: nil); return }
+      if answer == .alwaysAllow {
+        allowsReads = true
+        onAlwaysAllowReads?()
+      }
+      read.answer(items: items(types))
     }
   }
 
@@ -103,7 +120,7 @@ public final class ClipboardAccess {
   package func announcePaste(to session: TerminalSession) {
     precondition(Thread.isMainThread)
     let password = UUID().uuidString
-    pastePasswords[session.clipboardID] = (password, ProcessInfo.processInfo.systemUptime + Self.pastePasswordLifetime)
+    pastePasswords[session.clipboardSessionID] = (password, ProcessInfo.processInfo.systemUptime + Self.pastePasswordLifetime)
     session.rawInput(KittyClipboard.pasteAnnouncement(types: Self.mimeTypes(on: pasteboard), password: password))
   }
 
@@ -111,14 +128,14 @@ public final class ClipboardAccess {
   static func mimeTypes(on pasteboard: NSPasteboard) -> [String] {
     var result: [String] = []
     for type in pasteboard.types ?? [] {
-      let mime = type == .string ? "text/plain" : UTType(type.rawValue)?.preferredMIMEType
+      let mime = type == .string ? ClipboardItem.plainText : UTType(type.rawValue)?.preferredMIMEType
       if let mime, !result.contains(mime) { result.append(mime) }
     }
     return result
   }
   /// The pasteboard type that holds a MIME type.
   static func pasteboardType(forMIME mime: String) -> NSPasteboard.PasteboardType? {
-    if mime == "text/plain" || mime.hasPrefix("text/plain;") { return .string }
+    if mime == ClipboardItem.plainText || mime.hasPrefix(ClipboardItem.plainText + ";") { return .string }
     return UTType(mimeType: mime).map { NSPasteboard.PasteboardType($0.identifier) }
   }
   /// The data for the MIME types asked for that the pasteboard has, at
@@ -135,16 +152,26 @@ public final class ClipboardAccess {
   }
 
   /// The default read decision: a sheet on the pane's window, Deny first.
-  @MainActor package static func askToRead(types: [String], window: NSWindow?, answer: @escaping (Bool) -> Void) {
+  @MainActor package static func askToRead(
+    types: [String], window: NSWindow?, answer: @escaping (ClipboardReadAnswer) -> Void
+  ) {
     let alert = NSAlert()
     alert.messageText = "Let the program in this pane read the clipboard?"
     alert.informativeText = "It asks for \(types.joined(separator: ", ")). It will see what you copied."
     alert.addButton(withTitle: "Deny")
     alert.addButton(withTitle: "Allow Once")
+    alert.addButton(withTitle: "Always Allow")
+    func choice(_ response: NSApplication.ModalResponse) -> ClipboardReadAnswer {
+      switch response {
+      case .alertSecondButtonReturn: return .allowOnce
+      case .alertThirdButtonReturn: return .alwaysAllow
+      default: return .deny
+      }
+    }
     if let window {
-      alert.beginSheetModal(for: window) { answer($0 == .alertSecondButtonReturn) }
+      alert.beginSheetModal(for: window) { answer(choice($0)) }
     } else {
-      answer(alert.runModal() == .alertSecondButtonReturn)
+      answer(choice(alert.runModal()))
     }
   }
 
@@ -187,7 +214,7 @@ public final class ClipboardAccess {
         owner.latestWritePermit == permit,
         case .success(let copiedText) = result, let copiedText
       else { return }
-      owner.write([ClipboardItem(mime: "text/plain", data: Data(copiedText.utf8))], permit: permit,
+      owner.write([.text(Data(copiedText.utf8))], permit: permit,
         expectedChangeCount: observedChangeCount)
     }
     guard admitted else { return }
