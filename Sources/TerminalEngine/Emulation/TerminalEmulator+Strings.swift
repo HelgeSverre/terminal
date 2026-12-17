@@ -78,6 +78,8 @@ extension TerminalEmulator {
         screen = current
       }
       else if command == "9" || command == "777" || command == "99" {
+        // A host that does not post notifications does not claim them either.
+        guard notificationsAvailable else { return }
         let request: TerminalNotificationRequest?
         switch command {
         case "9": request = notificationParser.osc9(value)

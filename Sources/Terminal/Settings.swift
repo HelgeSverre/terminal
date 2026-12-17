@@ -458,7 +458,7 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
     rightOption.selectItem(at: desktop.rightOptionSendsEscape.map { $0 ? 2 : 1 } ?? 0)
     cursorStyle.selectItem(at: Int(desktop.cursorStyle ?? 0))
     visualBell.state = desktop.visualBell ? .on : .off
-    notifications.selectItem(at: ProgramNotificationPolicy.allCases.firstIndex(of: desktop.notifications) ?? 1)
+    select(desktop.notifications)
     followTail.state = prefs.followTailOnInput ? .on : .off
     confirmBeforeQuit.state = prefs.confirmBeforeQuit ? .on : .off
     quitRetention.stringValue = prefs.quitRetentionMinutes == 0 ? "Off" : String(prefs.quitRetentionMinutes)
@@ -520,11 +520,14 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
       rightOption.selectItem(at: value.rightOptionSendsEscape.map { $0 ? 2 : 1 } ?? 0)
       cursorStyle.selectItem(at: Int(value.cursorStyle ?? 0))
       visualBell.state = value.visualBell ? .on : .off
-      notifications.selectItem(at: ProgramNotificationPolicy.allCases.firstIndex(of: value.notifications) ?? 1)
+      select(value.notifications)
       validate()
     }
     desktopEditor?.showWindow(nil)
     desktopEditor?.window?.makeKeyAndOrderFront(nil)
+  }
+  private func select(_ policy: ProgramNotificationPolicy) {
+    notifications.selectItem(at: ProgramNotificationPolicy.allCases.firstIndex(of: policy)!)
   }
   @objc private func popupChanged(_ sender: Any?) { validate() }
   /// Fills the font menu: the default, the fonts that come with the app,

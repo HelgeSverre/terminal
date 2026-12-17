@@ -718,6 +718,7 @@ import TerminalInterop
   @Test func aProgramsNotificationReachesTheHost() async throws {
     defer { ownedSessions.forEach { $0.close() } }
     let session = own(TerminalSession(launch: rubySpec(#"print "\e]99;i=s1:d=0;Session\e\\\e]99;i=s1:p=body;done\e\\"; sleep 0.5"#, [])))
+    session.setNotificationsAvailable(true)
     var received: [TerminalNotificationRequest] = []
     session.onNotification = { received.append($0) }
     _ = await TestEnvironment.wait(seconds: 8) { !received.isEmpty }

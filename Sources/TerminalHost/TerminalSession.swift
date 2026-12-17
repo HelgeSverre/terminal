@@ -90,6 +90,8 @@ public final class TerminalSession: @unchecked Sendable {
   private var graphicsTransportWaiting = false
   private var downloadRequests: [UInt64: TerminalDownloadRequest] = [:]
   var core: TerminalEmulator?
+  /// Owner queue only; given to the emulator when it starts.
+  private var notificationsAvailable = false
   var master: Int32 = -1
   var pid: Int32 = -1
   var reaped = false
@@ -172,6 +174,14 @@ public final class TerminalSession: @unchecked Sendable {
   /// A desktop notification the program asked for (OSC 9, 777 or 99), or
   /// its request to close one. The host decides whether to show it.
   package var onNotification: (@MainActor (TerminalNotificationRequest) -> Void)?
+  /// Whether the host posts notifications, so the terminal accepts and
+  /// answers them (OSC 9, 777 and 99). Off by default.
+  package func setNotificationsAvailable(_ available: Bool) {
+    readBroker.submit { [self] in
+      notificationsAvailable = available
+      core?.notificationsAvailable = available
+    }
+  }
   /// Called once when the child could not be started.
   public var onLaunchFailure: (@MainActor (SessionLaunchFailure) -> Void)?
   /// Whether a view shows this session. A session serves one view.
@@ -363,6 +373,7 @@ public final class TerminalSession: @unchecked Sendable {
   private func start() {
     let emulator = TerminalEmulator(columns: 80, rows: 24)
     core = emulator
+    emulator.notificationsAvailable = notificationsAvailable
     emulator.enableAsynchronousGraphics()
     guard launchSpec?.isValid != false else { return fail(.invalidArguments, "Invalid launch arguments") }
     guard awaitsGrid else { return launch(columns: 80, rows: 24, cellWidth: 0, cellHeight: 0) }

@@ -56,41 +56,43 @@ struct ProgramNotificationGate {
 @MainActor final class ProgramNotifier: NSObject, UNUserNotificationCenterDelegate {
   static let shared = ProgramNotifier()
 
-  private final class Pane {
+  /// A pane that has posted, with its rate gate and the token that finds it
+  /// again when one of its notifications is clicked.
+  private final class Source {
     weak var canvas: TerminalCanvasView?
     var gate = ProgramNotificationGate()
     let token = UUID().uuidString
     init(_ canvas: TerminalCanvasView) { self.canvas = canvas }
   }
-  private var panes: [ObjectIdentifier: Pane] = [:]
+  private var sources: [ObjectIdentifier: Source] = [:]
   private var center: UNUserNotificationCenter?
 
   func handle(_ request: TerminalNotificationRequest, from canvas: TerminalCanvasView, subtitle: String,
               policy: ProgramNotificationPolicy, focused: Bool, visible: Bool) {
     // Notification Center needs an app bundle; a test host has none.
     guard Bundle.main.bundleIdentifier != nil else { return }
-    panes = panes.filter { $0.value.canvas != nil }
-    let pane = panes[ObjectIdentifier(canvas)] ?? Pane(canvas)
-    panes[ObjectIdentifier(canvas)] = pane
+    sources = sources.filter { $0.value.canvas != nil }
+    let source = sources[ObjectIdentifier(canvas)] ?? Source(canvas)
+    sources[ObjectIdentifier(canvas)] = source
     let center = connectedCenter()
     if request.closes, let identifier = request.identifier {
-      let delivered = "\(pane.token).\(identifier)"
+      let delivered = "\(source.token).\(identifier)"
       center.removePendingNotificationRequests(withIdentifiers: [delivered])
       center.removeDeliveredNotifications(withIdentifiers: [delivered])
       return
     }
     guard policy.shows(request, focused: focused, visible: visible),
-          pane.gate.admit(now: ProcessInfo.processInfo.systemUptime) else { return }
+          source.gate.admit(now: ProcessInfo.processInfo.systemUptime) else { return }
     let content = UNMutableNotificationContent()
     content.title = request.title
     content.subtitle = subtitle
     content.body = request.body
     content.sound = .default
     content.interruptionLevel = request.urgency == .low ? .passive : .active
-    content.userInfo = ["pane": pane.token, "identifier": request.identifier ?? "",
+    content.userInfo = ["pane": source.token, "identifier": request.identifier ?? "",
                         "focus": request.focusesOnActivation, "report": request.reportsActivation]
     // An identified notification replaces the one before it with that identifier.
-    let identifier = "\(pane.token).\(request.identifier ?? UUID().uuidString)"
+    let identifier = "\(source.token).\(request.identifier ?? UUID().uuidString)"
     let notification = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
     center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
       guard granted else { return }
@@ -121,7 +123,7 @@ struct ProgramNotificationGate {
     let activated = response.actionIdentifier == UNNotificationDefaultActionIdentifier
     completionHandler()
     Task { @MainActor in
-      guard activated, let token, let canvas = panes.values.first(where: { $0.token == token })?.canvas else { return }
+      guard activated, let token, let canvas = sources.values.first(where: { $0.token == token })?.canvas else { return }
       if report {
         var request = TerminalNotificationRequest()
         request.identifier = identifier.isEmpty ? nil : identifier
