@@ -52,6 +52,19 @@ extension TerminalCanvasView {
   /// the I-beam. A link under the pointer takes the pointing hand instead.
   var textPointer: NSCursor { snapshot?.modes.pointer_shape.flatMap(Self.cursor(forPointerShape:)) ?? .iBeam }
 
+  /// The OSC 22 (CSS) pointer shapes this view shows: those with a macOS
+  /// cursor, as `cursor(forPointerShape:)` maps them.
+  static var pointerShapes: Set<String> {
+    var shapes: Set<String> = [
+      "default", "text", "vertical-text", "pointer", "crosshair", "grab", "grabbing", "not-allowed", "no-drop",
+      "copy", "alias", "ew-resize", "e-resize", "w-resize", "ns-resize", "n-resize", "s-resize",
+    ]
+    if #available(macOS 15, *) {
+      shapes.formUnion(["zoom-in", "zoom-out", "nw-resize", "ne-resize", "sw-resize", "se-resize", "nwse-resize", "nesw-resize"])
+    }
+    return shapes
+  }
+
   /// The macOS cursor for an OSC 22 (CSS) pointer shape name.
   static func cursor(forPointerShape name: String) -> NSCursor? {
     switch name {
@@ -71,6 +84,18 @@ extension TerminalCanvasView {
     case "ns-resize": return .resizeUpDown
     case "n-resize": return .resizeUp
     case "s-resize": return .resizeDown
+    default: break
+    }
+    guard #available(macOS 15, *) else { return nil }
+    switch name {
+    case "zoom-in": return .zoomIn
+    case "zoom-out": return .zoomOut
+    case "nw-resize": return .frameResize(position: .topLeft, directions: .outward)
+    case "ne-resize": return .frameResize(position: .topRight, directions: .outward)
+    case "sw-resize": return .frameResize(position: .bottomLeft, directions: .outward)
+    case "se-resize": return .frameResize(position: .bottomRight, directions: .outward)
+    case "nwse-resize": return .frameResize(position: .topLeft, directions: .all)
+    case "nesw-resize": return .frameResize(position: .topRight, directions: .all)
     default: return nil
     }
   }

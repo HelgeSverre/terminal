@@ -144,6 +144,9 @@ package final class TerminalEmulator {
   /// that cell's character, so a program can read back the whole screen,
   /// including text it did not write. Off; a conformance harness turns it on.
   @exclusivity(unchecked) var answersRectangleChecksums = false
+  /// The OSC 22 pointer shapes the host shows (CSS cursor names). Empty,
+  /// the protocol is not answered.
+  @exclusivity(unchecked) package var pointerShapes: Set<String> = []
   /// DEC private mode 2048: report the size in band on every resize.
   @exclusivity(unchecked) var inBandResize = false
   @exclusivity(unchecked) var currentDirectory: String?
@@ -1459,6 +1462,11 @@ package final class TerminalEmulator {
     // OSC 52 writes require BEL/ST framing. EOF is an abort, never an
     // implicit successful terminator.
     parser = .ground
+    // The program is gone, and so are the pointer shapes it set.
+    if !primary.pointerShapes.isEmpty || !alternate.pointerShapes.isEmpty {
+      primary.pointerShapes.removeAll(); alternate.pointerShapes.removeAll()
+      changed(document: false, screen: false)
+    }
   }
   package var hasPendingWork: Bool { repeatRemaining > 0 || graphics.transportPending }
   package var pendingDownloads: [TerminalPendingDownload] { downloads.pending }
