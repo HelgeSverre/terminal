@@ -214,7 +214,7 @@ public final class TerminalSession: @unchecked Sendable {
   public var onEnd: (@MainActor (SessionEnd) -> Void)?
   package var onClipboardWrite: (@MainActor (ClipboardWriteRequest) -> Void)?
   /// A program asks to read the clipboard (OSC 5522). Without a handler it is refused.
-  package var onClipboardRead: (@MainActor (ClipboardRead) -> Void)?
+  package var onClipboardRead: (@MainActor (ClipboardReadRequest) -> Void)?
   /// A bounded completed-file offer. No dialog or file write is initiated by
   /// the session. With no handler, offers are dismissed.
   public var onDownload: (@MainActor (TerminalDownloadRequest) -> Void)?
@@ -942,7 +942,7 @@ public final class TerminalSession: @unchecked Sendable {
   }
   private func drainClipboardWrites() {
     for read in core?.takeClipboardReads() ?? [] {
-      let request = ClipboardRead(sessionID: clipboardSessionID, request: read) { [weak self] reply in
+      let request = ClipboardReadRequest(sessionID: clipboardSessionID, read: read) { [weak self] reply in
         self?.rawInput(reply)
       }
       DispatchQueue.main.async { [weak self, request] in

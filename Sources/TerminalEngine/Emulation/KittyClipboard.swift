@@ -15,20 +15,20 @@ extension [ClipboardItem] {
   package var plainText: Data { first { $0.mime == ClipboardItem.plainText }?.data ?? Data() }
 }
 
-/// A program's request to read the clipboard with Kitty's OSC 5522. With
-/// `types` nil it asks only which MIME types are there.
-package struct ClipboardReadRequest: Equatable, Sendable {
-  package let types: [String]?
-  /// The one-time password of a paste event, when the program sent one
-  /// with a name, as the protocol requires.
-  package let password: String?
-}
-
 /// Kitty's clipboard protocol, OSC 5522: chunked writes of any MIME types
 /// and reads, which the host answers. Writes are bounded as OSC 52's are.
 package struct KittyClipboard {
   package static let maximumBytes = OSC52Decoder.maximumDecodedBytes
   static let maximumTypes = 32
+
+  /// A program's request to read the clipboard. With `types` nil it asks
+  /// only which MIME types are there.
+  package struct Read: Equatable, Sendable {
+    package let types: [String]?
+    /// The one-time password of a paste event, when the program sent one
+    /// with a name, as the protocol requires.
+    package let password: String?
+  }
 
   private enum Write { case idle, failed, receiving([ClipboardItem], aliases: [(target: String, alias: String)], bytes: Int) }
   private var write = Write.idle
@@ -37,7 +37,7 @@ package struct KittyClipboard {
     case none
     case reply(String)
     case write([ClipboardItem])
-    case read(ClipboardReadRequest)
+    case read(Read)
   }
 
   mutating func reset() { write = .idle }
@@ -101,7 +101,7 @@ package struct KittyClipboard {
       guard !types.isEmpty else { return .reply(Self.status("read", "EINVAL")) }
       // A password counts only with a name, as the protocol requires.
       let password = fields["name"] == nil ? nil : fields["pw"].flatMap(Self.text)
-      return .read(ClipboardReadRequest(types: types == ["."] ? nil : types, password: password))
+      return .read(Read(types: types == ["."] ? nil : types, password: password))
     default:
       return .none
     }
