@@ -99,10 +99,12 @@ pages also score spillover, bidi and colors from window screenshots, which
 this comparison does not take.
 
 Measured on 2026-12-16 at `59c7deb` with ucs-detect 2.3.13, on macOS 15.6 (M2
-Max) under other projects' builds. Percent of tested strings, except time:
+Max) under other projects' builds. The first row was measured again on
+2026-12-17 at `593cc43`, after the fixes below. Percent of tested strings, except time:
 
 | Terminal | WIDE | NARROW | ZWJ | VS16 | VS15 | SRI | SFZ | RI | LANG | Time (s) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| This terminal at `593cc43` | 100 | 100 | 100 | 100 | 100 | 100 | 100 | 100 | 100 | 17.7 |
 | This terminal 0.7.2 | 98.0 | 99.95 | 100 | 100 | 94.9 | 0 | 0 | 100 | 98.8 | 1.1 |
 | Ghostty 1.4.0 | 99.9 | 99.9 | 100 | 100 | 100 | 100 | 100 | 100 | 99.9 | 2.9 |
 | Kitty 0.51.1 | 35.8 | 99.6 | 100 | 97.9 | 100 | 100 | 0 | 100 | 68.2 | 67.4 |
@@ -118,16 +120,20 @@ the command measures that terminal again without the probes, which the width
 tests don't use, and says so.
 
 Our width tables follow Rust's `unicode-width`, and ucs-detect measures the
-wcwidth specification, which Ghostty follows. The differences that remain, and
-the capabilities ucs-detect probes for that we lack or don't advertise, are
-tracked in [#34](https://github.com/HelgeSverre/terminal/issues/34):
-standalone regional indicators and skin-tone modifiers
-([#23](https://github.com/HelgeSverre/terminal/issues/23)), Brahmic spacing
-vowel signs and Khmer subscripts
-([#24](https://github.com/HelgeSverre/terminal/issues/24)), and the contested
-VS15, soft hyphen and Khmer cases
-([#25](https://github.com/HelgeSverre/terminal/issues/25)). The summary of the
-run is in [reports/unicode-comparison-2026-12-16](../reports/unicode-comparison-2026-12-16/README.md).
+wcwidth specification, which Ghostty follows. Where the two disagree we now
+follow wcwidth ([decisions](decisions.md)): standalone regional indicators and
+skin-tone modifiers ([#23](https://github.com/HelgeSverre/terminal/issues/23)),
+Brahmic spacing vowel signs and Khmer subscripts
+([#24](https://github.com/HelgeSverre/terminal/issues/24)), and the VS15, soft
+hyphen and Khmer cases ([#25](https://github.com/HelgeSverre/terminal/issues/25)).
+With those, every category scores 100. The run now takes about 17 s because
+ucs-detect's tofu test, which asks about all 18,921 Unicode 18 code points,
+runs only in a terminal that answers glyph coverage queries
+([#33](https://github.com/HelgeSverre/terminal/issues/33)). Of the capabilities
+ucs-detect probes for, only scaled text (OSC 66 `s=`) is missing
+([#32](https://github.com/HelgeSverre/terminal/issues/32)). The summaries are in
+[reports/unicode-comparison-2026-12-16](../reports/unicode-comparison-2026-12-16/README.md)
+and [reports/unicode-comparison-2026-12-17](../reports/unicode-comparison-2026-12-17/README.md).
 
 ## Fuzzing
 
