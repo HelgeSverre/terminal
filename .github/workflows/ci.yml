@@ -14,7 +14,6 @@ on:
           - test
           - glyph-rendering-tests
           - metal-upload-probe
-          - app-exit-trace
 
 permissions:
   contents: read
