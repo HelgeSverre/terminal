@@ -13,6 +13,9 @@ import Testing
       let tree = try ProcessTree(["/bin/sh", "-c",
         "trap '' TERM; (trap '' TERM; exec sleep 30) & echo $! > \"$0\"; wait", childFile])
       defer { tree.cleanup() }
+      // A busy machine can take longer than the timeout to start the shell.
+      let deadline = Date().addingTimeInterval(20)
+      while (try? String(contentsOfFile: childFile, encoding: .utf8))?.hasSuffix("\n") != true, Date() < deadline { usleep(10_000) }
       #expect(tree.wait(seconds: 0.5) == nil, "still running")
       let child = Int(try String(contentsOfFile: childFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines))
       #expect(tree.observedOwned(Int(tree.pid)), "owns itself")
