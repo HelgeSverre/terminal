@@ -23,8 +23,9 @@ The package is listed on [tap.helgesver.re](https://tap.helgesver.re/).
 
 ## Build from source
 
-Install Xcode with its Metal compiler and [just](https://github.com/casey/just),
-then build and open a development instance:
+Install Xcode with its Metal compiler and [just](https://github.com/casey/just).
+CI and releases use Xcode 26.3 with the [Swift 6.4.4](https://www.swift.org/install/macos/)
+toolchain. Build and open a development instance:
 
 ```shell
 just dev

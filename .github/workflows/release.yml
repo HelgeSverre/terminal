@@ -11,7 +11,7 @@ permissions:
 env:
   HOMEBREW_NO_AUTO_UPDATE: "1"
   HOMEBREW_NO_INSTALL_CLEANUP: "1"
-  # Match the local toolchain (Xcode 26.3, Swift 6.2.4); the image default moves ahead.
+  # The Xcode used locally; it supplies the SDK. Swift comes from .github/actions/swift-toolchain.
   DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 
 concurrency:
@@ -28,6 +28,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: ./.github/actions/swift-toolchain
 
       - name: Install test tools
         run: brew install just fish neovim tmux fzf
@@ -78,6 +79,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: ./.github/actions/swift-toolchain
 
       # A fresh runner: no test tools, test artifacts, or test cache.
       - name: Build release tool
@@ -147,7 +149,7 @@ jobs:
     name: Publish release and update Homebrew
     needs: build
     if: github.event_name == 'push' && needs.build.outputs.publish == 'true'
-    # macOS, because the developer tool that publishes is built with Xcode's Swift.
+    # macOS, because the developer tool that publishes is built with Swift and the macOS SDK.
     runs-on: macos-26
     timeout-minutes: 15
     permissions:
@@ -158,6 +160,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: ./.github/actions/swift-toolchain
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:

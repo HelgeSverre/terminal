@@ -52,9 +52,10 @@ CI runners; formulae are still installed normally and their dylibs are not
 cached. The remaining complete-feedback gap and concurrent-process contention
 need actual runs. Do not mark V09 complete from this estimate.
 
-SwiftPM's [runner invocation](https://github.com/swiftlang/swift-package-manager/blob/swift-6.2-RELEASE/Sources/Commands/SwiftTestCommand.swift)
-and [runtime environment](https://github.com/swiftlang/swift-package-manager/blob/swift-6.2-RELEASE/Sources/Commands/Utilities/TestingSupport.swift)
-are the parity references. Validate helper operation whenever changing Xcode.
+SwiftPM's [runner invocation](https://github.com/swiftlang/swift-package-manager/blob/swift-6.4.4-RELEASE/Sources/Commands/SwiftTestCommand.swift)
+and [runtime environment](https://github.com/swiftlang/swift-package-manager/blob/swift-6.4.4-RELEASE/Sources/Commands/Utilities/TestingSupport.swift)
+are the parity references. Validate helper operation whenever changing Swift or
+Xcode.
 
 The release build (`just release-build`, then `just _verify-bundle` on its
 bundle) runs as its own job beside the headless tests, and the Swift 6
@@ -115,7 +116,7 @@ claims; the following rows require evidence at the candidate commit.
 
 | Combination | Required evidence |
 | --- | --- |
-| Apple silicon, macOS 26 hosted CI (Xcode 26.3) | Full headless, known-good conformance and bundle checks; preserve the exact paravirtual GPU disposition |
+| Apple silicon, macOS 26 hosted CI (Xcode 26.3, Swift 6.4.4) | Full headless, known-good conformance and bundle checks; preserve the exact paravirtual GPU disposition |
 | Apple silicon, macOS 14 minimum | Build and launch frozen bundle; local PTY/input/resize/close, real Metal raster/residency, ordinary shell configuration |
 | Apple silicon, newest available macOS | Same native gates plus mixed-DPI/display changes, sleep/wake, IME and VoiceOver recipes from their owners |
 | Intel, macOS 14 | Run universal app's x86_64 slice on actual Intel hardware; PTY/input/resize and discrete/shared-heap Metal checks; cross-compilation alone is insufficient |

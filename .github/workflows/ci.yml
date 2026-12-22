@@ -23,7 +23,7 @@ permissions:
 env:
   HOMEBREW_NO_AUTO_UPDATE: "1"
   HOMEBREW_NO_INSTALL_CLEANUP: "1"
-  # Match the local toolchain (Xcode 26.3, Swift 6.2.4); the image default moves ahead.
+  # The Xcode used locally; it supplies the SDK. Swift comes from .github/actions/swift-toolchain.
   DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 
 concurrency:
@@ -37,6 +37,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/swift-toolchain
       - name: Install test tools
         # just now; the PTY tests' programs install while the tests build.
         run: |
@@ -95,6 +96,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/swift-toolchain
       - run: brew install just
       - name: Ensure Metal compiler is available
         run: |
@@ -106,7 +108,7 @@ jobs:
         id: dev-tool
         with:
           path: target/native/dev
-          key: dev-tool-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.DEVELOPER_DIR }}-${{ hashFiles('tools/Dev/**') }}
+          key: dev-tool-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.DEVELOPER_DIR }}-${{ env.TOOLCHAINS }}-${{ hashFiles('tools/Dev/**') }}
       - &dev-tool-current
         name: Keep the cached developer tool current
         # The checkout is newer than the cached tool; an exact hit is built from these sources.
@@ -128,6 +130,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/swift-toolchain
       - run: brew install just
       - name: Run esctest against the emulator
         run: |

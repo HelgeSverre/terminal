@@ -94,6 +94,12 @@ Tags and releases happen only on request. See Release credentials below.
 
 ## Building
 
+One toolchain everywhere, on this machine, in CI and for releases: the
+swift.org Swift 6.4.4 compiler over the SDK of Xcode 26.3, the newest Xcode
+that runs on this Mac's macOS 15. Locally `TOOLCHAINS` in `~/.zshenv` selects
+Swift; check it with `xcrun swift --version`. CI installs it through
+`.github/actions/swift-toolchain`. Change both together.
+
 `Package.swift` defaults to the embedding libraries and launcher. The `just`
 recipes set `TERMINAL_DEVELOPMENT=1` to include the app, developer tooling and
 test suites; set it explicitly when invoking SwiftPM for app development.

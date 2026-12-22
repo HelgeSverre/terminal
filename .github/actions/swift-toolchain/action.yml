@@ -1,0 +1,24 @@
+name: Install Swift
+description: Install the pinned swift.org toolchain and select it for xcrun and swift.
+
+# The Swift version for CI and releases; local builds use the same one (see
+# AGENTS.md). Xcode, set by DEVELOPER_DIR in the workflows, supplies the SDK.
+# To upgrade, change all three values and AGENTS.md.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        SWIFT_VERSION: 6.4.4
+        SWIFT_TOOLCHAIN_ID: org.swift.644202612011a
+        SWIFT_PKG_SHA256: 8ecb914aee986ea04776d845a1c9409293ff125e212945763bb6890756c005e1
+      run: |
+        set -euo pipefail
+        package="$RUNNER_TEMP/swift.pkg"
+        curl -fsSL --retry 3 -o "$package" "https://download.swift.org/swift-$SWIFT_VERSION-release/xcode/swift-$SWIFT_VERSION-RELEASE/swift-$SWIFT_VERSION-RELEASE-osx.pkg"
+        echo "$SWIFT_PKG_SHA256  $package" | shasum -a 256 --check
+        installer -pkg "$package" -target CurrentUserHomeDirectory
+        rm "$package"
+        # xcrun falls back to Xcode's compiler when the identifier is unknown.
+        TOOLCHAINS="$SWIFT_TOOLCHAIN_ID" xcrun swift --version | tee /dev/stderr | grep -qF "swift-$SWIFT_VERSION-RELEASE"
+        echo "TOOLCHAINS=$SWIFT_TOOLCHAIN_ID" >> "$GITHUB_ENV"
