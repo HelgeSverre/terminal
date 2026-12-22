@@ -46,9 +46,9 @@ and open validation gates.
 
 ## Everyday use
 
-New panes inherit the active shell's working directory. Settings can set a
-starting folder for new windows, font size, scrollback, and a few input
-preferences. Obel Mono's regular, bold, and italic faces are bundled; Symbols
+New panes inherit the active shell's working directory. Settings covers the
+starting folder, font, scrollback, input, profiles, shortcuts, and colors; see
+[desktop controls](docs/desktop-controls.md). Obel Mono's regular, bold, and italic faces are bundled; Symbols
 Nerd Font Mono fills missing icon glyphs.
 
 | Action | Shortcut |
@@ -70,8 +70,9 @@ the line. Hold Cmd over a URL to underline it, then Cmd-click to open it. Scroll
 back to read earlier output; typing returns to the live screen.
 
 The terminal handles Unicode text, true color, mouse reporting, OSC 8 links,
-OSC 52 clipboard requests, and images (Kitty graphics, Sixel and iTerm2). Accessibility exposes pane text,
-ranges, selections, and links. AppleScript can send text, manage panes, read the
+clipboard requests (OSC 52 and OSC 5522), desktop notifications, and images
+(Kitty graphics, Sixel and iTerm2). Accessibility exposes pane text, ranges,
+selections, and links. AppleScript can send text, manage panes, read the
 screen, and update settings.
 
 See [usage and shortcuts](docs/usage.md) and [automation](docs/automation.md) for
@@ -151,14 +152,19 @@ just test
 
 The headless gate builds optimized test products once in `target/swiftpm/testing`,
 then assembles its test-enabled app bundle and reuses the same emulator in the
-terminfo and PTY probes. The headless job also verifies the app bundle, checks
-Swift 6 consumer embedding (`just embedding-check`), and builds an ad-hoc signed
-WMO release bundle (`just release-build`). Phase timings and per-test XML
-reports are written to `reports/test-timing`. The test cache preserves
-timestamps only for tracked files whose contents match the build receipt; edited
-files still rebuild normally. CI runs protocol conformance (`just esctest`) in a separate job alongside the
-headless gate. Both jobs must pass. The sanitizer fuzzer (`just fuzz SECONDS`) runs
-locally only.
+terminfo and PTY probes. Phase timings and per-test XML reports are written to
+`reports/test-timing`. The test cache preserves timestamps only for tracked files
+whose contents match the build receipt; edited files still rebuild normally.
+
+CI runs three jobs side by side on every push to `main`, and all must pass:
+
+| Job | Runs |
+| --- | --- |
+| Headless tests | `just test`, then verifies the app bundle |
+| Release build | `just release-build` for arm64, ad-hoc signed; the release workflow builds the universal app |
+| Protocol conformance | `just esctest`, then the Swift 6 embedding check (`just embedding-check`) |
+
+The sanitizer fuzzer (`just fuzz SECONDS`) runs locally only.
 
 GUI diagnostics open disposable windows and clean up their child processes.
 The real-workload stress commands need Accessibility, Screen Recording, and
