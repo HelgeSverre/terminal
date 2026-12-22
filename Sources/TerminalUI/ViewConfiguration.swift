@@ -45,7 +45,14 @@ package enum TerminalResources {
   /// SwiftPM owns the default resource bundle. A manually linked application
   /// uses the bundle containing this module's anchor. The app may set its
   /// explicit bundle before the first font, view or renderer is created.
-  nonisolated(unsafe) package static var bundle: Bundle = {
+  package static var bundle: Bundle {
+    get { chosenBundle ?? packageBundle }
+    set { chosenBundle = newValue }
+  }
+  nonisolated(unsafe) private static var chosenBundle: Bundle?
+  // Read only when no bundle was chosen: `.module` traps in an app that
+  // carries the resources itself instead of the package's bundle.
+  private static let packageBundle: Bundle = {
     #if SWIFT_PACKAGE
     return .module
     #else

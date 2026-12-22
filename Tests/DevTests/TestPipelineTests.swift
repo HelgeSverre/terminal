@@ -54,14 +54,14 @@ import Testing
   @Test func prebuiltRunnerKeepsFiltersRuntimeOverridesAndFailures() throws {
     try withTemporaryDirectory("prebuilt-tests-") { root in
       let helper = root + "/toolchain/usr/libexec/swift/pm/swiftpm-testing-helper"
-      let bundle = root + "/products/TerminalPackageTests.xctest/Contents/MacOS/TerminalPackageTests"
+      let bundle = root + "/products/DevTests.xctest/Contents/MacOS/DevTests"
       for file in [helper, bundle] {
         try FileManager.default.createDirectory(atPath: URL(fileURLWithPath: file).deletingLastPathComponent().path,
                                                 withIntermediateDirectories: true)
       }
       try Data().write(to: URL(fileURLWithPath: bundle))
       try writeScript("printf '%s\\n' \"$@\"; printf '%s\\n' \"$NO_COLOR\"; exit 7", to: helper)
-      let runner = try PrebuiltTests.runner(products: root + "/products", swift: root + "/toolchain/usr/bin/swift",
+      let runner = try PrebuiltTests.runner(products: root + "/products", target: "DevTests", swift: root + "/toolchain/usr/bin/swift",
                                             platform: root + "/platform", environment: ["DYLD_FRAMEWORK_PATH": "/override"])
       let result = try runCommand(runner.arguments(["--filter", "DevTests", "--xunit-output", root + "/developer.xml"]),
                                  adding: runner.environment)
@@ -76,7 +76,7 @@ import Testing
       #expect(arguments.last == "1")
       try FileManager.default.removeItem(atPath: bundle)
       #expect(throws: Failure.self) {
-        try PrebuiltTests.runner(products: root + "/products", swift: root + "/toolchain/usr/bin/swift",
+        try PrebuiltTests.runner(products: root + "/products", target: "DevTests", swift: root + "/toolchain/usr/bin/swift",
                                  platform: root + "/platform", environment: [:])
       }
     }

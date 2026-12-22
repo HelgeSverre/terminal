@@ -866,9 +866,9 @@ import TerminalInterop
       """#
     let cancelledResize = own(TerminalSession(launch: rubySpec(cancelledResizeScript, [cancelledResizeReceipt.path])))
     var cancelledResizeRequested = false
-    var cancelledResizeClosed = false
+    nonisolated(unsafe) var cancelledResizeClosed = false
     var cancelledResizeReaped = false
-    var cancelledResizeInputRejected = false
+    nonisolated(unsafe) var cancelledResizeInputRejected = false
     cancelledResize.onStatus = { status in
       if status.hasPrefix("Process exited") { cancelledResizeReaped = true }
     }
@@ -1146,10 +1146,10 @@ import TerminalInterop
     let pendingLink = own(TerminalSession(launch: rubySpec(pendingLinkScript, [])))
     var pendingLinkResizeRequested = false
     var pendingLinkActivation: VisibleLinkProjection.Activation?
-    var pendingLinkAdmitted = false
-    var pendingLinkCloseRequested = false
-    var pendingLinkInputRejected = false
-    var pendingLinkCancelledCallbacks = 0
+    nonisolated(unsafe) var pendingLinkAdmitted = false
+    nonisolated(unsafe) var pendingLinkCloseRequested = false
+    nonisolated(unsafe) var pendingLinkInputRejected = false
+    nonisolated(unsafe) var pendingLinkCancelledCallbacks = 0
     var pendingLinkReaped = false
     pendingLink.onStatus = { status in
       if status.hasPrefix("Process exited") { pendingLinkReaped = true }
@@ -1208,11 +1208,11 @@ import TerminalInterop
     var pendingSelectionCaptureRequested = false
     var pendingSelectionCaptureCompleted = false
     var pendingSelectionCopyRequested = false
-    var pendingSelectionCopyAdmitted = false
-    var pendingSelectionOwnerProbe = false
-    var pendingSelectionCloseRequested = false
-    var pendingSelectionInputRejected = false
-    var pendingSelectionCancelledCallbacks = 0
+    nonisolated(unsafe) var pendingSelectionCopyAdmitted = false
+    nonisolated(unsafe) var pendingSelectionOwnerProbe = false
+    nonisolated(unsafe) var pendingSelectionCloseRequested = false
+    nonisolated(unsafe) var pendingSelectionInputRejected = false
+    nonisolated(unsafe) var pendingSelectionCancelledCallbacks = 0
     var pendingSelectionReaped = false
     pendingSelection.onStatus = { status in
       if status.hasPrefix("Process exited") { pendingSelectionReaped = true }

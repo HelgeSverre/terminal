@@ -14,20 +14,20 @@ enum PrebuiltTests {
     }
   }
 
-  static func runner(products: String) throws -> Runner {
+  static func runner(products: String, target: String) throws -> Runner {
     let swift = try runCommand(["/usr/bin/xcrun", "--find", "swift"])
     let platform = try runCommand(["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-platform-path"])
     guard swift.succeeded, platform.succeeded else { throw Failure("cannot locate the test toolchain") }
-    return try runner(products: products, swift: swift.output.trimmingCharacters(in: .whitespacesAndNewlines),
+    return try runner(products: products, target: target, swift: swift.output.trimmingCharacters(in: .whitespacesAndNewlines),
                       platform: platform.output.trimmingCharacters(in: .whitespacesAndNewlines),
                       environment: ProcessInfo.processInfo.environment)
   }
 
-  static func runner(products: String, swift: String, platform: String,
+  static func runner(products: String, target: String, swift: String, platform: String,
                      environment: [String: String]) throws -> Runner {
     let toolchain = URL(fileURLWithPath: swift).deletingLastPathComponent().deletingLastPathComponent().path
     let helper = toolchain + "/libexec/swift/pm/swiftpm-testing-helper"
-    let bundle = products + "/TerminalPackageTests.xctest/Contents/MacOS/TerminalPackageTests"
+    let bundle = products + "/\(target).xctest/Contents/MacOS/\(target)"
     guard FileManager.default.isExecutableFile(atPath: helper), FileManager.default.fileExists(atPath: bundle) else {
       throw Failure("missing prebuilt Swift Testing helper or bundle; run just test with the selected toolchain")
     }

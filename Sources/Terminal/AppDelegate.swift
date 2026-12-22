@@ -698,7 +698,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       coordinator.keepForNextLaunch { kept.leave() }
       terminationRequested = true
       resumePending = nil
-      let limit = Timer(timeInterval: 2, repeats: false) { [weak self] _ in
+      // Used on the main thread only; the notification's queue just passes it on.
+      nonisolated(unsafe) let limit = Timer(timeInterval: 2, repeats: false) { [weak self] _ in
         MainActor.assumeIsolated { self?.recoveryCoordinator?.keepForNextLaunch() }
       }
       modes.forEach { RunLoop.main.add(limit, forMode: $0) }

@@ -99,20 +99,20 @@ enum TestPipeline {
     let dev = products + "/dev"
     let shards = ProcessInfo.processInfo.environment["TERMINAL_TEST_SHARDS"] ?? "1"
     guard ["1", "2"].contains(shards) else { throw Failure("TERMINAL_TEST_SHARDS must be 1 or 2") }
-    let runner = shards == "2" ? try PrebuiltTests.runner(products: products) : nil
-    func tests(_ name: String, _ options: [String], _ report: String) -> Phase {
+    func tests(_ name: String, _ target: String, _ options: [String], _ report: String) throws -> Phase {
+      let runner = shards == "2" ? try PrebuiltTests.runner(products: products, target: target) : nil
       let options = options + ["--xunit-output", Repository.path("reports/test-timing/" + report + ".xml")]
       return Phase(name: name, arguments: runner?.arguments(options) ?? (["just", "unit-test", "--skip-build"] + options),
                    environment: runner?.environment ?? [:])
     }
     try phase(Phase(name: "syntax", arguments: [dev, "sources", "check"]))
     try phase(Phase(name: "bundle", arguments: [dev, "bundle", "testing", products]))
-    let developer = tests("developer-tests", ["--filter", "DevTests"], "developer")
+    let developer = try tests("developer-tests", "DevTests", ["--filter", "DevTests"], "developer")
     let tooling = Phase(name: "tooling", arguments: ["just", "_workflow-tools"])
     let terminfo = Phase(name: "terminfo", arguments: [dev, "terminfo-smoke"])
     let font = Phase(name: "font-catalog", arguments: [Repository.path("dist/Terminal.app/Contents/MacOS/Terminal"),
       "--font-catalog", Repository.path("reports/font-glyphs.txt")])
-    let application = tests("app-tests", applicationTestOptions, "app")
+    let application = try tests("app-tests", "TerminalTests", applicationTestOptions, "app")
     if shards == "2" {
       // Font output and the bundle exist before either test process starts.
       // Sources and SwiftPM products stay frozen until both lanes have joined.
