@@ -331,6 +331,31 @@ import TerminalInterop
     #expect(pixels.data == Data([0, 255, 0, 255]))
   }
 
+  /// A file that cannot play is shown as its first image, not dropped.
+  @Test(arguments: [
+    (UTType.gif, Array(repeating: 800, count: 9)),  // Frames past the 16 MiB an image may hold.
+    (UTType.gif, Array(repeating: 1, count: 1001)),  // More frames than are kept.
+    (UTType.tiff, [64, 32]),  // Images of different sizes, as in an icon file.
+  ])
+  func inlineImageThatCannotPlayShowsItsFirstFrame(type: UTType, sides: [Int]) throws {
+    let encoded = NSMutableData()
+    let destination = try #require(CGImageDestinationCreateWithData(encoded, type.identifier as CFString, sides.count, nil))
+    for (index, side) in sides.enumerated() {
+      let context = try #require(CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      context.setFillColor(red: index == 0 ? 1 : 0, green: index == 0 ? 0 : 1, blue: 0, alpha: 1)
+      context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+      CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+    }
+    #expect(CGImageDestinationFinalize(destination))
+    let terminal = try #require(HeadlessTerminal(columns: 120, rows: 60))
+    terminal.feed("\(esc)]1337;File=inline=1:\((encoded as Data).base64EncodedString())\u{7}")
+    let image = try #require(terminal.screen()?.images.first)
+    #expect(image.pixelWidth == sides[0] && image.pixelHeight == sides[0])
+    let pixel = try #require(terminal.pixels(of: image)).prefix(4)
+    #expect(pixel[0] > 200 && pixel[1] < 60, "the first image is the red one")
+  }
+
   private static func encodeTestPNG(
     width: Int,
     height: Int,

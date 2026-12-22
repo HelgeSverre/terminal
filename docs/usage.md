@@ -208,8 +208,9 @@ Three image protocols are shown, all within one 64 MiB budget and up to
 - Sixel, which the terminal reports in its device attributes, with background,
   aspect ratio, shared/private palette registers (mode 1070) and display modes.
 - iTerm2 inline images (`OSC 1337 ; File=…;inline=1`) in any format macOS
-  decodes, sized in cells, pixels or percent. Animated GIFs play and multipart
-  transfers are accepted. A file sent without `inline=1` is offered in the
+  decodes, sized in cells, pixels or percent. Animated GIFs play
+  when their decoded frames fit in 16 MiB (about 32 frames at 480×270) and
+  show their first frame otherwise. Multipart transfers are accepted. A file sent without `inline=1` is offered in the
   pane as a download: nothing is written until you choose Save and a
   destination. Files that arrive while one is offered wait their turn in
   that pane; Dismiss refuses all of them.

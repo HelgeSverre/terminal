@@ -84,30 +84,35 @@ final class InlineImageDecoder {
     }
     guard let file = Data(base64Encoded: encoded), file.count <= Self.maximumFileBytes else { return nil }
     if !request.inline { download?(filename, file); return nil }
-    guard !file.isEmpty,
-      let picture = Self.decode(file),
-      let source = CGImageSourceCreateWithData(file as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
+    guard let source = CGImageSourceCreateWithData(file as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+      let picture = Self.decode(source, frame: 0)
     else { return nil }
+    return (request, picture.width, picture.height, picture.rgba, Self.animation(source, first: picture))
+  }
+
+  /// The frames of an animated picture, or none when it is shown as a still:
+  /// it has one image, more than the store keeps, or images of different
+  /// sizes, as an icon file has.
+  private static func animation(_ source: CGImageSource, first: (width: Int, height: Int, rgba: Data)) -> [Frame] {
     let count = CGImageSourceGetCount(source)
-    guard count <= 1000, count <= KittyGraphicsStore.maximumImageBytes / picture.rgba.count else { return nil }
+    guard count > 1, count <= KittyGraphicsStore.maximumFrames,
+      count <= KittyGraphicsStore.maximumImageBytes / first.rgba.count else { return [] }
     var frames: [Frame] = []
-    if count > 1 {
-      for index in 0..<count {
-        guard let frame = Self.decode(file, frame: index), frame.width == picture.width, frame.height == picture.height else { return nil }
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
-        let gif = properties?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
-        let delay = (gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double) ?? (gif?[kCGImagePropertyGIFDelayTime] as? Double) ?? 0.1
-        frames.append(Frame(rgba: frame.rgba, milliseconds: Int(min(60, max(0.01, delay)) * 1000)))
-      }
+    for index in 0..<count {
+      guard let frame = index == 0 ? first : decode(source, frame: index),
+        frame.width == first.width, frame.height == first.height else { return [] }
+      let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+      let gif = properties?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+      let delay = (gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double) ?? (gif?[kCGImagePropertyGIFDelayTime] as? Double) ?? 0.1
+      frames.append(Frame(rgba: frame.rgba, milliseconds: Int(min(60, max(0.01, delay)) * 1000)))
     }
-    return (request, picture.width, picture.height, picture.rgba, frames)
+    return frames
   }
 
   /// Decodes any format ImageIO reads (PNG, JPEG, GIF's first frame, …) to
   /// straight RGBA, scaled down when it has more pixels than are kept.
-  static func decode(_ file: Data, frame: Int = 0) -> (width: Int, height: Int, rgba: Data)? {
-    guard let source = CGImageSourceCreateWithData(file as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-      CGImageSourceGetCount(source) > 0,
+  private static func decode(_ source: CGImageSource, frame: Int) -> (width: Int, height: Int, rgba: Data)? {
+    guard CGImageSourceGetCount(source) > 0,
       let properties = CGImageSourceCopyPropertiesAtIndex(source, frame, nil) as? [CFString: Any],
       let sourceWidth = properties[kCGImagePropertyPixelWidth] as? Int,
       let sourceHeight = properties[kCGImagePropertyPixelHeight] as? Int,
