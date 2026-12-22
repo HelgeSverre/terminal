@@ -378,7 +378,7 @@ release-status:
 [private]
 @_dev:
     mkdir -p target/native
-    if [[ ! -x target/native/dev || -n "$(find tools/Dev -newer target/native/dev -print -quit)" ]]; then xcrun swiftc -swift-version 6 -O "$PWD"/tools/Dev/*.swift -o target/native/dev; fi
+    if [[ ! -x target/native/dev || -n "$(find tools/Dev -newer target/native/dev -print -quit)" ]]; then xcrun swiftc -swift-version 6 -O -wmo "$PWD"/tools/Dev/*.swift -o target/native/dev; fi
 
 [private]
 @_native-smoke mode: _dev
