@@ -484,3 +484,23 @@ fuzz-replay seed: _fuzz-build
 [private]
 @_terminfo-probe:
     swift build --product TerminfoProbe --scratch-path target/swiftpm/testing -c debug -Xswiftc -O --jobs 3
+
+# Temporary: find what ends the app test process early on hosted runners.
+[group('test')]
+app-exit-trace: _test-build
+    #!/usr/bin/env bash
+    set -uo pipefail
+    mkdir -p target/native
+    xcrun clang -O1 -dynamiclib -arch arm64 -arch arm64e Tests/Programs/ExitTrace.c -framework CoreFoundation -o target/native/exit-trace.dylib
+    tools="$(dirname "$(dirname "$(xcrun --find swift)")")"
+    platform="$(xcrun --sdk macosx --show-sdk-platform-path)"
+    run() {
+      DYLD_INSERT_LIBRARIES="$PWD/target/native/exit-trace.dylib" DYLD_FRAMEWORK_PATH="$platform/Developer/Library/Frameworks" DYLD_LIBRARY_PATH="$platform/Developer/usr/lib:$tools/lib/swift/macosx" TERMINAL_TEST_HOOKS=1 \
+        "$tools/libexec/swift/pm/swiftpm-testing-helper" --test-bundle-path "$PWD/target/swiftpm/testing/debug/TerminalTests.xctest/Contents/MacOS/TerminalTests" --testing-library swift-testing --no-parallel "$@" > target/exit-trace.log 2>&1
+      local code=$?
+      if grep -q 'Test run with' target/exit-trace.log; then echo "complete (exit $code): $*"; else echo "CUT SHORT (exit $code): $*"; fi
+      grep -A 45 'TRACE CFRunLoopStop(main)' target/exit-trace.log | head -100
+      grep -q 'Test run with' target/exit-trace.log || tail -40 target/exit-trace.log
+    }
+    for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do run --filter SettingsWindowTests; done
+    for attempt in 1 2 3; do run --skip DevTests --skip GlyphRasterWorkerTests --skip GlyphResidency --skip PresentationMetalTests --skip GraphicsRenderedGapTests; done
