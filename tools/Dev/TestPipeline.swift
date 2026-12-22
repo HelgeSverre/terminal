@@ -27,6 +27,18 @@ enum TestPipeline {
     let name: String
     let arguments: [String]
     var environment: [String: String?] = [:]
+    /// The xUnit report a test phase writes, checked by `requireCompleteReport`.
+    var report: String?
+  }
+
+  /// The report is closed only after the last test. A test process that ends
+  /// early can still exit with status 0, which must not pass the gate.
+  static func requireCompleteReport(_ phase: Phase) throws {
+    guard let path = phase.report else { return }
+    let report = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+    guard report.contains("<testcase "), report.contains("</testsuites>") else {
+      throw Failure("test phase \(phase.name) ended before its tests finished: \(path) is incomplete")
+    }
   }
 
   // The GPU recipe probes the exact hosted shared-heap driver fault before
@@ -87,11 +99,13 @@ enum TestPipeline {
         try writeJSON(["phases": timings, "wall_seconds": Double(Clock.now - gateStarted) / 1_000_000_000],
                       to: Repository.path("reports/test-timing/phases.json"))
         guard result.succeeded else { throw Failure("test phase \(entry.name) failed (\(result.status))") }
+        try TestPipeline.requireCompleteReport(entry)
         Console.done(String(format: "%@  %.2f s", entry.name, seconds))
       }
     }
     let reporter = Reporter()
     let phase: @Sendable (Phase) throws -> Void = { entry in
+      if let report = entry.report { try? FileManager.default.removeItem(atPath: report) }
       let started = Clock.now
       let result = try runCommand(entry.arguments, adding: entry.environment, directory: Repository.root)
       try reporter.record(entry, started: started, result: result)
@@ -101,9 +115,10 @@ enum TestPipeline {
     guard ["1", "2"].contains(shards) else { throw Failure("TERMINAL_TEST_SHARDS must be 1 or 2") }
     func tests(_ name: String, _ target: String, _ options: [String], _ report: String) throws -> Phase {
       let runner = shards == "2" ? try PrebuiltTests.runner(products: products, target: target) : nil
-      let options = options + ["--xunit-output", Repository.path("reports/test-timing/" + report + ".xml")]
+      let report = Repository.path("reports/test-timing/" + report + ".xml")
+      let options = options + ["--xunit-output", report]
       return Phase(name: name, arguments: runner?.arguments(options) ?? (["just", "unit-test", "--skip-build"] + options),
-                   environment: runner?.environment ?? [:])
+                   environment: runner?.environment ?? [:], report: report)
     }
     try phase(Phase(name: "syntax", arguments: [dev, "sources", "check"]))
     try phase(Phase(name: "bundle", arguments: [dev, "bundle", "testing", products]))

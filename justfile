@@ -500,6 +500,7 @@ app-exit-trace: _test-build
       local code=$?
       if grep -q 'Test run with' target/exit-trace.log; then echo "complete (exit $code): $*"; else echo "CUT SHORT (exit $code): $*"; fi
       grep -A 45 'TRACE CFRunLoopStop(main)' target/exit-trace.log | head -100
+      grep -E '^(✘|↳)' target/exit-trace.log | grep -v -E 'Library|Platform' | head -20
       grep -q 'Test run with' target/exit-trace.log || tail -40 target/exit-trace.log
     }
     for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do run --filter SettingsWindowTests; done

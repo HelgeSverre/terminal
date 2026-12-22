@@ -51,6 +51,21 @@ import Testing
     #expect(throws: Failure.self) { try TestPipeline.run(lanes: [[], [], []]) { _ in } }
   }
 
+  @Test func aReportCutShortFailsItsPhase() throws {
+    try withTemporaryDirectory("test-report-") { root in
+      let phase = TestPipeline.Phase(name: "app-tests", arguments: [], report: root + "/app.xml")
+      #expect(throws: Failure.self, "missing") { try TestPipeline.requireCompleteReport(phase) }
+      // What a process that exits early leaves behind.
+      let opening = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>\n"
+      try Data(opening.utf8).write(to: URL(fileURLWithPath: phase.report!))
+      #expect(throws: Failure.self, "cut short") { try TestPipeline.requireCompleteReport(phase) }
+      let rest = "<testsuite tests=\"1\">\n<testcase name=\"a()\" />\n</testsuite>\n</testsuites>\n"
+      try Data((opening + rest).utf8).write(to: URL(fileURLWithPath: phase.report!))
+      try TestPipeline.requireCompleteReport(phase)
+      try TestPipeline.requireCompleteReport(TestPipeline.Phase(name: "bundle", arguments: []))
+    }
+  }
+
   @Test func prebuiltRunnerKeepsFiltersRuntimeOverridesAndFailures() throws {
     try withTemporaryDirectory("prebuilt-tests-") { root in
       let helper = root + "/toolchain/usr/libexec/swift/pm/swiftpm-testing-helper"

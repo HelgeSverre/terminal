@@ -62,9 +62,11 @@ let application: [Target] = [
     linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),
   .testTarget(
     name: "DevTests", dependencies: ["dev"], path: "Tests/DevTests"),
+  // Keeps the test process alive when AppKit stops its main run loop.
+  .target(name: "MainRunLoop", path: "Tests/MainRunLoop"),
   .testTarget(
     name: "TerminalTests",
-    dependencies: ["TerminalApp", "TerminalUI", "TerminalHost", "TerminalEngine", "TerminalInterop", "TerminalLauncher"],
+    dependencies: ["MainRunLoop", "TerminalApp", "TerminalUI", "TerminalHost", "TerminalEngine", "TerminalInterop", "TerminalLauncher"],
     path: "Tests/TerminalTests", exclude: ["differential-fixtures.json"],
     swiftSettings: testHooks),
 ]
