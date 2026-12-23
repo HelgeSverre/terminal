@@ -52,6 +52,8 @@ import TerminalUI
     }
     var round: Int
     var panes: [Pane]
+    /// The window identifiers of every window's tabs, in the order shown.
+    var tabs: [[String]]
   }
   struct Result: Codable {
     struct Pane: Codable {
@@ -71,6 +73,7 @@ import TerminalUI
     }
     var round: Int
     var passed: Bool
+    var tabsKept: Bool
     var handoffMilliseconds: Double
     var appBuild: String
     var panes: [Pane]
@@ -123,7 +126,15 @@ import TerminalUI
       return Record.Pane(id: pane.automationID, name: names[pane.automationID] ?? "", pid: pid,
         descendants: pid > 0 ? descendants(of: pid) : [], screen: pane.visibleText,
         columns: grid?.columns ?? 0, rows: grid?.rows ?? 0)
-    })
+    }, tabs: tabs(delegate))
+  }
+  private static func tabs(_ delegate: AppDelegate) -> [[String]] {
+    var groups: [[String]] = []
+    for window in delegate.windows.compactMap(\.window) {
+      let group = (window.tabbedWindows ?? [window]).compactMap { ($0.windowController as? TerminalWindow)?.automationID }
+      if !groups.contains(group) { groups.append(group) }
+    }
+    return groups
   }
 
   static func startIfRequested(_ delegate: AppDelegate, adopted: Bool) {
@@ -147,6 +158,8 @@ import TerminalUI
     split(window, sizes: [(first, 1.7, 1.0)], remaining: scenario.panes.count - 1) {
       // Shells first reach their prompts; then each gets its command.
       for _ in 0..<(scenario.extraTabs ?? 0) { delegate.newTab(nil) }
+      // In the background there is no key window for a new tab to join.
+      TerminalTabNavigation.join(delegate.windows.compactMap(\.window))
       for _ in 0..<(scenario.extraWindows ?? 0) { delegate.newWindow(nil) }
       after(2.5) {
         var names: [String: String] = [:]
@@ -235,11 +248,12 @@ import TerminalUI
             screenBefore: old.screen, screenRestored: now?.screen ?? "", screenAfterProbe: later?.screen ?? ""))
         }
         let expected = scenario.panes.count + (scenario.extraTabs ?? 0) + (scenario.extraWindows ?? 0)
-        let passed = results.count == expected && delegate.windows.count == 1 + expected - scenario.panes.count
+        let tabsKept = Set(restored.tabs) == Set(before.tabs)
+        let passed = tabsKept && results.count == expected && delegate.windows.count == 1 + expected - scenario.panes.count
           && results.allSatisfy {
           $0.sameProcess && $0.descendantsKept && $0.gridKept && $0.animated != false && $0.probed != false
         }
-        save(Result(round: before.round, passed: passed, handoffMilliseconds: handoff["milliseconds"] ?? -1,
+        save(Result(round: before.round, passed: passed, tabsKept: tabsKept, handoffMilliseconds: handoff["milliseconds"] ?? -1,
           appBuild: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "", panes: results),
           "round-\(before.round).json")
         if before.round < scenario.rounds {

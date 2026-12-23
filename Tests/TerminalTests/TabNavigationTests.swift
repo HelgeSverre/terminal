@@ -8,6 +8,21 @@ import Testing
 @Suite @MainActor struct TabNavigationTests {
   typealias Selection = TerminalTabNavigation.Selection
 
+  /// Restored tabs come back in the order they were saved, after an update too.
+  @Test func joinedTabsKeepTheirOrder() {
+    _ = NSApplication.shared
+    let windows = (0..<5).map { _ in
+      let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
+        styleMask: [.titled], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.tabbingIdentifier = "joined"
+      return window
+    }
+    defer { windows.forEach { $0.close() } }
+    TerminalTabNavigation.join(windows)
+    #expect(windows[0].tabbedWindows == windows)
+  }
+
   @Test func selectionIndexMath() {
     for count in 0...12 {
       for number in 1...9 {

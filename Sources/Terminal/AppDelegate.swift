@@ -237,13 +237,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       windows.append(controller)
     }
     let groups = Dictionary(grouping: layout.windows, by: \.tabGroup)
-    for group in groups.values {
+    // In the order they were saved: a dictionary's own order changes from run to run.
+    var restored = Set<UUID>()
+    for id in layout.windows.map(\.tabGroup) where restored.insert(id).inserted {
+      let group = groups[id] ?? []
       let ordered = group.sorted { $0.tabIndex < $1.tabIndex }
       let controllers = ordered.compactMap { saved in windows.first { $0.automationID == saved.id.uuidString } }
-      guard let first = controllers.first?.window else { continue }
-      for controller in controllers.dropFirst() {
-        if let tab = controller.window { first.addTabbedWindow(tab, ordered: .above) }
-      }
+      TerminalTabNavigation.join(controllers.compactMap(\.window))
       for controller in controllers { controller.showWindow(nil) }
       if let selected = ordered.first(where: \.selectedTab),
         let window = windows.first(where: { $0.automationID == selected.id.uuidString })?.window {

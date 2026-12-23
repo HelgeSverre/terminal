@@ -33,6 +33,12 @@ final class TerminalTabNavigation: NSObject {
     super.init()
   }
 
+  /// Makes `windows` the tabs of one window, in the order given. AppKit puts
+  /// a new tab right after the one it is added to, so each joins the last.
+  @MainActor static func join(_ windows: [NSWindow]) {
+    for (previous, tab) in zip(windows, windows.dropFirst()) { previous.addTabbedWindow(tab, ordered: .above) }
+  }
+
   func addMenuItems(to menu: NSMenu) {
     func item(_ title: String, _ action: Selector, _ key: String,
       _ modifiers: NSEvent.ModifierFlags, tag: Int = 0)
