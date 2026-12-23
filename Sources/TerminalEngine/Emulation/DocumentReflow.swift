@@ -417,12 +417,16 @@ final class DocumentReflowTransaction {
           let item = row(index)
           var extent = 0
           for cell in 0..<item.count where item.kind(at: cell) != 0 || item.style(at: cell).background != 0 { extent = cell + 1 }
+          // A row of scaled text more than one row tall keeps its columns,
+          // so what the new width has no room for is dropped, not wrapped.
+          let tall = item.hasTallScaledText
+          if tall { extent = min(extent, geometry.columns) }
           extent = max(extent, primarySelection?.extent(item.id) ?? 0)
           if let anchors = graphicsAnchors[item.id] {
             extent = max(extent, min(source.columns, (anchors.map(\.column).max() ?? 0) + 1))
           }
           if extent > 0 || index <= cursorSource || index <= savedSource || primarySelection?.input.content.byRow[item.id] != nil { lastRelevant = index }
-          if item.softWrapped { extent = source.columns }
+          if item.softWrapped && !tall { extent = source.columns }
           if index == cursorSource { extent = max(extent, min(source.columns, cursorBoundary)) }
           if index == savedSource { extent = max(extent, min(source.columns, savedBoundary)) }
           ends.append(extent)
@@ -442,7 +446,7 @@ final class DocumentReflowTransaction {
           if index == source.history.count { oldScreenStart = plannedCount }
           while cell <= ends[index] {
             let atEnd = cell == ends[index]
-            let kind: UInt8 = atEnd ? 0 : item.kind(at: cell)
+            let kind: UInt8 = atEnd ? 0 : item.reflowKind(at: cell)
             let nominal = !atEnd && (kind == 2 || item.flags(at: cell) & 1 != 0) ? 2 : 1
             let width = min(nominal, geometry.columns)
             let wrapsAtom = !atEnd && kind != 3 && kind != 4 && plannedColumn + width > geometry.columns
@@ -526,13 +530,13 @@ final class DocumentReflowTransaction {
         if !enteredRow {
           primarySelection?.visit(item)
           if item.id == anchor, let current {
-            mappedAnchor = index > 0 && row(index - 1).softWrapped ? (output!.last?.id ?? current.id) : current.id
+            mappedAnchor = index > 0 && continues(index - 1) ? (output!.last?.id ?? current.id) : current.id
           }
           if let current, trackedRows.contains(item.id) { mappedRows[item.id] = current.id }
           enteredRow = true
         }
         let atEnd = sourceColumn >= ends[index]
-        let kind: UInt8 = atEnd ? 0 : item.kind(at: sourceColumn)
+        let kind: UInt8 = atEnd ? 0 : item.reflowKind(at: sourceColumn)
         let flags: UInt8 = atEnd ? 0 : item.flags(at: sourceColumn)
         let nominal = kind == 2 || flags & 1 != 0 ? 2 : 1
         let occupied = kind == 2 ? 2 : 1
@@ -583,8 +587,10 @@ final class DocumentReflowTransaction {
         } else if kind == 0 { current!.erase(at: column, style: item.style(at: sourceColumn)) }
         else {
           current!.copyCell(from: item, at: sourceColumn, to: column)
-          current!.setKind(width == 2 ? 2 : 1, at: column)
-          current!.setFlags(width < nominal ? flags | 1 : flags & ~UInt8(1), at: column)
+          if item.scale(at: sourceColumn) == nil {
+            current!.setKind(width == 2 ? 2 : 1, at: column)
+            current!.setFlags(width < nominal ? flags | 1 : flags & ~UInt8(1), at: column)
+          }
           if width == 2 {
             let continuation = kind == 2 && sourceColumn + 1 < item.count && item.kind(at: sourceColumn + 1) == 3
               ? sourceColumn + 1 : sourceColumn
@@ -636,6 +642,7 @@ final class DocumentReflowTransaction {
           index += 1; work += source.columns + geometry.columns; return nil
         }
         var alternate = source.alternate
+        if widthChanges { working!.repairScaledText(&alternateRows) }
         alternate.rows = alternateRows
         alternate.cursorRow = min(geometry.rows - 1, source.alternate.cursorRow)
         alternate.cursorColumn = min(geometry.columns - 1, source.alternate.cursorColumn)
@@ -666,7 +673,12 @@ final class DocumentReflowTransaction {
           primaryOrigin: primarySelection?.origin, primaryHead: primarySelection?.head,
           alternateOrigin: alternateSelection?.origin, alternateHead: alternateSelection?.head))
     }
-    func continues(_ sourceIndex: Int) -> Bool { sourceIndex < lastRelevant && row(sourceIndex).softWrapped }
+    // Rows of scaled text more than one row tall stay under one another:
+    // they are never joined to the row before or after.
+    func continues(_ sourceIndex: Int) -> Bool {
+      sourceIndex < lastRelevant && row(sourceIndex).softWrapped
+        && !row(sourceIndex).hasTallScaledText && !row(sourceIndex + 1).hasTallScaledText
+    }
     func hasBeforeBoundary(_ sourceIndex: Int, _ column: Int, row: TerminalRow) -> Bool {
       if primarySelection?.hasBeforeBoundary(row.id, column: column) == true { return true }
       if sourceIndex == cursorSource && !source.primary.pendingWrap && column == cursorBoundary { return true }
@@ -723,6 +735,7 @@ final class DocumentReflowTransaction {
       var primary = source.primary
       primary.rows = screenRows
       if widthChanges {
+        working!.repairScaledText(&primary.rows)
         primary.cursorRow = min(geometry.rows - 1, max(0, cursorMap.row - start)); primary.cursorColumn = min(geometry.columns - 1, cursorMap.column)
         primary.pendingWrap = cursorMap.pending
         primary.savedRow = min(geometry.rows - 1, max(0, savedMap.row - start)); primary.savedColumn = min(geometry.columns - 1, savedMap.column)

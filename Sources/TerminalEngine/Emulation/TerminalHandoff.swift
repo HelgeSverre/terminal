@@ -140,6 +140,20 @@ struct TerminalHandoffContent {
     while column < end {
       let cell = row.cell(column)
       switch cell.kind {
+      case _ where cell.scale != nil:
+        // Scaled text is sent once, from its top left cell, and fills its
+        // block again. The cells of its later rows are stepped over.
+        guard let scale = cell.scale, scale.column == 0 || scale.row > 0 else { break }
+        if scale.row > 0 { skipped += 1; break }
+        flush(&skipped)
+        set(cell.style)
+        setLink(cell.link, id: cell.linkID)
+        setProtected(cell.protected)
+        var keys = "s=\(scale.scale):w=\(scale.columns / scale.scale)"
+        if scale.denominator > 0 {
+          keys += ":n=\(scale.numerator):d=\(scale.denominator):v=\(scale.vertical):h=\(scale.horizontal)"
+        }
+        append("\u{1b}]66;\(keys);\(cell.text)\u{1b}\\")
       case 3, 4: break
       case 0 where !wraps:
         // An empty cell stays empty: step over it, or erase it in its color.

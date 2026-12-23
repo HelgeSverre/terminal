@@ -30,6 +30,9 @@ package struct CellSnapshot: Decodable, Equatable {
   /// OSC 8's logical anchor identity; the URI remains `link`.
   package var linkID: String? = nil
   package let flags: Int
+  /// Set on every cell of scaled text (OSC 66). The text is in the first
+  /// cell of each of the block's rows.
+  package var scale: TextScale? = nil
 }
 package struct TerminalColor: Decodable, Equatable {
   /// Top byte: 0 = default, 1 = indexed in low byte, 2 = RGB in low 24 bits.

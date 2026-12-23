@@ -23,6 +23,8 @@ struct GlyphRasterRecipe: Hashable {
   var family: String? = nil
   /// A run of several cells shaped as one, so the font may join it.
   var ligatures = false
+  /// Scaled text (OSC 66): the factor on `pointSize`, in a box sized to match.
+  var magnification: Float = 1
 }
 
 enum GlyphRasterKind { case mask, color }
@@ -92,10 +94,12 @@ final class GlyphRasterWorker: @unchecked Sendable {
     // TerminalFont.core rebuilds the immutable configured face *and* its
     // cascade. The identity remains in the recipe key; reconstructing a bare
     // PostScript face here would drop the Symbols/fallback cascade.
+    let magnification = CGFloat(recipe.magnification)
     let font = TerminalFont.core(
-      size: CGFloat(recipe.pointSize), bold: recipe.bold, italic: recipe.italic, family: recipe.family)
+      size: CGFloat(recipe.pointSize) * magnification, bold: recipe.bold, italic: recipe.italic, family: recipe.family)
     let bitmap = TerminalFont.rasterize(
-      recipe.text, font: font, width: recipe.width, height: recipe.height, ligatures: recipe.ligatures)
+      recipe.text, font: font, width: recipe.width, height: recipe.height, ligatures: recipe.ligatures,
+      topInset: 2 * magnification)
     // CoreText's resolved runs are authoritative. Preserve RGBA whenever the
     // result is not plainly white coverage; uncertain data stays color.
     var mask = true

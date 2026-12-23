@@ -951,6 +951,64 @@ package final class TerminalEmulator {
       autoWrap: autoWrap, insertMode: insertMode, attributes: attributes) else { return }
     apply(effect)
   }
+  /// OSC 66 text as one block of `scale.columns` by `scale.scale` cells with
+  /// its top left at the cursor, which then moves right past it. A block
+  /// that does not fit the line goes to the next one, or back to fit when
+  /// lines do not wrap; the screen scrolls to make room for its rows. A
+  /// block the screen cannot hold is dropped.
+  func putScaled(_ text: String, scale: TextScale) {
+    resetClusterBoundary()
+    forgetLastPrinted()
+    let width = scale.columns, height = scale.scale
+    func bounds() -> (left: Int, right: Int) {
+      let margins = horizontalMargins
+      return screen.cursorColumn <= margins.right ? margins : (0, columns - 1)
+    }
+    guard width <= bounds().right - bounds().left + 1, height <= rowCount else { return }
+    /// Whether the cursor reached another line, or the screen scrolled.
+    func nextLine() -> Bool {
+      let before = screen
+      carriageReturn(); index(reverse: false)
+      let after = screen
+      return after.cursorRow != before.cursorRow || after.rows[after.cursorRow].id != before.rows[before.cursorRow].id
+    }
+    var s = screen
+    if s.pendingWrap || s.cursorColumn + width > bounds().right + 1 {
+      if autoWrap { _ = nextLine() }
+      else { s.cursorColumn = min(s.cursorColumn, bounds().right + 1 - width); s.pendingWrap = false; screen = s }
+    }
+    // The cursor moves past rows of other scaled text after their first.
+    for _ in 0..<(rowCount + columns) {
+      s = screen
+      guard let past = document.columnPastScaledText(
+        in: s, row: s.cursorRow, columns: s.cursorColumn..<(s.cursorColumn + width)) else { break }
+      if past + width <= bounds().right + 1 { s.cursorColumn = past; screen = s }
+      else if !nextLine() { break }
+    }
+    s = screen
+    let inRegion = (s.topMargin...s.bottomMargin).contains(s.cursorRow)
+    let missing = s.cursorRow + height - 1 - (inRegion ? s.bottomMargin : rowCount - 1)
+    if missing > 0 {
+      let margins = horizontalMargins
+      guard inRegion, height <= s.bottomMargin - s.topMargin + 1,
+            (margins.left...margins.right).contains(s.cursorColumn) else { return }
+      let row = s.cursorRow, column = s.cursorColumn
+      s.cursorRow = s.bottomMargin; screen = s
+      for _ in 0..<missing { index(reverse: false) }
+      s = screen; s.cursorRow = row - missing; s.cursorColumn = column
+    }
+    let margins = horizontalMargins
+    if insertMode, height == 1, (margins.left...margins.right).contains(s.cursorColumn) {
+      document.shift(&s, row: s.cursorRow, column: s.cursorColumn, right: margins.right, count: width,
+                     inserting: true, eraseStyle: eraseStyle())
+    }
+    document.placeScaledText(text, scale: scale, in: &s, row: s.cursorRow, column: s.cursorColumn, attributes: attributes)
+    let end = s.cursorColumn + width
+    let right = s.cursorColumn <= margins.right ? margins.right : columns - 1
+    s.cursorColumn = min(right, end); s.pendingWrap = end > right && autoWrap
+    screen = s
+    changed()
+  }
   func put(_ scalar: Unicode.Scalar) {
     guard let effect = document.print(
       scalar, usingAlternate: usingAlternate,

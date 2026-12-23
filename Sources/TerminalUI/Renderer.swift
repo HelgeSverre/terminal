@@ -737,6 +737,81 @@ public final class TerminalRendering: @unchecked Sendable {
                   Float(x), Float(y), Float(request.cellWidth), Float(request.cellHeight)),
                 uv: .zero, color: bg))
           }
+          if let scale = cell.scale {
+            // Scaled text (OSC 66). Each row of a block has the text in its
+            // first cell and draws its own slice of the one enlarged glyph,
+            // so a block partly scrolled away still shows the rest.
+            let visible = !cell.style.conceal && (!cell.style.blink || request.textVisible)
+            if scale.column == 0, visible, !cell.text.isEmpty {
+              var cells = 1
+              while cells < scale.columns, c + cells < row.cells.count,
+                    row.cells[c + cells].scale == scale.at(column: cells, row: scale.row) { cells += 1 }
+              let blockWidth = request.cellWidth * scale.columns
+              let blockHeight = request.cellHeight * scale.scale
+              // Smaller text has a smaller box, placed inside the block.
+              let width = max(1, Int((Float(blockWidth) * scale.fraction).rounded()))
+              let height = max(1, Int((Float(blockHeight) * scale.fraction).rounded()))
+              let left = scale.horizontal == 1 ? blockWidth - width
+                : scale.horizontal == 2 ? (blockWidth - width) / 2 : 0
+              let top = scale.vertical == 1 ? blockHeight - height
+                : scale.vertical == 2 ? (blockHeight - height) / 2 : 0
+              // The part of that box inside this row's cells, in block pixels.
+              let rowTop = scale.row * request.cellHeight
+              let x0 = max(left, 0), x1 = min(left + width, cells * request.cellWidth)
+              let y0 = max(top, rowTop), y1 = min(top + height, rowTop + request.cellHeight)
+              if x0 < x1, y0 < y1 {
+                switch glyph(
+                  text: cell.text, width: width, height: height,
+                  magnification: Float(scale.scale) * scale.fraction, bold: cell.style.bold,
+                  italic: cell.style.italic, pointSize: pointSize,
+                  fontIdentity: cell.style.bold
+                    ? (cell.style.italic ? boldItalicFontIdentity : boldFontIdentity)
+                    : (cell.style.italic ? italicFontIdentity : fontIdentity),
+                  request: request)
+                {
+                case .resident(let glyph):
+                  let u = glyph.uv.z / Float(width), v = glyph.uv.w / Float(height)
+                  appendGlyph(
+                    Quad(
+                      rect: SIMD4(Float(x + x0), Float(y - rowTop + y0), Float(x1 - x0), Float(y1 - y0)),
+                      uv: SIMD4(
+                        glyph.uv.x + Float(x0 - left) * u, glyph.uv.y + Float(y0 - top) * v,
+                        Float(x1 - x0) * u, Float(y1 - y0) * v),
+                      color: glyph.kind == .color ? SIMD4(1, 1, 1, 1) : fg), glyph)
+                case .inFlight:
+                  rowComplete = false
+                  RendererMetrics.recordInFlightGlyph()
+                case .unavailable:
+                  rowComplete = false
+                  let span = request.cellWidth * cells
+                  if scale.row == 0 { rect(x, y, span, 1, fg) }
+                  if scale.row == scale.scale - 1 { rect(x, y + request.cellHeight - 1, span, 1, fg) }
+                  rect(x, y, 1, request.cellHeight, fg)
+                  rect(x + span - 1, y, 1, request.cellHeight, fg)
+                  RendererMetrics.recordSubstituteGlyphFallback()
+                }
+              }
+            }
+            // Lines belong to the block: under its last row, over its first,
+            // and through its middle.
+            if visible, cell.style.underline > 0, scale.row == scale.scale - 1 {
+              let color = colors.underline(matching: fg)
+              UnderlineGeometry.forEach(kind: cell.style.underline,
+                x: c * request.cellWidth, width: request.cellWidth,
+                height: request.cellHeight, scale: request.backingScale) { shape in
+                decoration(x + shape.x, y + shape.y, shape.width, shape.height, color)
+              }
+            }
+            if visible, cell.style.strike || cell.style.overline {
+              let stroke = UnderlineGeometry.stroke(height: request.cellHeight, scale: request.backingScale)
+              if cell.style.strike, scale.row == scale.scale / 2 {
+                let offset = scale.scale % 2 == 1 ? (request.cellHeight - stroke) / 2 : 0
+                decoration(x, y + offset, request.cellWidth, stroke, fg)
+              }
+              if cell.style.overline, scale.row == 0 { decoration(x, y, request.cellWidth, stroke, fg) }
+            }
+            continue
+          }
           // A Kitty image placeholder shows its image, never a glyph of its own.
           let scalars = cell.text.unicodeScalars
           if let firstScalar = scalars.first, !cell.style.conceal && (!cell.style.blink || request.textVisible)
@@ -895,16 +970,27 @@ public final class TerminalRendering: @unchecked Sendable {
     buildingOverlay = true
     scratchOverlayQuads.removeAll(keepingCapacity: true)
     if snap.cursor.visible && snap.following_tail && request.cursorVisible {
-      let x = request.inset + snap.cursor.col * request.cellWidth
-      let y = request.inset + snap.cursor.row * request.cellHeight
+      // On scaled text the cursor covers the whole block, as far as it shows.
+      var column = snap.cursor.col, row = snap.cursor.row, columns = 1, rows = 1
+      if snap.rows.indices.contains(row), snap.rows[row].cells.indices.contains(column),
+        let scale = snap.rows[row].cells[column].scale {
+        let top = max(0, row - scale.row)
+        rows = min(snap.rows.count, row - scale.row + scale.scale) - top
+        columns = min(snap.cols - (column - scale.column), scale.columns)
+        column -= scale.column
+        row = top
+      }
+      let x = request.inset + column * request.cellWidth
+      let y = request.inset + row * request.cellHeight
+      let width = columns * request.cellWidth, height = rows * request.cellHeight
       let tint =
         request.focused
         ? TerminalTheme.linear(snap.cursor_color ?? request.colors.cursor, alpha: 0.65)
         : TerminalTheme.linear(chrome.muted, alpha: 0.25)
       switch request.cursorShape ?? snap.cursor.shape {
-      case 3, 4: rect(x, y + request.cellHeight - 2, request.cellWidth, 2, tint)
-      case 5, 6: rect(x, y, 2, request.cellHeight, tint)
-      default: rect(x, y, request.cellWidth, request.cellHeight, tint)
+      case 3, 4: rect(x, y + height - 2, width, 2, tint)
+      case 5, 6: rect(x, y, 2, height, tint)
+      default: rect(x, y, width, height, tint)
       }
     }
     if let preedit = request.preedit {

@@ -14,6 +14,8 @@ struct TerminalCell: Equatable {
   var text = ""; var kind: UInt8 = 0; var style = TerminalStyle(); var link: String?
   var linkID: String? = nil
   var flags: UInt8 = 0; var protected = false
+  /// Set on every cell of scaled text (OSC 66); see `TextScale`.
+  var scale: TextScale? = nil
   static func erased(_ style: TerminalStyle = TerminalStyle()) -> TerminalCell {
     TerminalCell(text: "", kind: 0, style: style.erased())
   }
@@ -23,7 +25,8 @@ struct TerminalCell: Equatable {
 // either the single Unicode scalar here, or an exceptional payload in the row
 // dictionary below. The style is an index into the owning row's style table;
 // zero is the default style, so plain rows carry no table at all.
-// `hasScalar` distinguishes a real U+0000 from empty.
+// `hasScalar` distinguishes a real U+0000 from empty. A cell of scaled text
+// has no scalar: its text is a payload, and `scalar` holds its `TextScale`.
 private struct TerminalRowSlot: Equatable {
   var scalar: UInt32 = 0
   var style: UInt16 = 0
@@ -55,6 +58,7 @@ private struct TerminalRowSlot: Equatable {
     set { tag = newValue ? tag | Self.scalarBit : tag & ~Self.scalarBit }
   }
   var protected: Bool { tag & Self.protectedBit != 0 }
+  var scale: TextScale? { hasScalar ? nil : TextScale(raw: scalar) }
 
   // Bulk writes treat a slot as one 64-bit word whose low half is the scalar.
   // A field-by-field loop stores one cell per iteration; the word form lets
@@ -680,7 +684,7 @@ struct TerminalRow: Equatable {
           text = ""
         }
         cells.append(CellSnapshot(text: text, kind: kind, style: style,
-                                  link: link, linkID: linkID, flags: Int(slot.flags)))
+                                  link: link, linkID: linkID, flags: Int(slot.flags), scale: slot.scale))
       }
       return cells
     }
@@ -706,7 +710,8 @@ struct TerminalRow: Equatable {
     else if slot.hasScalar, let scalar = Unicode.Scalar(slot.scalar) { text = String(scalar) }
     else { text = "" }
     return TerminalCell(text: text, kind: slot.kind, style: style,
-                        link: payload?.link, linkID: payload?.linkID, flags: slot.flags, protected: slot.protected)
+                        link: payload?.link, linkID: payload?.linkID, flags: slot.flags, protected: slot.protected,
+                        scale: slot.scale)
   }
   private mutating func ensureUniqueForCellEdit() {
     if !isKnownUniquelyReferenced(&storage) {
@@ -724,7 +729,10 @@ struct TerminalRow: Equatable {
                                kind: cell.kind, flags: cell.flags, protected: cell.protected)
     var payload = TerminalRowPayload(text: nil, link: cell.link, linkID: cell.linkID)
     let scalars = cell.text.unicodeScalars
-    if scalars.count == 1, let scalar = scalars.first {
+    if let scale = cell.scale {
+      slot.scalar = scale.raw
+      if !cell.text.isEmpty { payload.text = cell.text }
+    } else if scalars.count == 1, let scalar = scalars.first {
       slot.scalar = scalar.value
       slot.hasScalar = true
     } else if !cell.text.isEmpty {
@@ -795,12 +803,13 @@ struct TerminalRow: Equatable {
     storage.setSlot(slot, payload: source.storage.payload(at: sourceIndex), at: index)
   }
   // Width-one stored cells can move together without Unicode reclassification
-  // or changing any style/link/protection metadata. Wide and clipped atoms
-  // deliberately stop the run and remain with the reflow atom owner.
+  // or changing any style/link/protection metadata, and so can the cells of
+  // scaled text. Wide and clipped atoms deliberately stop the run and remain
+  // with the reflow atom owner.
   func unchangedReflowRun(from start: Int, until limit: Int) -> Range<Int> {
     let slots = storage.slots
     var end = start
-    while end < min(limit, slots.count), slots[end].kind == 1, slots[end].flags & 1 == 0 { end += 1 }
+    while end < min(limit, slots.count), slots[end].scale != nil || slots[end].kind == 1 && slots[end].flags & 1 == 0 { end += 1 }
     return start..<end
   }
   mutating func copyCells(from source: TerminalRow, range: Range<Int>, to destination: Int) {
@@ -838,6 +847,33 @@ struct TerminalRow: Equatable {
   func style(at index: Int) -> TerminalStyle { storage.style(storage.slots[index].style) }
   func isProtected(at index: Int) -> Bool { storage.slots[index].protected }
   func isISOProtected(at index: Int) -> Bool { storage.slots[index].flags & 8 != 0 }
+  func scale(at index: Int) -> TextScale? { storage.slots[index].scale }
+  /// Reflow moves the cells of scaled text one by one, as they are.
+  func reflowKind(at index: Int) -> UInt8 { storage.slots[index].scale == nil ? storage.slots[index].kind : 1 }
+  /// The first column in `range` holding scaled text. Each row of scaled
+  /// text keeps the text in a payload, so a row without payloads has none.
+  func firstScaledColumn(in range: Range<Int>) -> Int? {
+    guard !storage.payloads.isEmpty else { return nil }
+    return storage.slots.withUnsafeBufferPointer { slots in
+      (max(0, range.lowerBound)..<min(slots.count, range.upperBound)).first { slots[$0].scale != nil }
+    }
+  }
+  /// Whether any scaled text here spans more than this row.
+  var hasTallScaledText: Bool {
+    guard !storage.payloads.isEmpty else { return false }
+    return storage.slots.contains { ($0.scale?.scale ?? 1) > 1 }
+  }
+  /// The cells of scaled text around `column` that belong together in this
+  /// row: neighbours of one block, each in its place.
+  func scaledRun(at column: Int) -> Range<Int>? {
+    guard let scale = scale(at: column) else { return nil }
+    var lower = column, upper = column + 1
+    while lower > 0, scale.column - (column - lower) > 0,
+          self.scale(at: lower - 1) == scale.at(column: scale.column - (column - lower) - 1, row: scale.row) { lower -= 1 }
+    while upper < count, scale.column + (upper - column) < scale.columns,
+          self.scale(at: upper) == scale.at(column: scale.column + (upper - column), row: scale.row) { upper += 1 }
+    return lower..<upper
+  }
   func scalarCount(at index: Int) -> Int {
     let slot = storage.slots[index]
     if slot.hasPayload, let text = storage.payloads.text(at: index) { return text.unicodeScalars.count }
@@ -911,8 +947,8 @@ struct TerminalRow: Equatable {
   private mutating func clearPairHalves(outside range: Range<Int>, eraseStyle: TerminalStyle) {
     let lower = range.lowerBound, upper = range.upperBound
     let (clearsLeft, clearsRight) = storage.slots.withUnsafeBufferPointer { slots in
-      let left = lower > 0 && slots[lower].kind == 3 && slots[lower - 1].kind == 2
-      let right = upper < slots.count && slots[upper - 1].kind == 2 && slots[upper].kind == 3
+      let left = lower > 0 && slots[lower].kind == 3 && slots[lower - 1].kind == 2 && slots[lower].scale == nil
+      let right = upper < slots.count && slots[upper - 1].kind == 2 && slots[upper].kind == 3 && slots[upper].scale == nil
       return (left, right)
     }
     if clearsLeft { erase(at: lower - 1, style: eraseStyle) }

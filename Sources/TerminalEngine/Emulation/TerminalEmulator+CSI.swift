@@ -466,6 +466,7 @@ extension TerminalEmulator {
       }
       document.scrollRectangle(&s, top: top, bottom: bottom, left: margins.left, right: margins.right, count: amount, up: up, eraseStyle: eraseStyle()); return
     }
+    document.eraseScaledTextCut(in: &s, top: top, bottom: bottom, count: amount, up: up)
     for _ in 0..<amount {
       let removed: TerminalRow
       if up { removed = s.rows.remove(at: top); s.rows.insert(document.eraseRow(eraseStyle()), at: bottom) }

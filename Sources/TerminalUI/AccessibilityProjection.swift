@@ -82,7 +82,7 @@ package struct AccessibilityProjection {
           clipped = true
           break
         }
-        let width = cell.kind == .lead2 ? 2 : 1
+        let width = cell.scale?.columns ?? (cell.kind == .lead2 ? 2 : 1)
         mapping.append(
           Span(
             range: NSRange(location: count, length: size), row: row, column: column,

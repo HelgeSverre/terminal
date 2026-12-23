@@ -304,7 +304,9 @@ final class TerminalSelection {
     func normalized(_ hit: TerminalSelectionHit, index: Int, upper: Bool) -> TerminalSelectionHit {
       let row = document.selectionRow(at: index, screen: screen)
       var column = hit.boundary
-      if column < row.count && row.kind(at: column) == 3 { column += upper ? 1 : -1 }
+      if column < row.count, let run = row.scaledRun(at: column) {
+        if column > run.lowerBound { column = upper ? run.upperBound : run.lowerBound }
+      } else if column < row.count && row.kind(at: column) == 3 { column += upper ? 1 : -1 }
       return TerminalSelectionHit(presentation: hit.presentation, row: hit.row, boundary: column, affinity: hit.affinity)
     }
     generation &+= 1
@@ -393,8 +395,12 @@ final class TerminalSelection {
         var lower = selected.mode == .rectangular || index == work.first ? work.lowerColumn : 0
         var upper = selected.mode == .rectangular || index == work.last ? work.upperColumn : document.columns
         lower = min(document.columns, max(0, lower)); upper = min(document.columns, max(lower, upper))
-        if lower < row.count && row.kind(at: lower) == 3 { lower -= 1 }
-        if upper > 0 && upper < row.count && row.kind(at: upper) == 3 { upper += 1 }
+        // A selection takes scaled text whole, like a wide character.
+        if lower < row.count, let run = row.scaledRun(at: lower) { lower = run.lowerBound }
+        else if lower < row.count && row.kind(at: lower) == 3 { lower -= 1 }
+        if upper > 0, upper < row.count, let run = row.scaledRun(at: upper) {
+          if upper > run.lowerBound { upper = run.upperBound }
+        } else if upper > 0 && upper < row.count && row.kind(at: upper) == 3 { upper += 1 }
         let alreadySelected = work.previous.map { previous in
           guard let indices = previous.content.byRow[row.id] else { return false }
           return previous.content.spans[indices].contains { $0.columns.lowerBound <= lower && $0.columns.upperBound >= upper }

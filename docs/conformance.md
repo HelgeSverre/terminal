@@ -129,8 +129,9 @@ hyphen and Khmer cases ([#25](https://github.com/HelgeSverre/terminal/issues/25)
 With those, every category scores 100. The run now takes about 17 s because
 ucs-detect's tofu test, which asks about all 18,921 Unicode 18 code points,
 runs only in a terminal that answers glyph coverage queries
-([#33](https://github.com/HelgeSverre/terminal/issues/33)). Of the capabilities
-ucs-detect probes for, only scaled text (OSC 66 `s=`) is missing
+([#33](https://github.com/HelgeSverre/terminal/issues/33)). Scaled text
+(OSC 66 `s=`), the one capability ucs-detect probed for and did not find in
+those runs, was added afterwards
 ([#32](https://github.com/HelgeSverre/terminal/issues/32)). The summaries are in
 [reports/unicode-comparison-2026-12-16](../reports/unicode-comparison-2026-12-16/README.md)
 and [reports/unicode-comparison-2026-12-17](../reports/unicode-comparison-2026-12-17/README.md).

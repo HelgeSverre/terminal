@@ -98,8 +98,10 @@ package enum TerminalFont {
     package let glyphIDs: [CGGlyph]
     package let clipped: Bool
   }
+  /// `topInset` is the space above the ascent: two pixels in a cell, more
+  /// in the larger box of scaled text.
   package static func rasterize(_ text: String, font: CTFont, width: Int, height: Int,
-                                ligatures: Bool = false) -> Bitmap {
+                                ligatures: Bool = false, topInset: CGFloat = 2) -> Bitmap {
     var selected = font
     var icon = false
     if text.unicodeScalars.count == 1, let scalar = text.unicodeScalars.first,
@@ -128,7 +130,7 @@ package enum TerminalFont {
     let position = icon && !bounds.isEmpty
       ? CGPoint(x: (CGFloat(width) - bounds.width) / 2 - bounds.minX,
                 y: (CGFloat(height) - bounds.height) / 2 - bounds.minY)
-      : CGPoint(x: 0, y: CGFloat(height) - CTFontGetAscent(font) - 2)
+      : CGPoint(x: 0, y: CGFloat(height) - CTFontGetAscent(font) - topInset)
     var missing = false
     var fonts: [String] = []
     var glyphIDs: [CGGlyph] = []

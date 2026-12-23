@@ -283,6 +283,41 @@ import TerminalInterop
     }
   }
 
+  /// Scaled text (OSC 66) is one enlarged glyph, drawn a row of its block at
+  /// a time: together the slices are the letter at twice the size.
+  @Test static func scaledTextIsDrawnAcrossItsRows() async throws {
+    try #require(MTLCreateSystemDefaultDevice() != nil, "the local Metal gate requires a real GPU")
+    let rendering = try TerminalRendering()
+    let core = try #require(helge_terminal_create(4, 2))
+    defer { helge_terminal_destroy(core) }
+    SnapshotBridgeTests.feed(core, "\u{1b}]11;#000000\u{7}\u{1b}[38;2;255;255;255m\u{1b}]66;s=2;A\u{7}")
+    let snapshot = try #require(SnapshotBridge.read(core, scroll: 0, now: 0).snapshot)
+    let cellWidth = 12, cellHeight = 20, width = cellWidth * 4, height = cellHeight * 2
+    let request = RenderRequest(snapshot: snapshot, width: width, height: height, inset: 0,
+      cellWidth: cellWidth, cellHeight: cellHeight, fontSize: 14, focused: true, linkUnderline: [],
+      cursorVisible: false)
+    // The glyph is rasterized off the render queue: draw until it is there.
+    var result: [UInt8] = []
+    for _ in 0..<400 {
+      result = try #require(await render(request, using: rendering))
+      if stride(from: 2, to: result.count, by: 4).contains(where: { result[$0] > 200 }) { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let letter = TerminalFont.rasterize("A", font: TerminalFont.core(size: 28), width: cellWidth * 2,
+      height: height, topInset: 4)
+    var inked = [0, 0]
+    for y in 0..<height {
+      for x in 0..<width {
+        let coverage = x < cellWidth * 2 ? letter.pixels[(y * cellWidth * 2 + x) * 4 + 3] : 0
+        let drawn = result[(y * width + x) * 4 + 2]
+        if coverage > 240 { inked[y / cellHeight] += 1 }
+        if coverage > 240 { #expect(drawn > 200, "ink missing at \(x),\(y)") }
+        if coverage < 8 { #expect(drawn < 64, "stray ink at \(x),\(y)") }
+      }
+    }
+    #expect(inked[0] > 10 && inked[1] > 10, "the letter spans both rows: \(inked)")
+  }
+
   @Test static func metalFractionalViewportClipsGuardRowAndBlinkHidesInk() async throws {
     try #require(MTLCreateSystemDefaultDevice() != nil, "the local Metal gate requires a real GPU")
     let rendering = try TerminalRendering()

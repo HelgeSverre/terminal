@@ -320,28 +320,44 @@ extension TerminalEmulator {
     }
   }
 
-  /// Kitty's text sizing protocol, OSC 66, for width only: `w=` gives the
-  /// number of cells the text occupies (1–7), whatever its Unicode width.
-  /// Scale `s` is taken as 1, as the protocol asks of a terminal without
-  /// it, so its detection probe sees width without scale. Fractional sizes
-  /// (`n`, `d`, `v`, `h`) leave the cells unchanged and are drawn at the
-  /// normal size.
+  /// Kitty's text sizing protocol, OSC 66. `w=` gives the number of cells
+  /// the text occupies (1–7), whatever its Unicode width; without it each
+  /// character takes its own. `s=` (1–7) draws the text that many times
+  /// larger, in a block of `s·w` by `s` cells. `n=`/`d=` draw it at a
+  /// fraction of that size inside the same cells, placed by `v=` and `h=`.
+  /// Drawing part of a block (`x`, `y`, `c`, `r`) is not implemented: those
+  /// keys are ignored, as its detection probe expects.
   func applyTextSizing(_ value: String) {
     let parts = value.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false)
     guard parts.count == 2, parts[1].utf8.count <= 4096 else { return }
-    var width = 0
+    var width = 0, scale = 1, numerator = 0, denominator = 0, vertical = 0, horizontal = 0
     for field in parts[0].split(separator: ":") {
       guard let equals = field.firstIndex(of: "=") else { continue }
       let key = field[..<equals], number = Int(field[field.index(after: equals)...])
       switch key {
-      case "s": guard let number, (1...7).contains(number) else { return }
+      case "s": guard let number, (1...7).contains(number) else { return }; scale = number
       case "w": guard let number, (0...7).contains(number) else { return }; width = number
+      case "n": guard let number, (0...15).contains(number) else { return }; numerator = number
+      case "d": guard let number, (0...15).contains(number) else { return }; denominator = number
+      case "v": guard let number, (0...2).contains(number) else { return }; vertical = number
+      case "h": guard let number, (0...2).contains(number) else { return }; horizontal = number
       default: break
       }
     }
     // Escape-code-safe text: controls are dropped.
     let text = String(String.UnicodeScalarView(parts[1].unicodeScalars.filter { $0.properties.generalCategory != .control }))
     guard !text.isEmpty else { return }
+    if scale > 1 || (numerator > 0 && denominator > numerator) {
+      func block(_ cells: Int) -> TextScale {
+        TextScale(scale: scale, width: cells, numerator: numerator, denominator: denominator,
+                  vertical: vertical, horizontal: horizontal)
+      }
+      if width > 0 { putScaled(text, scale: block(width)); return }
+      for cluster in TerminalText.clusters(in: text) {
+        putScaled(cluster, scale: block(min(7, max(1, TerminalText.cellWidth(of: cluster)))))
+      }
+      return
+    }
     if width == 0 {
       for scalar in text.unicodeScalars { put(scalar) }
       return

@@ -20,10 +20,21 @@ extension TerminalRendering {
     text: String, cells: Int, bold: Bool, italic: Bool, pointSize: Int,
     fontIdentity: String, ligatures: Bool = false, request: RenderRequest
   ) -> GlyphLookup {
-    let recipe = GlyphRasterRecipe(text: text, width: request.cellWidth * cells,
-      height: request.cellHeight, pointSize: pointSize, bold: bold, italic: italic,
+    glyph(text: text, width: request.cellWidth * cells, height: request.cellHeight, magnification: 1,
+      bold: bold, italic: italic, pointSize: pointSize, fontIdentity: fontIdentity, ligatures: ligatures,
+      request: request)
+  }
+
+  /// A glyph in a box of its own size: scaled text draws `magnification`
+  /// times larger than the cell's text.
+  func glyph(
+    text: String, width: Int, height: Int, magnification: Float, bold: Bool, italic: Bool, pointSize: Int,
+    fontIdentity: String, ligatures: Bool = false, request: RenderRequest
+  ) -> GlyphLookup {
+    let recipe = GlyphRasterRecipe(text: text, width: width,
+      height: height, pointSize: pointSize, bold: bold, italic: italic,
       fontIdentity: fontIdentity, backingScale: 1, family: request.fontFamily,
-      ligatures: ligatures)
+      ligatures: ligatures, magnification: magnification)
     if let resident = glyphResidency.resolve(recipe) {
       return .resident(resident)
     }
