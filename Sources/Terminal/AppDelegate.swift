@@ -178,7 +178,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       #endif
     }
     if !launchesInBackground { NSApp.activate(ignoringOtherApps: true) }
-    if let columns = TerminalPreferences.launchInteger("--columns", within: 10...4096),
+    // A relaunch passes the same arguments on; the windows it takes over keep their size.
+    if !adopted, let columns = TerminalPreferences.launchInteger("--columns", within: 10...4096),
       let rows = TerminalPreferences.launchInteger("--rows", within: 4...4096),
       let window = windows.first, let pane = window.panes.first
     {
