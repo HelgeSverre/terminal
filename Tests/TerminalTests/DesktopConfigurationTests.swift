@@ -156,7 +156,9 @@ import TerminalUI
     var expected = standard
     expected[#selector(TerminalWindow.togglePaneZoom(_:))] = "\(NSEvent.ModifierFlags([.command, .option]).rawValue):u"
     #expect(chords(remapped) == expected)
+    #expect(!menuItems(remapped).contains { $0.title == "New Window with Profile" })
     remapped.profiles = [.init(id: "p", name: "Profile", executable: "/bin/sh", arguments: [], directory: "", environment: [:])]
+    #expect(menuItems(remapped).contains { $0.title == "New Window with Profile" })
     #expect(menuItems(remapped).contains { $0.title == "Profile" && $0.representedObject as? String == "p" })
   }
 

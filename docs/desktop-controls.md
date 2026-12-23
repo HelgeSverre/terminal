@@ -49,9 +49,9 @@ An example with a non-login Bash profile:
 }
 ```
 
-The Shell menu opens any saved profile in a new window. `defaultProfile` selects
-the profile for ordinary new windows, tabs and split panes; omit it to use the
-login shell. Profiles use an absolute executable and an argument array. The app
+The Shell menu opens any saved profile in a new window; the item is hidden
+while there are none. `defaultProfile` selects the profile for ordinary new
+windows, tabs and split panes; omit it to use the login shell. Profiles use an absolute executable and an argument array. The app
 does not interpret shell syntax in arguments. To run a shell command deliberately,
 choose a shell executable and its `-c` arguments. Empty `directory` uses the
 normal starting-directory policy. A split inherits the directory the current

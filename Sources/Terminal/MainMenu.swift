@@ -54,15 +54,17 @@ enum MainMenu {
     for action in [TerminalShortcut.Action.focusLeft, .focusDown, .focusUp, .focusRight, .zoomPane, .movePaneToWindow] {
       remappable(shell, action)
     }
-    let profiles = NSMenuItem(title: "New Window with Profile", action: nil, keyEquivalent: "")
-    profiles.submenu = NSMenu()
-    for profile in configuration.profiles {
-      let entry = NSMenuItem(title: profile.name, action: #selector(AppDelegate.launchProfile(_:)), keyEquivalent: "")
-      entry.target = delegate
-      entry.representedObject = profile.id
-      profiles.submenu?.addItem(entry)
+    if !configuration.profiles.isEmpty {
+      let profiles = NSMenuItem(title: "New Window with Profile", action: nil, keyEquivalent: "")
+      profiles.submenu = NSMenu()
+      for profile in configuration.profiles {
+        let entry = NSMenuItem(title: profile.name, action: #selector(AppDelegate.launchProfile(_:)), keyEquivalent: "")
+        entry.target = delegate
+        entry.representedObject = profile.id
+        profiles.submenu?.addItem(entry)
+      }
+      shell.addItem(profiles)
     }
-    shell.addItem(profiles)
 
     let edit = NSMenuItem()
     edit.submenu = TerminalEditMenu.make()
