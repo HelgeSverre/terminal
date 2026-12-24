@@ -101,9 +101,13 @@ struct TerminalDocument {
     var runWidths: [UInt8] = []
     /// Whether text is laid out by code point width (mode 2027 reset).
     var legacy = false
+    /// The top left cell of the scaled text (OSC 66) just drawn. A combining
+    /// character that follows at once is added to it.
+    var scaledText: (row: Int, column: Int)?
 
     mutating func reset() {
       segmenter = TerminalText.Segmenter(legacy ? .codePoints : .cells)
+      scaledText = nil
       openCluster = nil
       retainedScalars = 0
       capped = false
@@ -1105,6 +1109,11 @@ struct TerminalDocument {
       }
       if !startsCluster { return }
     }
+    if measuredWidth == 0, let block = state.scaledText {
+      Self.appendToScaledText(scalar, in: &screen.rows, row: block.row, column: block.column)
+      return
+    }
+    state.scaledText = nil
     let width = min(2, max(1, measuredWidth))
     state.capped = false
     // A pending wrap lands at the left edge. A width <= 2 then fits, except
@@ -1460,6 +1469,17 @@ struct TerminalDocument {
     }
   }
 
+  /// Adds a combining character to the text of the block whose top left
+  /// cell is at `row`, `column`, in each row of it. The block keeps its size.
+  private static func appendToScaledText(_ scalar: Unicode.Scalar, in rows: inout [TerminalRow], row: Int, column: Int) {
+    guard rows.indices.contains(row), column < rows[row].count, let scale = rows[row].scale(at: column),
+          scale.column == 0, scale.row == 0, rows[row].scalarCount(at: column) < 4096 else { return }
+    for line in row..<min(rows.count, row + scale.scale) where rows[line].scale(at: column) == scale.at(column: 0, row: line - row) {
+      rows[line].appendScalar(scalar, at: column)
+      rows[line].revision &+= 1
+    }
+  }
+
   /// Before the rows `top...bottom` of `left...right` scroll by `count`:
   /// erases the taller scaled text the scroll would cut in two, and that
   /// which loses rows at an edge other than the screen's. Text leaving at
@@ -1532,5 +1552,6 @@ struct TerminalDocument {
       Self.repairWidePairsInPlace(&screen.rows[row + line], around: column..<end, eraseStyle: attributes.style.erased())
       screen.rows[row + line].revision &+= 1
     }
+    printState.scaledText = (row, column)
   }
 }

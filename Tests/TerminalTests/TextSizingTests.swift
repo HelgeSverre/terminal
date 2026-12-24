@@ -155,8 +155,13 @@ import Testing
       == [".b+.........", ".b+.........", "............"])
     #expect(try picture(terminal(sized("s=3", "a") + "\u{1b}[2;2H" + sized("s=2", "b"))).prefix(3)
       == ["a++.........", "a++b+.......", "a++b+......."])
-    // A combining character after a block is not added to it.
-    #expect(try cells(terminal(sized("s=2", "e") + "\u{301}"))[0][0].text == "e")
+    // A combining character right after a block joins its text, in every
+    // row of it, and leaves its size and the cursor alone.
+    let accented = try terminal(sized("s=2", "e") + "\u{301}x")
+    #expect(try cells(accented)[0][0].text == "e\u{301}" && cells(accented)[1][0].text == "e\u{301}")
+    #expect(try picture(accented)[0] == "e\u{301}+x.........")
+    // Not once the cursor has moved.
+    #expect(try cells(terminal(sized("s=2", "e") + "\u{1b}[1;3H\u{301}"))[0][0].text == "e")
   }
 
   @Test func erasingAnyCellErasesTheBlock() throws {
@@ -219,6 +224,47 @@ import Testing
     let alternate = try terminal("\u{1b}[?1049h" + sized("s=2", "ab"), columns: 12, rows: 5)
     #expect(alternate.resize(columns: 3, rows: 5))
     #expect(try picture(alternate).prefix(2) == ["a+.", "a+."])
+  }
+
+  private func copied(_ terminal: HeadlessTerminal, from start: (row: Int, column: Int),
+                      to end: (row: Int, column: Int)) throws -> String? {
+    func finish(_ first: HeadlessTerminal.SelectionProgress) -> HeadlessTerminal.SelectionProgress {
+      var progress = first
+      while progress == .pending { progress = terminal.advanceSelection() }
+      return progress
+    }
+    let screen = try #require(terminal.screen())
+    let from = try #require(screen.selectionPoint(row: start.row, column: start.column))
+    let to = try #require(screen.selectionPoint(row: end.row, column: end.column))
+    #expect(finish(terminal.select(from: from, to: to)) == .completed(text: nil))
+    guard case .completed(let text) = finish(terminal.copySelection(try #require(terminal.screen()).selection)) else { return nil }
+    return text
+  }
+
+  @Test func aSelectionCopiesABlockFromAnyOfItsRows() throws {
+    let page = try terminal("top\r\n" + sized("s=3", "big") + " side\r\n\r\n\r\nend", columns: 16, rows: 6)
+    #expect(try copied(page, from: (0, 0), to: (4, 3)) == "top\nbig side\n\n\nend", "once, from its first row")
+    #expect(try copied(page, from: (2, 0), to: (4, 3)) == "big\n\nend", "from the first row selected")
+    #expect(try copied(page, from: (3, 0), to: (4, 3)) == "big\nend")
+    #expect(try copied(page, from: (4, 0), to: (4, 3)) == "end")
+  }
+
+  @Test func crashRecoveryKeepsScaledText() throws {
+    let source = try terminal("x" + sized("s=2:n=1:d=2:v=2:h=1", "ab") + "y\r\nz\r\n" + sized("n=1:d=2:w=1", "hi") + "\r\nlast")
+    let capture = source.core.recoveryCapture(maximumBytes: 1 << 20)
+    var text: String?
+    while text == nil { text = capture.advance() }
+    // Taller, so the restored rows are not scrolled by the line after them.
+    let copy = try #require(HeadlessTerminal(columns: 12, rows: 8))
+    copy.core.seedRecovery(try #require(text))
+    #expect(try picture(copy).prefix(4) == picture(source).prefix(4))
+    #expect(try cells(copy)[1][2].scale == cells(source)[1][2].scale && cells(copy)[2][0].scale == cells(source)[2][0].scale)
+    // The marks are not escape codes: a damaged or foreign one draws nothing it was not given.
+    let odd = try #require(HeadlessTerminal(columns: 12, rows: 5))
+    let open = TerminalRecoveryCapture.scaledOpen, middle = TerminalRecoveryCapture.scaledMiddle
+    let close = TerminalRecoveryCapture.scaledClose
+    odd.core.seedRecovery("a\(open)s=9\(middle)no\(close)b\(open)s=2\nc\(close)d")
+    #expect(try picture(odd).prefix(2) == ["ab..........", "cd.........."])
   }
 
   @Test func handoffAndSelectionSeeTheBlockOnce() throws {

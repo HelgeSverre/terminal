@@ -9,8 +9,18 @@ extension TerminalEmulator {
     pen.flags |= 2
     // Literal Unicode only. ESC, C0/C1 and DEL cannot become parser actions,
     // OSC clipboard requests, image transports or shell input on restoration.
+    // A block of scaled text being read: its keys, then its text.
+    var block: (keys: String, text: String?)?
     for scalar in text.unicodeScalars {
-      if scalar.value == 10 { carriageReturn(); lineFeed() }
+      if scalar == TerminalRecoveryCapture.scaledOpen { block = ("", nil) }
+      else if scalar == TerminalRecoveryCapture.scaledMiddle, block != nil { block!.text = "" }
+      else if scalar == TerminalRecoveryCapture.scaledClose {
+        if let block, let text = block.text { applyTextSizing(block.keys + ";" + text) }
+        block = nil
+      } else if block != nil, scalar.value >= 32 {
+        if block!.text == nil { block!.keys.unicodeScalars.append(scalar) } else { block!.text!.unicodeScalars.append(scalar) }
+      }
+      else if scalar.value == 10 { block = nil; carriageReturn(); lineFeed() }
       else if scalar.value == 9 { for _ in 0..<8 { put(" ") } }
       else if scalar.value >= 32 && !(127...159).contains(scalar.value) { put(scalar) }
     }

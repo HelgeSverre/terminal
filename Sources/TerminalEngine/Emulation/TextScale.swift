@@ -27,6 +27,11 @@ package struct TextScale: Equatable, Hashable, Decodable, Sendable {
   /// Both zero unless the text is smaller than its block.
   var numerator: Int { Int(raw >> 6 & 15) }
   var denominator: Int { Int(raw >> 10 & 15) }
+  /// The block as OSC 66 states it: the keys that draw it again.
+  var keys: String {
+    let block = "s=\(scale):w=\(columns / scale)"
+    return denominator == 0 ? block : block + ":n=\(numerator):d=\(denominator):v=\(vertical):h=\(horizontal)"
+  }
   /// Where smaller text sits in the block: 0 top, 1 bottom, 2 centered.
   package var vertical: Int { Int(raw >> 14 & 3) }
   /// 0 left, 1 right, 2 centered.

@@ -452,7 +452,15 @@ final class TerminalSelection {
         var column = max(span.columns.lowerBound, work.copyColumn)
         while column < end {
           let cell = row.cell(column)
-          let text = cell.kind == 0 ? " " : (cell.kind == 1 || cell.kind == 2 ? cell.text : "")
+          var text = cell.kind == 0 ? " " : (cell.kind == 1 || cell.kind == 2 ? cell.text : "")
+          // Each row of scaled text keeps the text in its first cell. It is
+          // copied from the first of the block's rows the selection holds.
+          if let scale = cell.scale, scale.column == 0, scale.row > 0 {
+            let above = work.copyIndex > 0 ? work.state.content.spans[work.copyIndex - 1] : nil
+            let held = above.map { $0.columns.contains(column)
+              && lookup.index($0.rowID, screen: work.state.screen, in: document) == index - 1 } ?? false
+            if !held { text = cell.text }
+          }
           guard work.text.utf8.count <= Self.maximumCopyBytes - text.utf8.count else { cancel(in: &document); return .failure(.limitExceeded) }
           work.text += text; column += 1; units += 1; work.copyColumn = column
           if units >= 2048 || (units.isMultiple(of: 64) && DispatchTime.now().uptimeNanoseconds >= deadline) { return nil }

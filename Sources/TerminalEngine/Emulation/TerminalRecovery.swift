@@ -2,7 +2,14 @@ import Foundation
 
 /// A bounded, immutable view of primary rows. Recovery never observes the
 /// alternate screen or runs stored bytes through the escape parser.
+///
+/// Scaled text (OSC 66) is the one thing kept besides the characters: a
+/// block is written once, from its top left cell, between three
+/// noncharacters as `open keys middle text close`. They are not escape
+/// codes, and restoring reads nothing but a block's size from them.
 package final class TerminalRecoveryCapture: @unchecked Sendable {
+  static let scaledOpen = Unicode.Scalar(0xFDD0)!, scaledMiddle = Unicode.Scalar(0xFDD1)!
+  static let scaledClose = Unicode.Scalar(0xFDD2)!
   private let history: TerminalHistory
   private let primary: [TerminalRow]
   private let first: Int
@@ -56,7 +63,10 @@ package final class TerminalRecoveryCapture: @unchecked Sendable {
         let cell = current.cell(column)
         column -= 1
         if cell.kind == 3 || cell.kind == 4 { continue }
-        let value = cell.kind == 0 ? " " : cell.text
+        var value = cell.kind == 0 ? " " : cell.text
+        if let scale = cell.scale {
+          value = "\(Self.scaledOpen)\(scale.keys)\(Self.scaledMiddle)\(cell.text)\(Self.scaledClose)"
+        }
         // Only the newline has been kept so far. Padding at a hard end
         // costs nothing. A soft wrap keeps every space in the logical line.
         if !current.softWrapped, cellParts.count == 1, value == " " { continue }
