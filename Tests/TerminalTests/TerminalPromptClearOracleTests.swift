@@ -13,38 +13,11 @@ import TerminalInterop
   static func feed(_ terminal: OpaquePointer, _ text: String) {
     feed(terminal, Data(text.utf8))
   }
-  static func feed(_ terminal: OpaquePointer, _ bytes: Data, now: UInt64 = 0) {
-    var offset = 0
-    var turns = 0
-    while offset < bytes.count || helge_terminal_has_work(terminal) {
-      turns += 1
-      guard turns < 1_000 else { Issue.record("prompt fixture did not drain bounded ingress"); return }
-      let used = bytes.withUnsafeBytes { buffer in
-        helge_terminal_feed(terminal, offset < bytes.count ? buffer.bindMemory(to: UInt8.self).baseAddress!.advanced(by: offset) : nil, bytes.count - offset, now)
-      }
-      guard used >= 0 && used <= bytes.count - offset,
-        used > 0 || helge_terminal_has_work(terminal) || offset == bytes.count
-      else {
-        Issue.record("helge_terminal_feed returned \(used) at offset \(offset) of \(bytes.count)")
-        return
-      }
-      offset += used
-      #expect(helge_terminal_validate(terminal))
-    }
-  }
+  static func feed(_ terminal: OpaquePointer, _ bytes: Data, now: UInt64 = 0) { TerminalSnapshotTestSupport.feed(terminal, bytes, now: now) }
   static func snapshot(_ terminal: OpaquePointer, now: UInt64 = 0) -> [String: Any] {
     TerminalSnapshotTestSupport.ownerSnapshot(terminal, now: now)!
   }
-  static func replies(_ terminal: OpaquePointer) -> Data {
-    final class Box { var value = Data() }
-    let box = Box()
-    let callback: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void = { context, bytes, count in
-      guard let context, let bytes, count > 0 else { return }
-      Unmanaged<Box>.fromOpaque(context).takeUnretainedValue().value.append(bytes, count: count)
-    }
-    helge_terminal_replies(terminal, Unmanaged.passUnretained(box).toOpaque(), callback)
-    return box.value
-  }
+  static func replies(_ terminal: OpaquePointer) -> Data { TerminalSnapshotTestSupport.replies(terminal) }
   static func text(_ value: [String: Any]) -> String {
     (value["rows"] as! [[String: Any]]).flatMap { $0["cells"] as! [[String: Any]] }.map { $0["text"] as! String }.joined()
   }

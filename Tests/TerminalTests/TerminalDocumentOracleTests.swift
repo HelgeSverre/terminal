@@ -19,23 +19,9 @@ import TerminalInterop
   static func snapshot(_ terminal: OpaquePointer) -> [String: Any] {
     TerminalSnapshotTestSupport.ownerSnapshot(terminal)!
   }
-  static func replies(_ terminal: OpaquePointer) -> Data {
-    final class Box { var bytes = Data() }
-    let box = Box()
-    let callback: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void = { context, bytes, count in
-      guard let context, let bytes, count > 0 else { return }
-      Unmanaged<Box>.fromOpaque(context).takeUnretainedValue().bytes.append(bytes, count: count)
-    }
-    helge_terminal_replies(terminal, Unmanaged.passUnretained(box).toOpaque(), callback)
-    return box.bytes
-  }
-  static func line(_ value: [String: Any], _ row: Int) -> String {
-    let cells = ((value["rows"] as! [[String: Any]])[row]["cells"] as! [[String: Any]])
-    return cells.map { ($0["text"] as! String).isEmpty ? " " : ($0["text"] as! String) }.joined()
-  }
-  static func cell(_ value: [String: Any], _ row: Int, _ column: Int) -> [String: Any] {
-    ((value["rows"] as! [[String: Any]])[row]["cells"] as! [[String: Any]])[column]
-  }
+  static func replies(_ terminal: OpaquePointer) -> Data { TerminalSnapshotTestSupport.replies(terminal) }
+  static func line(_ value: [String: Any], _ row: Int) -> String { TerminalSnapshotTestSupport.line(value, row) }
+  static func cell(_ value: [String: Any], _ row: Int, _ column: Int) -> [String: Any] { TerminalSnapshotTestSupport.cells(value, row: row)[column] }
   static func cursor(_ value: [String: Any]) -> [String: Any] { value["cursor"] as! [String: Any] }
   static func seed(_ terminal: OpaquePointer) {
     feed(terminal, "\u{1b}[1;1Hab0000yz\u{1b}[2;1Hcd1111wx\u{1b}[3;1Hef2222uv\u{1b}[4;1Hgh3333st")

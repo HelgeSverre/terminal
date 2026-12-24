@@ -15,20 +15,7 @@ import TerminalInterop
     init(_ description: String) { self.description = description }
   }
   static func feed(_ terminal: OpaquePointer, _ bytes: Data) throws {
-    var offset = 0
-    var turns = 0
-    while offset < bytes.count || helge_terminal_has_work(terminal) {
-      let offered = min(65_536, bytes.count - offset)
-      let consumed = bytes.withUnsafeBytes { buffer in
-        helge_terminal_feed(terminal, offered == 0 ? nil : buffer.bindMemory(to: UInt8.self).baseAddress!.advanced(by: offset), offered, 0)
-      }
-      try #require(consumed >= 0 && consumed <= offered, "invalid ingress consumption")
-      try #require(consumed > 0 || helge_terminal_has_work(terminal) || offset == bytes.count, "ingress stalled")
-      offset += consumed
-      turns += 1
-      try #require(turns < 100_000, "work did not yield progress")
-    }
-    #expect(helge_terminal_validate(terminal), "document invariants")
+    try #require(TerminalSnapshotTestSupport.feed(terminal, bytes, chunk: 65_536), "ingress stalled")
   }
   static func feed(_ terminal: OpaquePointer, _ text: String) throws { try feed(terminal, Data(text.utf8)) }
   private final class Capture {
@@ -62,14 +49,8 @@ import TerminalInterop
       let result = capture.value else { throw Failure("missing owner-view snapshot") }
     return result
   }
-  static func cells(_ snapshot: [String: Any], row: Int = 0) -> [[String: Any]] {
-    (snapshot["rows"] as! [[String: Any]])[row]["cells"] as! [[String: Any]]
-  }
-  static func lines(_ snapshot: [String: Any]) -> [String] {
-    (snapshot["rows"] as! [[String: Any]]).map { row in
-      (row["cells"] as! [[String: Any]]).map { $0["text"] as! String }.joined().trimmingCharacters(in: .whitespaces)
-    }
-  }
+  static func cells(_ snapshot: [String: Any], row: Int = 0) -> [[String: Any]] { TerminalSnapshotTestSupport.cells(snapshot, row: row) }
+  static func lines(_ snapshot: [String: Any]) -> [String] { TerminalSnapshotTestSupport.lines(snapshot) }
   @Test static func utf8() throws {
     let cases: [[UInt8]] = [
       [0xf0, 0x9f, 0x41], [0xf0, 0x9f, 0x92, 0x41], [0xe1, 0x80, 0x41],
@@ -258,22 +239,9 @@ import TerminalInterop
   static func offer(_ terminal: OpaquePointer, _ bytes: Data) -> Int {
     bytes.withUnsafeBytes { helge_terminal_feed(terminal, $0.bindMemory(to: UInt8.self).baseAddress, bytes.count, 0) }
   }
-  private final class ReplyCapture { var bytes = Data() }
-  private static let receiveReply: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void = { context, bytes, count in
-    if let context, let bytes {
-      Unmanaged<ReplyCapture>.fromOpaque(context).takeUnretainedValue().bytes.append(bytes, count: count)
-    }
-  }
-  static func drainReplies(_ terminal: OpaquePointer) -> Data {
-    let capture = ReplyCapture()
-    helge_terminal_replies(terminal, Unmanaged.passUnretained(capture).toOpaque(), receiveReply)
-    return capture.bytes
-  }
+  static func drainReplies(_ terminal: OpaquePointer) -> Data { TerminalSnapshotTestSupport.replies(terminal) }
   static func ingressLine(_ terminal: OpaquePointer) throws -> String {
-    cells(try snapshot(terminal)).map { cell in
-      let text = cell["text"] as! String
-      return text.isEmpty ? " " : text
-    }.joined().trimmingCharacters(in: .whitespaces)
+    TerminalSnapshotTestSupport.line(try snapshot(terminal), 0).trimmingCharacters(in: .whitespaces)
   }
   @Test static func csiParameterBudget() throws {
     // The filler is the digit zero: a parameter byte that leaves the value

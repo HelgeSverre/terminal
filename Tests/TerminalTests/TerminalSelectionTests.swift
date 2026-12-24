@@ -9,17 +9,7 @@ import TerminalInterop
 /// Owner selection against the core. Serialized: tests pause and drain the process-wide
 /// selection retirement queue and word-job worker.
 @Suite(.serialized) enum TerminalSelectionTests {
-  static func feed(_ core: OpaquePointer, _ text: String) {
-    let bytes = Array(text.utf8)
-    bytes.withUnsafeBufferPointer { buffer in
-      var offset = 0
-      while offset < buffer.count {
-        let count = helge_terminal_feed(core, buffer.baseAddress!.advanced(by: offset), buffer.count - offset, 0)
-        #expect(count > 0, "fixture feed progress"); if count <= 0 { return }
-        offset += count
-      }
-    }
-  }
+  static func feed(_ core: OpaquePointer, _ text: String) { TerminalSnapshotTestSupport.feed(core, text) }
   static func snapshot(_ core: OpaquePointer) -> TerminalSnapshot { swiftTerminalSnapshot(core, scroll: nil, now: 0).snapshot! }
   static func hit(_ snapshot: TerminalSnapshot, row: Int, column: Int) -> TerminalSelectionHit {
     snapshot.selectionPresentation!.hit(row: row, boundary: column, affinity: .before)!

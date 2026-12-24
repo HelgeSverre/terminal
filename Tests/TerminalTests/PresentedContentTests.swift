@@ -9,18 +9,7 @@ import TerminalInterop
 /// Presented-content validation against the core: issued identities, row proofs,
 /// stable history, bounded validation and cancellation.
 @Suite enum PresentedContentTests {
-  static func feed(_ core: OpaquePointer, _ text: String) {
-    Array(text.utf8).withUnsafeBufferPointer { bytes in
-      var offset = 0
-      while offset < bytes.count {
-        let count = helge_terminal_feed(core, bytes.baseAddress!.advanced(by: offset), bytes.count - offset, 0)
-        let progressed = count > 0 || helge_terminal_has_work(core)
-        #expect(progressed, "feed progress"); if !progressed { return }
-        offset += count
-      }
-    }
-    while helge_terminal_has_work(core) { _ = helge_terminal_feed(core, nil, 0, 0) }
-  }
+  static func feed(_ core: OpaquePointer, _ text: String) { TerminalSnapshotTestSupport.feed(core, text) }
   static func snapshot(_ core: OpaquePointer) -> TerminalSnapshot { swiftTerminalSnapshot(core, scroll: nil, now: 0).snapshot! }
   static func content(_ snapshot: TerminalSnapshot, _ rows: [(Int, Range<Int>)]) -> TerminalPresentedContent {
     TerminalPresentedContent(presentation: snapshot.selectionPresentation!, rows: rows.map { .init(row: $0.0, columns: $0.1) })

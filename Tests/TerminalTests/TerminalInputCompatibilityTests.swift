@@ -15,11 +15,7 @@ import AppKit
     guard let context, let bytes, count > 0 else { return }
     Unmanaged<Capture>.fromOpaque(context).takeUnretainedValue().data.append(bytes, count: count)
   }
-  private static func replies(_ terminal: OpaquePointer) -> Data {
-    let capture = Capture()
-    helge_terminal_replies(terminal, Unmanaged.passUnretained(capture).toOpaque(), collect)
-    return capture.data
-  }
+  private static func replies(_ terminal: OpaquePointer) -> Data { TerminalSnapshotTestSupport.replies(terminal) }
   private static func input(_ terminal: OpaquePointer, _ text: String, key: UInt32,
                             modifiers: UInt32, event: UInt32) -> Data {
     let capture = Capture()

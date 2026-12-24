@@ -15,20 +15,7 @@ import TerminalInterop
     guard let context, let bytes else { return }
     Unmanaged<Bytes>.fromOpaque(context).takeUnretainedValue().data.append(bytes, count: count)
   }
-  static func feed(_ core: OpaquePointer, _ bytes: Data, now: UInt64 = 0) {
-    var offset = 0
-    while offset < bytes.count || helge_terminal_has_work(core) {
-      let used = bytes.withUnsafeBytes { raw in
-        helge_terminal_feed(core, raw.bindMemory(to: UInt8.self).baseAddress?.advanced(by: offset), bytes.count - offset, now)
-      }
-      guard used > 0 || helge_terminal_has_work(core) || offset == bytes.count else {
-        Issue.record("helge_terminal_feed made no progress at offset \(offset)")
-        return
-      }
-      offset += used
-    }
-    #expect(helge_terminal_validate(core))
-  }
+  static func feed(_ core: OpaquePointer, _ bytes: Data, now: UInt64 = 0) { TerminalSnapshotTestSupport.feed(core, bytes, now: now) }
   static func feed(_ core: OpaquePointer, _ text: String, now: UInt64 = 0) { feed(core, Data(text.utf8), now: now) }
   static func command(_ header: String, _ pixels: [UInt8] = []) -> String {
     "\u{1b}_G\(header);\(Data(pixels).base64EncodedString())\u{1b}\\"
@@ -39,10 +26,7 @@ import TerminalInterop
     return try! JSONSerialization.jsonObject(with: Data(String(cString: raw).utf8)) as? [String: Any]
   }
   static func images(_ core: OpaquePointer, scroll: Int = 0) -> [[String: Any]] { snapshot(core, scroll: scroll)!["images"] as! [[String: Any]] }
-  static func replies(_ core: OpaquePointer) -> String {
-    let result = Bytes(); helge_terminal_replies(core, Unmanaged.passUnretained(result).toOpaque(), collect)
-    return String(decoding: result.data, as: UTF8.self)
-  }
+  static func replies(_ core: OpaquePointer) -> String { String(decoding: TerminalSnapshotTestSupport.replies(core), as: UTF8.self) }
   static func rgba(_ core: OpaquePointer, _ image: [String: Any]) -> Data? {
     let result = Bytes()
     guard helge_terminal_image_rgba(core, UInt32(image["image"] as! Int), UInt64(image["generation"] as! Int), Unmanaged.passUnretained(result).toOpaque(), collect) else { return nil }

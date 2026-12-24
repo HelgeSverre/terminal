@@ -26,16 +26,7 @@ enum SnapshotBridge {
 /// Serialized: the diagnostics counters (`SnapshotABIDiagnostics`) are
 /// process-wide, and the test compares them before and after.
 @Suite(.serialized) struct SnapshotBridgeTests {
-  static func feed(_ core: OpaquePointer, _ text: String) {
-    let bytes = Array(text.utf8) + [0]
-    bytes.withUnsafeBufferPointer { buffer in
-      var offset = 0
-      while offset < bytes.count - 1 || helge_terminal_has_work(core) {
-        let used = helge_terminal_feed(core, buffer.baseAddress! + offset, bytes.count - 1 - offset, 0)
-        offset += used
-      }
-    }
-  }
+  static func feed(_ core: OpaquePointer, _ text: String) { TerminalSnapshotTestSupport.feed(core, text) }
   static func compare(_ value: TerminalSnapshot, _ legacy: TerminalSnapshot) {
     #expect(value.rows == legacy.rows, "row identity/revision or cell layout/text/color/style/link/wrap mismatch")
     #expect(value.rows.allSatisfy { $0.id != 0 }, "live ABI snapshots must preserve real row identities")
@@ -322,13 +313,7 @@ enum SnapshotBridge {
     let parent = NSView(frame: .zero)
     let stripedCore = helge_terminal_create(128, 64)!
     let stripes = Data((0..<8_191).map { "\u{1b}[\($0.isMultiple(of: 2) ? 31 : 32)mX" }.joined().utf8)
-    stripes.withUnsafeBytes { raw in
-      let bytes = raw.bindMemory(to: UInt8.self)
-      var offset = 0
-      while offset < bytes.count || helge_terminal_has_work(stripedCore) {
-        offset += helge_terminal_feed(stripedCore, bytes.baseAddress! + offset, bytes.count - offset, 0)
-      }
-    }
+    TerminalSnapshotTestSupport.feed(stripedCore, stripes)
     let striped = AccessibilityProjection(snapshot: SnapshotBridge.read(stripedCore, scroll: 0, now: 0).snapshot!)
     helge_terminal_destroy(stripedCore)
     #expect(striped.length == 8_191 + 63)

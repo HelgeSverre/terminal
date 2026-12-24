@@ -24,18 +24,7 @@ import TerminalInterop
     for byte in text.utf8 where decoder.push(byte) == .rejected { return nil }
     if case .write(let data) = decoder.finish() { return data }; return nil
   }
-  static func feed(_ terminal: OpaquePointer, _ data: Data, chunk: Int = .max) {
-    var offset = 0
-    while offset < data.count || helge_terminal_has_work(terminal) {
-      let count = min(chunk, data.count - offset)
-      let used = data.withUnsafeBytes { helge_terminal_feed(terminal, count == 0 ? nil : $0.bindMemory(to: UInt8.self).baseAddress!.advanced(by: offset), count, 0) }
-      guard used > 0 || helge_terminal_has_work(terminal) || offset == data.count else {
-        Issue.record("helge_terminal_feed made no progress at offset \(offset)")
-        return
-      }
-      offset += used
-    }
-  }
+  static func feed(_ terminal: OpaquePointer, _ data: Data, chunk: Int = .max) { TerminalSnapshotTestSupport.feed(terminal, data, chunk: chunk) }
   static func feed(_ terminal: OpaquePointer, _ text: String, chunk: Int = .max) { feed(terminal, Data(text.utf8), chunk: chunk) }
   private static func take(_ terminal: OpaquePointer, _ capture: Capture) { helge_terminal_take_clipboard_requests(terminal, Unmanaged.passUnretained(capture).toOpaque(), collect) }
   @Test static func decoderStrictness() {

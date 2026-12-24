@@ -17,26 +17,8 @@ import TerminalInterop
       _ = helge_terminal_resize_pixels(core, 40, 10, 10, 20)
     }
     deinit { helge_terminal_destroy(core) }
-    func feed(_ text: String, at now: UInt64 = 0) {
-      let bytes = Array(text.utf8)
-      bytes.withUnsafeBufferPointer { buffer in
-        var offset = 0
-        while offset < buffer.count || helge_terminal_has_work(core) {
-          let count = helge_terminal_feed(core, buffer.baseAddress!.advanced(by: offset), buffer.count - offset, now)
-          offset += count
-          if count == 0 && !helge_terminal_has_work(core) { break }
-        }
-      }
-    }
-    func replies() -> String {
-      final class Box { var data = Data() }
-      let box = Box()
-      helge_terminal_replies(core, Unmanaged.passUnretained(box).toOpaque()) { context, bytes, count in
-        guard let context, let bytes else { return }
-        Unmanaged<Box>.fromOpaque(context).takeUnretainedValue().data.append(bytes, count: count)
-      }
-      return String(decoding: box.data, as: UTF8.self)
-    }
+    func feed(_ text: String, at now: UInt64 = 0) { TerminalSnapshotTestSupport.feed(core, text, now: now) }
+    func replies() -> String { String(decoding: TerminalSnapshotTestSupport.replies(core), as: UTF8.self) }
     var images: [ImagePlacementSnapshot] { swiftTerminalSnapshot(core, scroll: nil, now: 0).snapshot?.images ?? [] }
   }
 

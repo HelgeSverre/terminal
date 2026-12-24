@@ -15,31 +15,13 @@ import TerminalInterop
     Unmanaged<Bytes>.fromOpaque(context).takeUnretainedValue().value.append(bytes, count: count)
   }
   static func make(_ columns: UInt32 = 8, _ rows: UInt32 = 3) -> OpaquePointer { helge_terminal_create(columns, rows)! }
-  static func feed(_ terminal: OpaquePointer, _ data: Data, now: UInt64 = 0) {
-    var offset = 0
-    while offset < data.count || helge_terminal_has_work(terminal) {
-      let hadDeferredWork = helge_terminal_has_work(terminal)
-      let used: Int = data.withUnsafeBytes { buffer in
-        helge_terminal_feed(terminal, offset < data.count ? buffer.bindMemory(to: UInt8.self).baseAddress!.advanced(by: offset) : nil, data.count - offset, now)
-      }
-      // A bounded REP turn can finish its deferred work without accepting
-      // any offered suffix. Replay that suffix on the next ABI turn.
-      #expect(used > 0 || hadDeferredWork || helge_terminal_has_work(terminal) || offset == data.count)
-      if used <= 0 && !hadDeferredWork && !helge_terminal_has_work(terminal) && offset != data.count { return }
-      offset += used
-      #expect(helge_terminal_validate(terminal))
-    }
-  }
+  static func feed(_ terminal: OpaquePointer, _ data: Data, now: UInt64 = 0) { TerminalSnapshotTestSupport.feed(terminal, data, now: now) }
   static func feed(_ terminal: OpaquePointer, _ text: String, now: UInt64 = 0) { feed(terminal, Data(text.utf8), now: now) }
   static func snapshot(_ terminal: OpaquePointer, now: UInt64 = 0) -> [String: Any] {
     TerminalSnapshotTestSupport.ownerSnapshot(terminal, now: now)!
   }
-  static func line(_ snapshot: [String: Any], _ row: Int) -> String {
-    (((snapshot["rows"] as! [[String: Any]])[row]["cells"] as! [[String: Any]]).map { ($0["text"] as! String).isEmpty ? " " : ($0["text"] as! String) }.joined())
-  }
-  static func cell(_ snapshot: [String: Any], _ row: Int, _ column: Int) -> [String: Any] {
-    ((snapshot["rows"] as! [[String: Any]])[row]["cells"] as! [[String: Any]])[column]
-  }
+  static func line(_ snapshot: [String: Any], _ row: Int) -> String { TerminalSnapshotTestSupport.line(snapshot, row) }
+  static func cell(_ snapshot: [String: Any], _ row: Int, _ column: Int) -> [String: Any] { TerminalSnapshotTestSupport.cells(snapshot, row: row)[column] }
   static func stable(_ value: Any) -> Any {
     if var object = value as? [String: Any] {
       ["id", "revision", "geometry_epoch", "document_epoch", "history_epoch", "screen_epoch", "viewport_clamp_revision"].forEach { object.removeValue(forKey: $0) }

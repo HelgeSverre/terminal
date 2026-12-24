@@ -13,11 +13,7 @@ import TerminalInterop
   static func snapshot(_ terminal: OpaquePointer) -> [String: Any]? {
     TerminalSnapshotTestSupport.ownerSnapshot(terminal)
   }
-  static func lines(_ value: [String: Any]) -> [String] {
-    (value["rows"] as! [[String: Any]]).map { row in
-      (row["cells"] as! [[String: Any]]).map { $0["text"] as! String }.joined().trimmingCharacters(in: .whitespaces)
-    }
-  }
+  static func lines(_ value: [String: Any]) -> [String] { TerminalSnapshotTestSupport.lines(value) }
   static func history() -> OpaquePointer { let t = make(); feed(t, "zero\r\none\r\ntwo\r\nthree\r\nfour\r\nfive"); return t }
   static func scroll(_ terminal: OpaquePointer, _ amount: Int64) { helge_terminal_view_scroll(terminal, amount) }
   static func setLimit(_ terminal: OpaquePointer, _ count: UInt32) { helge_terminal_set_history_limit(terminal, count) }

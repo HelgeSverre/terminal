@@ -56,11 +56,7 @@ import TerminalInterop
     #expect(accepted)
     return capture.value
   }
-  static func replies(_ core: OpaquePointer) -> Data {
-    let capture = Bytes()
-    helge_terminal_replies(core, Unmanaged.passUnretained(capture).toOpaque(), collect)
-    return capture.value
-  }
+  static func replies(_ core: OpaquePointer) -> Data { TerminalSnapshotTestSupport.replies(core) }
   static func nativeInput(_ core: OpaquePointer, text: String = "", key: UInt32,
                           modifiers: UInt32 = 0, event: UInt32 = 0) -> Data {
     let capture = Bytes()
@@ -92,12 +88,7 @@ import TerminalInterop
   static func cells(_ snapshot: [String: Any], _ row: Int) -> [[String: Any]] {
     ((snapshot["rows"] as! [[String: Any]])[row]["cells"] as! [[String: Any]])
   }
-  static func lines(_ snapshot: [String: Any]) -> [String] {
-    (snapshot["rows"] as! [[String: Any]]).map { row in
-      (row["cells"] as! [[String: Any]]).map { $0["text"] as! String }.joined()
-        .trimmingCharacters(in: .whitespaces)
-    }
-  }
+  static func lines(_ snapshot: [String: Any]) -> [String] { TerminalSnapshotTestSupport.lines(snapshot) }
   static func JSON(_ value: Any) -> Data {
     try! JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
   }
