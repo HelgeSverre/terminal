@@ -19,7 +19,7 @@ import Testing
         let own = phase.name == "a1" ? state.aStarted : state.bStarted
         let other = phase.name == "a1" ? state.bStarted : state.aStarted
         own.signal()
-        let met = other.wait(timeout: .now() + 2) == .success
+        let met = other.wait(timeout: .now() + 20) == .success
         state.lock.lock(); state.metOtherLane += met ? 1 : 0; state.lock.unlock()
       }
       state.record(phase.name + "-end")

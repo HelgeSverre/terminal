@@ -227,6 +227,8 @@ import Testing
       while progress == .pending { progress = terminal.advanceSelection() }
       return progress
     }
+    // A replaced selection gives its slot back on a utility queue.
+    TerminalSelection.drainRetirementForTesting()
     let screen = try #require(terminal.screen())
     let from = try #require(screen.selectionPoint(row: start.row, column: start.column))
     let to = try #require(screen.selectionPoint(row: end.row, column: end.column))

@@ -9,7 +9,7 @@ import Testing
     defer { Interruption.endRun() }
     try Interruption.check()
     kill(getpid(), SIGTERM)
-    let deadline = Clock.now + 2_000_000_000
+    let deadline = Clock.now + 20_000_000_000
     while !Interruption.requested, Clock.now < deadline { usleep(5_000) }
     #expect(Interruption.requested, "the signal is recorded as a request")
     let checkFailure = try #require(throws: Failure.self) { try Interruption.check() }

@@ -32,14 +32,14 @@ import Testing
   @Test("process tree: a failure status is kept and the process reaped") func aFailureStatusIsKeptAnd() throws {
     let tree = try ProcessTree(["/bin/sh", "-c", "exit 7"])
     defer { tree.cleanup() }
-    #expect(tree.wait(seconds: 2)?.code == 7, "exit code 7")
+    #expect(tree.wait(seconds: 20)?.code == 7, "exit code 7")
     #expect(tree.cleanup().isEmpty, "nothing survives")
   }
 
   @Test("process tree: an exited app does not hide a lingering child") func anExitedAppDoesNotHide() throws {
-    let tree = try ProcessTree(["/bin/sh", "-c", "sleep 30 & sleep 0.4; exit 0"])
+    let tree = try ProcessTree(["/bin/sh", "-c", "sleep 30 & sleep 2; exit 0"])
     defer { tree.cleanup() }
-    #expect(tree.wait(seconds: 2)?.succeeded == true, "app exits cleanly")
+    #expect(tree.wait(seconds: 20)?.succeeded == true, "app exits cleanly")
     #expect(!tree.livePIDs.isEmpty, "child still listed")
     #expect(tree.cleanup().isEmpty, "cleanup ends the child")
   }
@@ -53,7 +53,7 @@ import Testing
         let log = directory + "/" + name
         let tree = try ProcessTree(["/bin/sh", "-c", script], environment: environment, output: .log(log))
         defer { tree.cleanup() }
-        #expect(tree.wait(seconds: 2)?.succeeded == true, "fixture runs")
+        #expect(tree.wait(seconds: 20)?.succeeded == true, "fixture runs")
         return try String(contentsOfFile: log, encoding: .utf8).split(separator: "\n").map(String.init)
       }
       #expect(try lines([:], "default.log") == ProcessTree.colourControls.map { "\($0)=<unset>" },
@@ -71,7 +71,7 @@ import Testing
       func run(_ output: ProcessTree.Output) throws {
         let tree = try ProcessTree(["/bin/sh", "-c", "echo out; echo err >&2"], output: output)
         defer { tree.cleanup() }
-        #expect(tree.wait(seconds: 2)?.succeeded == true, "fixture runs")
+        #expect(tree.wait(seconds: 20)?.succeeded == true, "fixture runs")
       }
       func text(_ name: String) throws -> String { try String(contentsOfFile: directory + "/" + name, encoding: .utf8) }
       try run(.discarded)

@@ -74,11 +74,16 @@ import Testing
     let early = LaunchSpec(executable: "/bin/sh", arguments: ["/bin/sh", "-c",
       "trap '' HUP; printf '%s' $$ > \"$1\"; exec /bin/sleep 30", "early", pidFile.path], cwd: "/tmp")
     EarlyChild.start(early, grid: (80, 24))
-    try #require(await TestEnvironment.wait { FileManager.default.fileExists(atPath: pidFile.path) })
-    let pid = try #require(Int32(try String(contentsOf: pidFile, encoding: .utf8)))
+    // The shell creates the file before it writes the number.
+    var written: Int32?
+    try #require(await TestEnvironment.wait {
+      written = (try? String(contentsOf: pidFile, encoding: .utf8)).flatMap(Int32.init)
+      return written != nil
+    })
+    let pid = try #require(written)
     let session = TerminalSession(launch: LaunchSpec(executable: "/usr/bin/true", arguments: ["true"], cwd: "/tmp"))
     defer { session.close() }
-    #expect(await TestEnvironment.wait(seconds: 4) { kill(pid, 0) == -1 && errno == ESRCH },
+    #expect(await TestEnvironment.wait { kill(pid, 0) == -1 && errno == ESRCH },
       "the early shell must be ended and reaped when a file replaces it")
   }
 

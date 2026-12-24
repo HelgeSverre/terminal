@@ -64,7 +64,8 @@ import TerminalInterop
     #expect(!later.cursorVisible && later.nextDeadline == 2.7)
   }
 
-  @Test static func oneBlinkWakeIsPendingAndFiresOnce() async {
+  // On the main actor, where the wake fires: its timers cannot run between two lines here.
+  @Test @MainActor static func oneBlinkWakeIsPendingAndFiresOnce() async {
     let wake = BlinkWake()
     var fired = 0
     wake.schedule(10, now: 9.99) { fired += 1 }

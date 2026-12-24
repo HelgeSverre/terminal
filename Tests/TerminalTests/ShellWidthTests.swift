@@ -26,19 +26,21 @@ import TerminalEngine
       }
     }
     func type(_ text: String) { session.rawInput(Data(text.utf8)) }
-    func shows(_ line: String) async -> Bool { await TestEnvironment.wait(seconds: 5) { rows.contains(line) } }
+    func shows(_ line: String) async -> Bool { await TestEnvironment.wait { rows.contains(line) } }
 
-    _ = await TestEnvironment.wait(seconds: 5) { rows.contains { !$0.isEmpty } }
+    _ = await TestEnvironment.wait { rows.contains { !$0.isEmpty } }
     type("unset HISTFILE; PS1='W> '; unsetopt PROMPT_SP\r")
-    guard await TestEnvironment.wait(seconds: 5, until: { rows.last(where: { !$0.isEmpty }) == "W>" }) else { return "no prompt: \(rows)" }
+    guard await TestEnvironment.wait(until: { rows.last(where: { !$0.isEmpty }) == "W>" }) else { return "no prompt: \(rows)" }
     type(": \u{1F469}\u{1F3FD} tail")
     guard await shows("W> : \u{1F469}\u{1F3FD} tail") else { return "not typed: \(rows)" }
     // Left five times, to just after the emoji; insert there.
     type(String(repeating: "\u{1b}[D", count: 5) + "A")
-    _ = await shows("W> : \u{1F469}\u{1F3FD}A tail")
+    // From here on the clustered layout never shows what zsh means to draw:
+    // these waits have a limit, and it is the outcome that is compared.
+    _ = await TestEnvironment.wait(seconds: 3) { rows.contains("W> : \u{1F469}\u{1F3FD}A tail") }
     // To the start of the line; insert, then delete what was inserted.
     type("\u{01}xy")
-    _ = await TestEnvironment.wait(seconds: 2) { rows.contains { $0.hasPrefix("W> xy") } }
+    _ = await TestEnvironment.wait(seconds: 3) { rows.contains { $0.hasPrefix("W> xy") } }
     type("\u{7f}\u{7f}Z")
     _ = await TestEnvironment.wait(seconds: 3) { rows.contains("W> Z: \u{1F469}\u{1F3FD}A tail") }
     _ = await TestEnvironment.wait(seconds: 0.3) { false }

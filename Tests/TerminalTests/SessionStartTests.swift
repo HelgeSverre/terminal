@@ -34,7 +34,7 @@ import Testing
     defer { session.close() }
     var text = ""
     session.onSnapshot = { text = self.screen($0) }
-    #expect(await TestEnvironment.wait(seconds: 4) { text.contains("SIZE=24 80.") })
+    #expect(await TestEnvironment.wait { text.contains("SIZE=24 80.") })
   }
 
   /// Closing before the child exists must not start one.

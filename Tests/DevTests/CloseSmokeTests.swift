@@ -19,7 +19,7 @@ import Testing
     let script = """
       sleep 30 &
       printf '{"passed": true, "trigger": "last-window-close", "child_pid": %d}' $! > "$2"
-      sleep 0.4
+      sleep 2
       """
     try withFakeApp(script) { bundle, reports in
       let failure = try #require(throws: Failure.self) {

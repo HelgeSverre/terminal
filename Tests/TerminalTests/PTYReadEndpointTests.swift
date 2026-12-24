@@ -42,9 +42,9 @@ import Testing
         }
       let bytes = Array("123456789".utf8)
       #expect(bytes.withUnsafeBytes { Darwin.write(fds[1], $0.baseAddress!, $0.count) } == 9)
-      #expect(drainedFinal.wait(timeout: .now() + 5) == .success)
+      #expect(drainedFinal.wait(timeout: .now() + 30) == .success)
       endpoint.close()
-      #expect(closed.wait(timeout: .now() + 5) == .success)
+      #expect(closed.wait(timeout: .now() + 30) == .success)
       Darwin.close(fds[1])
       owner.sync { #expect(delivered == 9) }
     }
@@ -76,12 +76,12 @@ import Testing
     endpoint.didPauseForCredit = { paused.signal(); releasePause.wait() }
     let bytes = Array("123456789".utf8)
     #expect(bytes.withUnsafeBytes { Darwin.write(fds[1], $0.baseAddress!, $0.count) } == 9)
-    #expect(paused.wait(timeout: .now() + 5) == .success)
+    #expect(paused.wait(timeout: .now() + 30) == .success)
     endpoint.close(); lifetime.sourceCancelled(1)
     #expect(lifetime.withLease { _ in 1 } == nil)
     #expect(closed.wait(timeout: .now()) == .timedOut)
     releasePause.signal(); releaseLease.signal(); leaseDone.wait()
-    #expect(closed.wait(timeout: .now() + 5) == .success)
+    #expect(closed.wait(timeout: .now() + 30) == .success)
     endpoint.close(); lifetime.sourceCancelled(1)
     #expect(closed.wait(timeout: .now()) == .timedOut)
     releaseOwner.signal(); owner.sync {}; Darwin.close(fds[1])

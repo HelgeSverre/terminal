@@ -21,7 +21,7 @@ private final class ResidencyScenario: @unchecked Sendable {
     let gate = rasterGate
     let worker = GlyphRasterWorker(rasterizer: { recipe in
       if recipe.text == holdRaster {
-        #expect(gate.wait(timeout: .now() + 5) == .success, "controlled raster was never released")
+        #expect(gate.wait(timeout: .now() + 30) == .success, "controlled raster was never released")
       }
       return GlyphRasterResult(recipe: recipe,
         pixels: [UInt8](repeating: 255, count: recipe.width * recipe.height * 4),
@@ -57,7 +57,7 @@ private final class ResidencyScenario: @unchecked Sendable {
   func waitForUpload() {
     for _ in 0..<20 {
       if owner.sync(execute: { residency.testingUploadCount() > 0 }) { return }
-      guard ready.wait(timeout: .now() + 5) == .success else {
+      guard ready.wait(timeout: .now() + 30) == .success else {
         Issue.record("worker did not deliver bitmap")
         return
       }
@@ -75,7 +75,7 @@ private final class ResidencyScenario: @unchecked Sendable {
         if owner.sync(execute: { wakeups == wakesBeforeFrame }) { return }
         continue
       }
-      guard ready.wait(timeout: .now() + 5) == .success else {
+      guard ready.wait(timeout: .now() + 30) == .success else {
         Issue.record("recovery stopped making progress")
         return
       }

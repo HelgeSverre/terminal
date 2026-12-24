@@ -29,7 +29,7 @@ import Testing
 
   @Test("native smoke: a lingering child fails the run and is ended") func aLingeringChildFailsTheRun() throws {
     // The app must live long enough for its child to be seen under it.
-    try withFakeApp("sleep 30 & printf '{\"passed\": true}' > \"$2\"; sleep 0.4") { executable, directory in
+    try withFakeApp("sleep 30 & printf '{\"passed\": true}' > \"$2\"; sleep 2") { executable, directory in
       let failure = try #require(throws: Failure.self) {
         try NativeSmoke.run(NativeSmoke.modes[0], executable: executable, reportDirectory: directory)
       }

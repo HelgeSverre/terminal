@@ -50,7 +50,7 @@ import Testing
     }
     #expect(kill(pid, 0) == 0)
     sessions.last?.close()
-    #expect(await TestEnvironment.wait(seconds: 4) { kill(pid, 0) != 0 }, "closing the last owner ends the child")
+    #expect(await TestEnvironment.wait { kill(pid, 0) != 0 }, "closing the last owner ends the child")
   }
 
   @Test func aProcessIsToldFromALaterOneWithItsNumber() throws {

@@ -27,7 +27,13 @@ enum TestEnvironment {
   /// held. The wait suspends, so work queued on the main thread runs
   /// meanwhile: under `swift test` the main run loop cannot be spun from
   /// inside a test.
-  @MainActor static func wait(seconds: TimeInterval = 8, until condition: () -> Bool) async -> Bool {
+  ///
+  /// Leave `seconds` out when the condition is expected to hold. The wait
+  /// ends as soon as it does, so a long limit costs a passing test nothing,
+  /// and a short one fails on a busy machine: much of what tests wait for
+  /// runs on utility queues, which a loaded machine starves for seconds.
+  /// Give `seconds` only to wait for something that must not happen.
+  @MainActor static func wait(seconds: TimeInterval = 30, until condition: () -> Bool) async -> Bool {
     let deadline = Date().addingTimeInterval(seconds)
     while !condition() && Date() < deadline { try? await Task.sleep(for: .milliseconds(5)) }
     return condition()

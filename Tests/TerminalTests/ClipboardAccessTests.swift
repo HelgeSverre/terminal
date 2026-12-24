@@ -36,7 +36,7 @@ import Testing
     func expectReaped() async {
       closeAll()
       var unreaped = Set(sessions.indices)
-      let reaped = await TestEnvironment.wait(seconds: 3) {
+      let reaped = await TestEnvironment.wait {
         for index in unreaped {
           sessions[index].statistics { values in
             if values["child_reaped"] as? Bool == true { unreaped.remove(index) }
@@ -63,11 +63,13 @@ import Testing
   ) async -> (TerminalSession, UInt64)? {
     let displayed = display ?? value
     let selectedRange = selection ?? 0..<value.count
-    let suffix = trailingOutput.map { "; sleep 0.15; printf '\($0)'" } ?? ""
+    // The trailing output waits for a line of input, so the test decides
+    // when it comes.
+    let suffix = trailingOutput.map { "; read line; printf '\($0)'" } ?? ""
     let session = owned.own(TerminalSession(launch: TestEnvironment.shell("sleep 0.05; printf '\(displayed)'\(suffix); sleep 1")))
     var latest: TerminalSnapshot?
     session.onSnapshot = { latest = $0 }
-    _ = await TestEnvironment.wait(seconds: 3) { latest.map(text)?.contains(displayed) == true }
+    _ = await TestEnvironment.wait { latest.map(text)?.contains(displayed) == true }
     guard let shown = latest, let presentation = shown.selectionPresentation,
       let start = presentation.hit(row: 0, boundary: selectedRange.lowerBound),
       let end = presentation.hit(row: 0, boundary: selectedRange.upperBound)
@@ -80,7 +82,7 @@ import Testing
       Issue.record("selection admission failed for copy fixture \(value)")
       return nil
     }
-    _ = await TestEnvironment.wait(seconds: 3) {
+    _ = await TestEnvironment.wait {
       guard let latest else { return false }
       return selectionResult != nil && latest.selection.phase == .committed
     }
@@ -214,7 +216,7 @@ import Testing
     let writer = owned.own(TerminalSession(launch: TestEnvironment.shell(
       "stty raw -echo; printf '\\033]52;c;cHR5IGZpeHR1cmU=\\007WRITE_READY'; exec /bin/cat >/dev/null")))
     writer.onClipboardWrite = { request in orderedAccess.request(request, from: nil) }
-    _ = await TestEnvironment.wait(seconds: 3) { orderedPasteboard.data(forType: .string) == Data("pty fixture".utf8) }
+    _ = await TestEnvironment.wait { orderedPasteboard.data(forType: .string) == Data("pty fixture".utf8) }
     #expect(orderedPasteboard.data(forType: .string) == Data("pty fixture".utf8))
     writer.close()
     await owned.expectReaped()
@@ -242,7 +244,7 @@ import Testing
       eofCancelled = true
       closedAccess.cancel(sessionID: sessionID)
     }
-    _ = await TestEnvironment.wait(seconds: 3) { closedDecision != nil && eofCancelled }
+    _ = await TestEnvironment.wait { closedDecision != nil && eofCancelled }
     closedDecision?(.allow)
     await pause(0.05)
     #expect(eofCancelled)
@@ -257,12 +259,12 @@ import Testing
     var lateCloseNotifications = 0
     // `statistics` answers on a later turn, so the flag outlives each poll.
     var readEnded = false
-    _ = await TestEnvironment.wait(seconds: 3) {
+    _ = await TestEnvironment.wait {
       late.statistics { readEnded = $0["read_ended"] as? Bool == true }
       return readEnded
     }
     late.setClipboardClosedHandler { _ in lateCloseNotifications += 1 }
-    _ = await TestEnvironment.wait(seconds: 3) { lateCloseNotifications == 1 }
+    _ = await TestEnvironment.wait { lateCloseNotifications == 1 }
     await pause(0.05)
     #expect(lateCloseNotifications == 1)
     late.close()
@@ -280,7 +282,7 @@ import Testing
       let text = snapshot.rows.flatMap { $0.cells }.map { $0.text }.joined()
       readDenied = text.contains("READ_DENIED_OK")
     }
-    _ = await TestEnvironment.wait(seconds: 3) { readDenied }
+    _ = await TestEnvironment.wait { readDenied }
     #expect(readDenied && !queryRequestedHostClipboard)
     reader.close()
     await owned.expectReaped()
@@ -301,7 +303,7 @@ import Testing
     // Cocoa omits a zero-length string from `string(forType:)`; a changed
     // private pasteboard generation proves this successful empty selection
     // was copied rather than treated as a non-copy (`nil`).
-    _ = await TestEnvironment.wait(seconds: 3) {
+    _ = await TestEnvironment.wait {
       copyPasteboard.changeCount != changeCount
         && copyPasteboard.data(forType: .string) != beforeEmptyCopy
     }
@@ -321,7 +323,7 @@ import Testing
     copyPasteboard.clearContents()
     copyAccess.copy(from: first, selectionRevision: firstRevision)
     copyAccess.copy(from: second, selectionRevision: secondRevision)
-    _ = await TestEnvironment.wait(seconds: 3) { copyPasteboard.data(forType: .string) == Data("second pane".utf8) }
+    _ = await TestEnvironment.wait { copyPasteboard.data(forType: .string) == Data("second pane".utf8) }
     #expect(copyPasteboard.data(forType: .string) == Data("second pane".utf8))
     await owned.expectReaped()
   }
@@ -351,10 +353,11 @@ import Testing
     }
     copyPasteboard.clearContents()
     copyAccess.copy(from: captured, selectionRevision: revision)
-    _ = await TestEnvironment.wait(seconds: 3) { copyPasteboard.data(forType: .string) == Data("captured text".utf8) }
+    _ = await TestEnvironment.wait { copyPasteboard.data(forType: .string) == Data("captured text".utf8) }
     var mutatedAfterCopy = false
     captured.onSnapshot = { mutatedAfterCopy = text($0).contains("CHANGED") }
-    _ = await TestEnvironment.wait(seconds: 0.5) { mutatedAfterCopy }
+    captured.rawInput(Data("\n".utf8))
+    _ = await TestEnvironment.wait { mutatedAfterCopy }
     #expect(mutatedAfterCopy)
     #expect(copyPasteboard.data(forType: .string) == Data("captured text".utf8))
     await owned.expectReaped()
@@ -400,7 +403,7 @@ import Testing
     orderingDecisions.removeFirst()(.allow)
     orderingAccess.copy(from: copySource, selectionRevision: revision)
     delayedOSC52Completion?(true)
-    _ = await TestEnvironment.wait(seconds: 3) { orderingPasteboard.data(forType: .string) == Data("user ordering".utf8) }
+    _ = await TestEnvironment.wait { orderingPasteboard.data(forType: .string) == Data("user ordering".utf8) }
     #expect(orderingPasteboard.data(forType: .string) == Data("user ordering".utf8), "a newer user copy must beat a stale OSC 52 write")
 
     orderingAccess.copy(from: copySource, selectionRevision: revision)
@@ -410,7 +413,7 @@ import Testing
       Issue.record("missing later OSC 52 decision")
     } else {
       orderingDecisions.removeFirst()(.allow)
-      _ = await TestEnvironment.wait(seconds: 3) { orderingPasteboard.data(forType: .string) == Data("later osc52".utf8) }
+      _ = await TestEnvironment.wait { orderingPasteboard.data(forType: .string) == Data("later osc52".utf8) }
       #expect(orderingPasteboard.data(forType: .string) == Data("later osc52".utf8), "a later allowed OSC 52 write must beat the user copy")
     }
     await owned.expectReaped()
@@ -442,7 +445,7 @@ import Testing
       rejectedCopy.close()
       orderingAccess.copy(from: rejectedCopy, selectionRevision: revision)
       delayedAllowedCompletion?(true)
-      _ = await TestEnvironment.wait(seconds: 3) { orderingPasteboard.data(forType: .string) == Data("allowed after rejection".utf8) }
+      _ = await TestEnvironment.wait { orderingPasteboard.data(forType: .string) == Data("allowed after rejection".utf8) }
       #expect(orderingPasteboard.data(forType: .string) == Data("allowed after rejection".utf8))
     }
     await owned.expectReaped()

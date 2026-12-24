@@ -90,7 +90,7 @@ private struct ShaderQuad {
       #expect(callbackResidency.resolve(delayedB) == nil)
       callbackResidency.beginFrame() // empty upload boundary before worker completion
     }
-    #expect(callbackReady.wait(timeout: .now() + 5) == .success, "worker callback")
+    #expect(callbackReady.wait(timeout: .now() + 30) == .success, "worker callback")
     callbackOwner.sync {
       callbackResidency.beginFrame()
       #expect(callbackResidency.testingHasResident(delayedB), "delayed B recovers")
@@ -104,7 +104,7 @@ private struct ShaderQuad {
     let prewarmOwner = DispatchQueue(label: "glyph-residency-prewarm-test")
     let prewarmGate = DispatchSemaphore(value: 0)
     let prewarmWorker = GlyphRasterWorker(rasterizer: { recipe in
-      #expect(prewarmGate.wait(timeout: .now() + 5) == .success, "prewarm raster never released")
+      #expect(prewarmGate.wait(timeout: .now() + 30) == .success, "prewarm raster never released")
       return GlyphRasterResult(recipe: recipe,
         pixels: [UInt8](repeating: 255, count: recipe.width * recipe.height * 4),
         kind: .mask, resolvedFonts: ["fixture"], glyphIDs: [1])
@@ -123,7 +123,7 @@ private struct ShaderQuad {
       #expect(!prewarmResidency.isInFlight(cold), "unrequested glyph is not in flight")
     }
     prewarmGate.signal()
-    #expect(prewarmReady.wait(timeout: .now() + 5) == .success, "prewarm callback")
+    #expect(prewarmReady.wait(timeout: .now() + 30) == .success, "prewarm callback")
     prewarmOwner.sync {
       #expect(prewarmResidency.isInFlight(warm), "awaiting upload is still in flight")
       prewarmResidency.beginFrame()

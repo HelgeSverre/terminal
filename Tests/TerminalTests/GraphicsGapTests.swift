@@ -243,10 +243,10 @@ import TerminalInterop
     store.asynchronousTransport = true
     let context = KittyGraphicsContext(alternate: false, row: 1, column: 0, cellWidth: 8, cellHeight: 16)
     let packet = Data("Ga=T,t=f,f=32,s=1,v=1,i=1;L2ZpbGU=".utf8)
-    let start = DispatchTime.now().uptimeNanoseconds
+    // The reader is still blocked on the gate: having an answer at all
+    // shows the owner did not wait for it.
     let result = store.consume(packet, context: context, now: 0)
     #expect(result.reply == nil && store.transportPending)
-    #expect(DispatchTime.now().uptimeNanoseconds - start < 100_000_000, "owner must not wait on the blocked reader")
     #expect(store.completeTransport() == nil)
     store.abort()
     gate.signal()

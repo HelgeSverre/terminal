@@ -25,7 +25,7 @@ import Testing
     // Pending raster work is deduplicated rather than spending staging budget
     // twice for the same immutable recipe.
     #expect(!worker.request(recipe) { _, _ in })
-    #expect(result.wait(timeout: .now() + 5) == .success)
+    #expect(result.wait(timeout: .now() + 30) == .success)
     #expect(completed.get()?.recipe == recipe)
     #expect(completed.get()?.pixels.count == recipe.width * recipe.height * 4)
     #expect(!(completed.get()?.glyphIDs.isEmpty ?? true))

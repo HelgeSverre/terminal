@@ -100,9 +100,9 @@ import Testing
     #expect(kill(child, 0) == 0, "the child runs while its session lives")
     weak let released = session
     session = nil
-    #expect(await TestEnvironment.wait(seconds: 2) { released == nil }, "something still holds the session")
+    #expect(await TestEnvironment.wait { released == nil }, "something still holds the session")
     // A child that is dead but not reaped still answers `kill`.
-    let gone = await TestEnvironment.wait(seconds: 5) { kill(child, 0) != 0 }
+    let gone = await TestEnvironment.wait { kill(child, 0) != 0 }
     #expect(gone, "the child outlived its session")
   }
 
@@ -125,6 +125,6 @@ import Testing
     defer { session.close() }
     var end: SessionEnd?
     session.onEnd = { end = $0 }
-    #expect(await TestEnvironment.wait(seconds: 3) { end != nil }, "no end while a background job holds the PTY")
+    #expect(await TestEnvironment.wait { end != nil }, "no end while a background job holds the PTY")
   }
 }

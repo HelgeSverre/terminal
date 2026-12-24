@@ -20,7 +20,7 @@ import Testing
     try withFakeApp { bundle, directory in
       // The probe answers after the fixture has had time to record its PID.
       try AccessibilitySmoke.run(bundle: bundle, reportDirectory: directory + "/reports") { probe in
-        try writeScript(#"sleep 0.4; printf '{"passed": true}' > "$6""#, to: probe)
+        try writeScript(#"sleep 2; printf '{"passed": true}' > "$6""#, to: probe)
       }
       let provenance = try readJSONObject(directory + "/reports/provenance.json")
       let status = provenance["app_exit_status"] as? [String: Any]
@@ -56,7 +56,7 @@ import Testing
     try withFakeApp(script: script) { bundle, directory in
       let failure = try #require(throws: Failure.self) {
         try AccessibilitySmoke.run(bundle: bundle, reportDirectory: directory + "/reports") { probe in
-          try writeScript(#"sleep 0.4; printf '{"passed": true}' > "$6""#, to: probe)
+          try writeScript(#"sleep 2; printf '{"passed": true}' > "$6""#, to: probe)
         }
       }
       #expect(failure.message.hasPrefix("cannot inspect process 1:"), "got: \(failure.message)")

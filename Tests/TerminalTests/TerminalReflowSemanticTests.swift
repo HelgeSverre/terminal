@@ -154,7 +154,8 @@ import TerminalInterop
     while case .pending = progress {
       #expect(turns < 100_000, "pressure replan must make finite progress")
       progress = TerminalResizeBridge.advance(core: core); turns += 1
-      if turns.isMultiple(of: 100) { Thread.sleep(forTimeInterval: 0.001) }
+      // Pending here waits for retired rows to give their budget back.
+      DocumentReflowTransaction.drainRetirementForTesting()
     }
     guard case .committed(let geometry) = progress else { Issue.record("history pressure should replan a feasible active grid: \(progress)"); return }
     #expect(geometry.columns == 1_000 && helge_terminal_history_bytes(core) < beforeBytes)

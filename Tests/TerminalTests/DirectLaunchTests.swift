@@ -32,7 +32,7 @@ import Testing
     #expect(end?.exitCode == 7)
     // The last frame is published after the end is reported, and later
     // still on a busy machine: wait for the whole last line.
-    #expect(await TestEnvironment.wait(seconds: 15) {
+    #expect(await TestEnvironment.wait {
       text().range(of: "FDS<").map { text()[$0.upperBound...].contains(">") } == true
     }, "\(text().suffix(200))")
     let shown = text().replacingOccurrences(of: "\n", with: "")

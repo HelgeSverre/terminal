@@ -12,7 +12,7 @@ import Testing
       let script = """
         printf '{"terminal_pid": %d, "columns": %d, "rows": %d, "pixel_width": \(pixelWidth), "pixel_height": 384}' \
           $$ "\(columns)" "$4" > "${11}"
-        sleep 0.3
+        sleep 2
         """
       try body(try fakeBundle(in: directory, script: script), directory + "/reports/startup-grid.json")
     }
