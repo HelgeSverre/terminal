@@ -104,6 +104,10 @@ struct TerminalDocument {
     /// The top left cell of the scaled text (OSC 66) just drawn. A combining
     /// character that follows at once is added to it.
     var scaledText: (row: Int, column: Int)?
+    /// Whether either screen may hold scaled text. Printing looks for it
+    /// only then; it is set when a block is drawn or returns to a screen,
+    /// and cleared when a line feed finds none left.
+    var scaled = false
 
     mutating func reset() {
       segmenter = TerminalText.Segmenter(legacy ? .codePoints : .cells)
@@ -296,6 +300,8 @@ struct TerminalDocument {
   // Print/segmentation state belongs beside the cells it identifies. This
   // keeps the scalar transaction self-contained across cursor/edit resets.
   private var printState = PrintState()
+  /// The cells kept aside for rows a narrower screen cut, by row; see `TerminalRowOverflow`.
+  var overflows: [UInt64: TerminalRowOverflow] = [:]
   init(columns: Int, rows: Int) {
     self.columns = columns; rowCount = rows
     blankCellCapacity = TerminalRow.blankLogicalCapacity(columns: columns)
@@ -359,20 +365,21 @@ struct TerminalDocument {
                       leftRightMargins: Bool, eraseStyle: TerminalStyle) -> Int {
     if usingAlternate {
       _ = Self.index(&alternate, columns: columns, blankCellCapacity: blankCellCapacity, recycleDiscarded: true, reverse: reverse,
-                     leftRightMargins: leftRightMargins, eraseStyle: eraseStyle,
+                     leftRightMargins: leftRightMargins, eraseStyle: eraseStyle, scaled: printState.scaled,
                      history: &history, nextRowID: &nextRowID)
       return 0
     }
     guard let removed = Self.index(&primary, columns: columns, blankCellCapacity: blankCellCapacity, recycleDiscarded: false, reverse: reverse,
-                                   leftRightMargins: leftRightMargins, eraseStyle: eraseStyle,
+                                   leftRightMargins: leftRightMargins, eraseStyle: eraseStyle, scaled: printState.scaled,
                                    history: &history, nextRowID: &nextRowID) else { return 0 }
     history.append(removed)
+    if printState.scaled { noteScaledText() }
     return 1
   }
 
   private static func index(_ screen: inout TerminalScreen, columns: Int, blankCellCapacity: Int, recycleDiscarded: Bool,
                             reverse: Bool, leftRightMargins: Bool,
-                            eraseStyle: TerminalStyle, history: inout TerminalHistory, nextRowID: inout UInt64) -> TerminalRow? {
+                            eraseStyle: TerminalStyle, scaled: Bool, history: inout TerminalHistory, nextRowID: inout UInt64) -> TerminalRow? {
     let horizontal = leftRightMargins ? (screen.leftMargin, screen.rightMargin) : (0, columns - 1)
     let inside = (horizontal.0...horizontal.1).contains(screen.cursorColumn)
     screen.pendingWrap = false
@@ -380,14 +387,14 @@ struct TerminalDocument {
       if screen.cursorRow == screen.topMargin && inside {
         _ = scrollForIndex(&screen, columns: columns, blankCellCapacity: blankCellCapacity, recycleDiscarded: recycleDiscarded, top: screen.topMargin, bottom: screen.bottomMargin,
                            left: horizontal.0, right: horizontal.1, up: false, eraseStyle: eraseStyle,
-                           history: &history, nextRowID: &nextRowID)
+                           scaled: scaled, history: &history, nextRowID: &nextRowID)
       } else if screen.cursorRow != screen.topMargin {
         screen.cursorRow = max(0, screen.cursorRow - 1)
       }
     } else if screen.cursorRow == screen.bottomMargin && inside {
       return scrollForIndex(&screen, columns: columns, blankCellCapacity: blankCellCapacity, recycleDiscarded: recycleDiscarded, top: screen.topMargin, bottom: screen.bottomMargin,
                             left: horizontal.0, right: horizontal.1, up: true, eraseStyle: eraseStyle,
-                            history: &history, nextRowID: &nextRowID)
+                            scaled: scaled, history: &history, nextRowID: &nextRowID)
     } else if screen.cursorRow != screen.bottomMargin {
       screen.cursorRow = min(screen.rows.count - 1, screen.cursorRow + 1)
     }
@@ -396,9 +403,11 @@ struct TerminalDocument {
 
   private static func scrollForIndex(_ screen: inout TerminalScreen, columns: Int, blankCellCapacity: Int, recycleDiscarded: Bool,
                                      top: Int, bottom: Int, left: Int, right: Int, up: Bool,
-                                     eraseStyle: TerminalStyle, history: inout TerminalHistory, nextRowID: inout UInt64) -> TerminalRow? {
+                                     eraseStyle: TerminalStyle, scaled: Bool, history: inout TerminalHistory, nextRowID: inout UInt64) -> TerminalRow? {
     guard top >= 0, bottom < screen.rows.count, top <= bottom else { return nil }
-    eraseScaledTextCut(in: &screen, top: top, bottom: bottom, left: left, right: right, count: 1, up: up)
+    if scaled {
+      eraseScaledTextCut(in: &screen, top: top, bottom: bottom, left: left, right: right, count: 1, up: up)
+    }
     if left != 0 || right != columns - 1 {
       scrollRectangleInPlace(&screen, columns: columns, top: top, bottom: bottom,
                              left: left, right: right, count: 1, up: up, eraseStyle: eraseStyle)
@@ -447,14 +456,16 @@ struct TerminalDocument {
   private static func wrapCursor(in screen: inout TerminalScreen, columns: Int, blankCellCapacity: Int,
                                  horizontal: (left: Int, right: Int), style: TerminalStyle,
                                  history: inout TerminalHistory, nextRowID: inout UInt64,
-                                 retainHistory: Bool) -> Int {
+                                 retainHistory: Bool, scaled: Bool) -> Int {
     var appended = 0
     let fullWidth = horizontal.left == 0 && horizontal.right == columns - 1
     screen.rows[screen.cursorRow].softWrapped = fullWidth
     let inside = (horizontal.left...horizontal.right).contains(screen.cursorColumn)
     if screen.cursorRow == screen.bottomMargin && inside {
-      eraseScaledTextCut(in: &screen, top: screen.topMargin, bottom: screen.bottomMargin,
-                         left: horizontal.left, right: horizontal.right, count: 1, up: true)
+      if scaled {
+        eraseScaledTextCut(in: &screen, top: screen.topMargin, bottom: screen.bottomMargin,
+                           left: horizontal.left, right: horizontal.right, count: 1, up: true)
+      }
       if fullWidth {
         let removed = rotateRegion(&screen.rows, top: screen.topMargin, bottom: screen.bottomMargin, up: true,
                                    columns: columns, blankCellCapacity: blankCellCapacity, eraseStyle: style,
@@ -633,14 +644,14 @@ struct TerminalDocument {
       guard state.segmenter.printableASCIIStartsCluster, !insertMode,
             screen.rows.indices.contains(screen.cursorRow),
             (0..<columns).contains(screen.cursorColumn),
-            !meetsScaledText(in: screen, wraps: screen.pendingWrap && autoWrap) else { break }
+            !(state.scaled && meetsScaledText(in: screen, wraps: screen.pendingWrap && autoWrap)) else { break }
       state.segmenter.pushPrintableASCII()
       if screen.pendingWrap && autoWrap {
         if (horizontal.0 != 0 || horizontal.1 != columns - 1), screen.cursorRow == screen.bottomMargin,
           (horizontal.0...horizontal.1).contains(screen.cursorColumn) { partialScrolls += 1 }
         appended += wrapCursor(
           in: &screen, columns: columns, blankCellCapacity: blankCellCapacity, horizontal: horizontal,
-          style: attributes.style, history: &history, nextRowID: &nextRowID, retainHistory: retainHistory)
+          style: attributes.style, history: &history, nextRowID: &nextRowID, retainHistory: retainHistory, scaled: state.scaled)
       }
       let row = screen.cursorRow, column = screen.cursorColumn
       let right = column <= horizontal.1 ? horizontal.1 : columns - 1
@@ -706,7 +717,7 @@ struct TerminalDocument {
         // A wrap on the primary screen can append history. Its scalar is
         // admitted alone, so the caller enforces history limits before
         // anything else is printed.
-        let limit = meetsScaledText(in: screen, wraps: wraps) ? consumed
+        let limit = state.scaled && meetsScaledText(in: screen, wraps: wraps) ? consumed
           : wraps && retainHistory ? min(scalars.count, consumed + 1) : scalars.count
         let maxRunScalars = min(limit - consumed, max(0, capacity) * ClusterCache.maximumScalars)
         if state.runWidths.count < maxRunScalars {
@@ -785,7 +796,7 @@ struct TerminalDocument {
               (horizontal.0...horizontal.1).contains(screen.cursorColumn) { effect.partialScrollCount += 1 }
             effect.appendedHistoryCount += wrapCursor(
               in: &screen, columns: columns, blankCellCapacity: blankCellCapacity, horizontal: horizontal,
-              style: attributes.style, history: &history, nextRowID: &nextRowID, retainHistory: retainHistory)
+              style: attributes.style, history: &history, nextRowID: &nextRowID, retainHistory: retainHistory, scaled: state.scaled)
           }
           let row = screen.cursorRow, count = end - consumed
           state.runWidths.withUnsafeBufferPointer { widths in
@@ -898,7 +909,8 @@ struct TerminalDocument {
                                     horizontal: (Int, Int), autoWrap: Bool, insertMode: Bool,
                                     state: inout PrintState, effect: inout PrintEffect) -> Bool {
     guard !state.capped, state.retainedScalars + added.count <= 64,
-          screen.rows[owner.row].firstScaledColumn(in: owner.column..<(owner.column + 2)) == nil else { return false }
+          !state.scaled || screen.rows[owner.row].firstScaledColumn(in: owner.column..<(owner.column + 2)) == nil
+    else { return false }
     let lead = screen.rows[owner.row].clusterLead(at: owner.column, scalars: &state.clusterScalars)
     let leadCount = state.clusterScalars.count
     guard leadCount > 0, leadCount + added.count <= ClusterCache.maximumScalars else { return false }
@@ -991,13 +1003,13 @@ struct TerminalDocument {
         (horizontal.0...horizontal.1).contains(screen.cursorColumn) { effect.partialScrollCount += 1 }
       effect.appendedHistoryCount += Self.wrapCursor(
         in: &screen, columns: columns, blankCellCapacity: blankCellCapacity, horizontal: horizontal,
-        style: attributes.style, history: &history, nextRowID: &nextRowID, retainHistory: retainHistory)
+        style: attributes.style, history: &history, nextRowID: &nextRowID, retainHistory: retainHistory, scaled: state.scaled)
     }
     // Text printed over scaled text (OSC 66) replaces the whole block when it
     // lands in the block's first row. In a later row the cursor first moves
     // past the block's cells, to the next line when this one has no room left.
     func clearScaledText(_ width: Int) {
-      while screen.rows.indices.contains(screen.cursorRow),
+      while state.scaled, screen.rows.indices.contains(screen.cursorRow),
             let found = screen.rows[screen.cursorRow].firstScaledColumn(
               in: screen.cursorColumn..<(screen.cursorColumn + width)),
             let scale = screen.rows[screen.cursorRow].scale(at: found) {
@@ -1236,7 +1248,7 @@ struct TerminalDocument {
                       count: Int, inserting: Bool, eraseStyle: TerminalStyle) {
     guard screen.rows.indices.contains(row), column <= right, right < columns else { return }
     let amount = min(count, right - column + 1); guard amount > 0 else { return }
-    Self.eraseScaledText(in: &screen.rows, row: row, columns: column..<(right + 1), tallOnly: true)
+    if printState.scaled { Self.eraseScaledText(in: &screen.rows, row: row, columns: column..<(right + 1), tallOnly: true) }
     if inserting {
       if column + amount <= right { screen.rows[row].shiftCells(column: column, right: right, amount: amount, inserting: true) }
       for index in column..<(column + amount) { screen.rows[row].erase(at: index, style: eraseStyle) }
@@ -1250,15 +1262,19 @@ struct TerminalDocument {
                       selective: Bool = false, respectISOProtection: Bool = false) {
     guard screen.rows.indices.contains(row) else { return }
     let lower = max(0, range.lowerBound), upper = min(columns, range.upperBound); guard lower < upper else { return }
-    Self.eraseScaledText(in: &screen.rows, row: row, columns: lower..<upper)
-    var erasedAll = lower == 0 && upper == columns
-    for column in lower..<upper {
-      if selective && screen.rows[row].isProtected(at: column) { erasedAll = false; continue }
-      if respectISOProtection && screen.rows[row].isISOProtected(at: column) { erasedAll = false; continue }
-      screen.rows[row].erase(at: column, style: style)
+    if printState.scaled { Self.eraseScaledText(in: &screen.rows, row: row, columns: lower..<upper) }
+    // One access to the row for the whole run of cells.
+    func erase(in target: inout TerminalRow) {
+      var erasedAll = lower == 0 && upper == columns
+      for column in lower..<upper {
+        if selective && target.isProtected(at: column) { erasedAll = false; continue }
+        if respectISOProtection && target.isISOProtected(at: column) { erasedAll = false; continue }
+        target.erase(at: column, style: style)
+      }
+      if erasedAll { target.softWrapped = false }
+      repairWidePairs(&target, eraseStyle: style); target.revision &+= 1
     }
-    if erasedAll { screen.rows[row].softWrapped = false }
-    repairWidePairs(&screen.rows[row], eraseStyle: style); screen.rows[row].revision &+= 1
+    erase(in: &screen.rows[row])
   }
   /// Rectangle edits retain destination row identities. Snapshot the source
   /// before writing so overlapping copies have memmove semantics, and repair
@@ -1309,7 +1325,7 @@ struct TerminalDocument {
     }
   }
   mutating func scrollRectangle(_ screen: inout TerminalScreen, top: Int, bottom: Int, left: Int, right: Int, count: Int, up: Bool, eraseStyle: TerminalStyle) {
-    Self.eraseScaledTextCut(in: &screen, top: top, bottom: bottom, left: left, right: right, count: count, up: up)
+    if printState.scaled { Self.eraseScaledTextCut(in: &screen, top: top, bottom: bottom, left: left, right: right, count: count, up: up) }
     Self.scrollRectangleInPlace(&screen, columns: columns, top: top, bottom: bottom, left: left, right: right,
                                 count: count, up: up, eraseStyle: eraseStyle)
   }
@@ -1392,7 +1408,7 @@ struct TerminalDocument {
 
   /// Whether the row the next print lands in has scaled text at or after the
   /// cursor. The scalar transaction owns that case.
-  @inline(__always)
+  @inline(never)
   private static func meetsScaledText(in screen: borrowing TerminalScreen, wraps: Bool) -> Bool {
     let row = wraps ? min(screen.rows.count - 1, screen.cursorRow + 1) : screen.cursorRow
     return screen.rows[row].firstScaledColumn(in: (wraps ? 0 : screen.cursorColumn)..<screen.rows[row].count) != nil
@@ -1420,6 +1436,19 @@ struct TerminalDocument {
         if erased { rows[line].revision &+= 1 }
       }
     }
+  }
+
+  /// The cells `row` keeps aside since a narrower screen cut it, if it has
+  /// not been edited since.
+  func overflow(of row: TerminalRow) -> TerminalRowOverflow? {
+    guard !overflows.isEmpty, let overflow = overflows[row.id], row.hasCells(of: overflow.kept) else { return nil }
+    return overflow
+  }
+
+  /// Looks again whether either screen holds scaled text: after a block was
+  /// drawn or erased, or rows came back from history.
+  mutating func noteScaledText() {
+    printState.scaled = (primary.rows + alternate.rows).contains { $0.firstScaledColumn(in: 0..<$0.count) != nil }
   }
 
   /// After rows were rewrapped or cropped: erases the scaled text that lost
@@ -1459,6 +1488,7 @@ struct TerminalDocument {
   /// erases the taller scaled text the scroll would cut in two, and that
   /// which loses rows at an edge other than the screen's. Text leaving at
   /// the top or bottom of the screen keeps the rows that remain.
+  @inline(never)
   private static func eraseScaledTextCut(in screen: inout TerminalScreen, top: Int, bottom: Int,
                                          left: Int, right: Int, count: Int, up: Bool) {
     let last = screen.rows.count - 1
@@ -1488,6 +1518,7 @@ struct TerminalDocument {
     }
   }
   mutating func eraseScaledTextCut(in screen: inout TerminalScreen, top: Int, bottom: Int, count: Int, up: Bool) {
+    guard printState.scaled else { return }
     Self.eraseScaledTextCut(in: &screen, top: top, bottom: bottom, left: 0, right: columns - 1, count: count, up: up)
   }
 
@@ -1528,5 +1559,6 @@ struct TerminalDocument {
       screen.rows[row + line].revision &+= 1
     }
     printState.scaledText = (row, column)
+    printState.scaled = true
   }
 }

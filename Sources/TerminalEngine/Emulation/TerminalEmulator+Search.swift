@@ -68,11 +68,31 @@ extension TerminalEmulator {
     // This conversion happens for one owner-admitted row only. In particular,
     // starting a search does not turn all retained scrollback into String
     // cells, and the worker retains just its current immutable page.
-    TerminalSearchRow(
-      id: row.id, revision: row.revision,
-      cells: row.cells.map { cell in
-        TerminalSearchCell(cell.text, searchKind(cell.kind), hasBackground: cell.style.background != 0)
-      }, softWrapsToNext: row.softWrapped)
+    var cells = row.cells.map { cell in
+      TerminalSearchCell(cell.text, searchKind(cell.kind), hasBackground: cell.style.background != 0)
+    }
+    // A row cut for a narrower screen is searched with the text it keeps
+    // aside. That text has no cells to show, so it is found in the last cell
+    // the row still has before the cut; the blanks after it stand for nothing.
+    if let overflow = document.overflow(of: row), !cells.isEmpty {
+      let rest = overflow.cells, cut = min(overflow.column, cells.count)
+      let last = cells[..<cut].lastIndex(where: \.participates) ?? 0
+      var kept = ""
+      for cell in 0..<rest.count {
+        let kind = rest.kind(at: cell)
+        kept += kind == 0 ? " " : (kind == 1 || kind == 2 ? rest.cell(cell).text : "")
+      }
+      while kept.hasSuffix(" ") { kept.removeLast() }
+      let lead = cells[last].kind == .lead1 || cells[last].kind == .lead2
+      let text = (lead ? cells[last].text : cut > 0 ? " " : "") + kept
+      if !kept.isEmpty, text.utf8.count <= 4096 {
+        cells[last] = TerminalSearchCell(text, lead ? cells[last].kind : .lead1, hasBackground: cells[last].hasBackground)
+        for index in max(cut, last + 1)..<cells.count where cells[index].kind == .empty {
+          cells[index] = TerminalSearchCell("", .wrapSpacer, hasBackground: cells[index].hasBackground)
+        }
+      }
+    }
+    return TerminalSearchRow(id: row.id, revision: row.revision, cells: cells, softWrapsToNext: row.softWrapped)
   }
   /// Resolves a captured search coordinate without materializing rich search
   /// cells. The source closures all route through this one ownership boundary.

@@ -386,6 +386,17 @@ private struct TerminalLegacyCapacityCell {
   var a: UInt64 = 0; var b: UInt64 = 0; var c: UInt64 = 0; var d: UInt64 = 0
   var e: UInt64 = 0; var f: UInt64 = 0; var g: UInt64 = 0; var h: UInt64 = 0
 }
+/// A row of scaled text taller than one row cannot wrap: its cells must stay
+/// under one another. When the screen becomes narrower than the row, the
+/// cells from `column` on, which no longer fit, wait here and return when it
+/// widens. They belong to the row as it was cut, `kept`: once the row is
+/// edited they are no longer its text. The document holds these by row, so
+/// that a row without any carries nothing for them.
+struct TerminalRowOverflow {
+  let kept: TerminalRow
+  let column: Int
+  let cells: TerminalRow
+}
 private final class TerminalRowStorage {
   @exclusivity(unchecked) var slots: [TerminalRowSlot]
   @exclusivity(unchecked) var payloads = TerminalRowPayloads()
@@ -395,8 +406,6 @@ private final class TerminalRowStorage {
   @exclusivity(unchecked) var styles: [TerminalStyle]
   @exclusivity(unchecked) var logicalCapacity: Int
   @exclusivity(unchecked) var detachCapacity: Int
-  // The cells a narrower screen had no room for; see `TerminalRow.overflow`.
-  @exclusivity(unchecked) var overflow: (column: Int, cells: TerminalRow)?
   init(slots: [TerminalRowSlot], payloads: TerminalRowPayloads = TerminalRowPayloads(),
        styles: [TerminalStyle] = [], logicalCapacity: Int, detachCapacity: Int) {
     self.slots = slots; self.payloads = payloads; self.styles = styles
@@ -469,7 +478,6 @@ private final class TerminalRowStorage {
     if !plain { styles.append(style) }
     slots.withUnsafeMutableBufferPointer { TerminalRowSlot(style: plain ? 0 : 1).fill($0) }
     if !payloads.isEmpty { payloads.removeAll(keepingCapacity: true) }
-    overflow = nil
   }
 }
 
@@ -721,17 +729,14 @@ struct TerminalRow: Equatable {
       storage = TerminalRowStorage(slots: storage.slots, payloads: storage.payloads, styles: storage.styles,
                                    logicalCapacity: storage.detachCapacity,
                                    detachCapacity: storage.detachCapacity)
-    } else if storage.overflow != nil { storage.overflow = nil }
+    }
     storage.compactStylesIfNeeded()
   }
-  /// A row of scaled text taller than one row cannot wrap: its cells must
-  /// stay under one another. When the screen becomes narrower than the row,
-  /// the cells from `column` on, which no longer fit, wait here and return
-  /// when it widens. They belong to the row as it was then: any edit of the
-  /// row discards them.
-  var overflow: (column: Int, cells: TerminalRow)? {
-    get { storage.overflow }
-    set { ensureUniqueForCellEdit(); storage.overflow = newValue }
+  /// Whether this row still holds the cells `other` does: the same row,
+  /// not edited since.
+  func hasCells(of other: TerminalRow) -> Bool {
+    id == other.id && (storage === other.storage || (storage.slots == other.storage.slots
+      && storage.styles == other.storage.styles && storage.payloads == other.storage.payloads))
   }
   /// Where to cut this row for a screen `limit` columns wide: at `limit`, or
   /// before the scaled text or wide character that would straddle it.
@@ -830,7 +835,12 @@ struct TerminalRow: Equatable {
     let limit = min(limit, slots.count)
     var end = start
     while end < limit {
-      if let scale = slots[end].scale {
+      let slot = slots[end]
+      // Ordinary text first: nearly every cell is one.
+      if slot.hasScalar {
+        guard slot.kind == 1 && slot.flags & 1 == 0 else { break }
+        end += 1
+      } else if let scale = slot.scale {
         // Scaled text moves whole: a row of a block that would not all fit
         // is left to the atom owner, which wraps before it.
         let run = scale.column == 0 ? (scaledRun(at: end)?.count ?? 1) : 1
@@ -995,12 +1005,13 @@ struct TerminalRow: Equatable {
   private mutating func clearPairHalves(outside range: Range<Int>, eraseStyle: TerminalStyle) {
     let lower = range.lowerBound, upper = range.upperBound
     let (clearsLeft, clearsRight) = storage.slots.withUnsafeBufferPointer { slots in
-      let left = lower > 0 && slots[lower].kind == 3 && slots[lower - 1].kind == 2 && slots[lower].scale == nil
-      let right = upper < slots.count && slots[upper - 1].kind == 2 && slots[upper].kind == 3 && slots[upper].scale == nil
+      let left = lower > 0 && slots[lower].kind == 3 && slots[lower - 1].kind == 2
+      let right = upper < slots.count && slots[upper - 1].kind == 2 && slots[upper].kind == 3
       return (left, right)
     }
-    if clearsLeft { erase(at: lower - 1, style: eraseStyle) }
-    if clearsRight { erase(at: upper, style: eraseStyle) }
+    // Cells of scaled text are no pair: their block is erased whole, elsewhere.
+    if clearsLeft, storage.slots[lower].scale == nil { erase(at: lower - 1, style: eraseStyle) }
+    if clearsRight, storage.slots[upper].scale == nil { erase(at: upper, style: eraseStyle) }
   }
   mutating func writeASCII(_ bytes: UnsafeBufferPointer<UInt8>, at column: Int, style: TerminalStyle,
                            link: String?, linkID: String? = nil, protected: Bool, isoProtected: Bool = false) {

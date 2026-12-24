@@ -330,12 +330,17 @@ final class DocumentReflowTransaction {
     /// time the cells to keep aside.
     var widened: [Int: TerminalRow] = [:]
     var tails: [Int: Range<Int>] = [:]
+    var tail: (column: Int, cells: TerminalRow)?
+    var overflows: [UInt64: TerminalRowOverflow] = [:]
     /// What a row holding scaled text more than one row tall is to a rewrap.
     /// The first row of a band of blocks with nothing else under them is
     /// rewrapped like any line, and the rows under it are made again from
     /// each row it becomes. Any other such row keeps its columns.
     enum TallRow: Equatable { case head(Int), later, fixed }
     var tallRows: [Int: TallRow] = [:]
+    /// The rows that hold scaled text at all. Nearly always none, and then
+    /// nothing below is asked of any row.
+    var scaledRows = Set<Int>()
     /// The tallest block in the row being planned, and in the row being packed.
     var plannedBand = 0
     var packedBand = 0
@@ -443,7 +448,8 @@ final class DocumentReflowTransaction {
     func row(_ index: Int) -> TerminalRow {
       let stored = index < source.history.count ? source.history[index] : source.primary.rows[index - source.history.count]
       // A row cut for a narrower screen is reflowed with the cells it kept aside.
-      guard widthChanges, let tail = stored.overflow else { return stored }
+      guard widthChanges, !source.overflows.isEmpty, let tail = source.overflows[stored.id],
+            stored.hasCells(of: tail.kept) else { return stored }
       if let whole = widened[index] { return whole }
       var whole = stored
       whole.appendBlanks(max(0, tail.column + tail.cells.count - stored.count))
@@ -514,7 +520,9 @@ final class DocumentReflowTransaction {
         }
         if index < sourceCount {
           let item = row(index)
-          let role = tallRow(index)
+          let sized = item.firstScaledColumn(in: 0..<item.count) != nil
+          if sized { scaledRows.insert(index) }
+          let role = sized ? tallRow(index) : nil
           // The rows under the first of a band are made again from it.
           if role == .later { ends.append(0); work += item.count; index += 1; return nil }
           var extent = 0
@@ -547,14 +555,15 @@ final class DocumentReflowTransaction {
         if index <= lastRelevant {
           let item = row(index); var cell = 0
           if index == source.history.count { oldScreenStart = plannedCount }
-          let role = tallRow(index)
+          let sized = !scaledRows.isEmpty && scaledRows.contains(index)
+          let role = sized ? tallRow(index) : nil
           if role == .later { work += 1; index += 1; return nil }
           while cell <= ends[index] {
             let atEnd = cell == ends[index]
             let kind: UInt8 = atEnd ? 0 : item.reflowKind(at: cell)
             let nominal = !atEnd && (kind == 2 || item.flags(at: cell) & 1 != 0) ? 2 : 1
             let width = min(nominal, geometry.columns)
-            let together = atEnd ? 0 : item.reflowRun(at: cell, fitting: geometry.columns)
+            let together = atEnd || !sized ? 0 : item.reflowRun(at: cell, fitting: geometry.columns)
             let wrapsAtom = !atEnd && kind != 3 && kind != 4 && plannedColumn + max(width, together) > geometry.columns
             if index == cursorSource && cell == cursorBoundary && source.primary.pendingWrap {
               start = min(max(oldScreenStart, plannedCount - geometry.rows + 1), plannedCount)
@@ -634,7 +643,8 @@ final class DocumentReflowTransaction {
           index = retainedStart; phase = .history; return nil
         }
         let item = row(index)
-        let role = tallRow(index)
+        let sized = !scaledRows.isEmpty && scaledRows.contains(index)
+        let role = sized ? tallRow(index) : nil
         if role == .later {
           // What names this row is pointed at the row its band's first row went to.
           if let target = current?.id ?? output!.last?.id {
@@ -657,7 +667,7 @@ final class DocumentReflowTransaction {
         let nominal = kind == 2 || flags & 1 != 0 ? 2 : 1
         let occupied = kind == 2 ? 2 : 1
         let width = min(nominal, geometry.columns)
-        let together = atEnd ? 0 : item.reflowRun(at: sourceColumn, fitting: geometry.columns)
+        let together = atEnd || !sized ? 0 : item.reflowRun(at: sourceColumn, fitting: geometry.columns)
         let wrapsAtom = !atEnd && kind != 3 && kind != 4 && column + max(width, together) > geometry.columns
         mapBoundary(sourceIndex: index, sourceColumn: sourceColumn, after: true)
         primarySelection?.mapBoundary(source: item.id, column: sourceColumn, output: current?.id, targetColumn: column, after: true)
@@ -671,10 +681,10 @@ final class DocumentReflowTransaction {
         mapBoundary(sourceIndex: index, sourceColumn: sourceColumn, after: false)
         primarySelection?.mapBoundary(source: item.id, column: sourceColumn, output: current?.id, targetColumn: column, after: false)
         guard !atEnd else {
-          if let tail = tails[index], current != nil {
+          if !tails.isEmpty, let tail = tails[index], current != nil {
             var rest = TerminalRow(columns: tail.count)
             rest.copyCells(from: item, range: tail, to: 0)
-            current!.overflow = (tail.lowerBound, rest)
+            self.tail = (tail.lowerBound, rest)
           }
           if !continues(index) { finish(soft: false); work += geometry.columns }
           sourceColumn = 0; enteredRow = false; index += 1; work += 1; return nil
@@ -783,7 +793,8 @@ final class DocumentReflowTransaction {
         if let prompt = alternate.promptAnchor, !alternateRows.contains(where: { $0.id == prompt.row }) { alternate.retirePromptAnchor() }
         alternate.keyboardFlags = source.alternate.keyboardFlags; alternate.keyboardStack = source.alternate.keyboardStack
         alternate.cursorVisible = source.alternate.cursorVisible; alternate.cursorShape = source.alternate.cursorShape
-        working!.alternate = alternate; phase = .complete
+        if widthChanges { working!.overflows = overflows }
+        working!.alternate = alternate; working!.noteScaledText(); phase = .complete
       case .complete:
         primarySelection?.complete(); alternateSelection?.complete()
         return .ready
@@ -804,7 +815,9 @@ final class DocumentReflowTransaction {
     // Rows of scaled text more than one row tall stay under one another:
     // they are never joined to the row before or after.
     func continues(_ sourceIndex: Int) -> Bool {
-      guard sourceIndex < lastRelevant, row(sourceIndex).softWrapped, tallRow(sourceIndex) != .fixed else { return false }
+      guard sourceIndex < lastRelevant, row(sourceIndex).softWrapped else { return false }
+      if scaledRows.isEmpty { return true }
+      guard tallRow(sourceIndex) != .fixed else { return false }
       var next = sourceIndex + 1
       while next < lastRelevant, tallRow(next) == .later { next += 1 }
       return tallRow(next) != .fixed
@@ -837,7 +850,9 @@ final class DocumentReflowTransaction {
         current!.softWrapped = soft
         primarySelection?.finish(&current!, ordinal: packedCount, mutable: packedCount >= start)
         output!.append(current!)
+        if let tail { overflows[current!.id] = TerminalRowOverflow(kept: current!, column: tail.column, cells: tail.cells) }
       }
+      tail = nil
       packedCount += 1
       // The other rows of the blocks whose first row this was.
       if packedBand > 1 {

@@ -244,7 +244,8 @@ import Testing
   }
 
   @Test func crashRecoveryKeepsScaledText() throws {
-    let source = try terminal("x" + sized("s=2:n=1:d=2:v=2:h=1", "ab") + "y\r\nz\r\n" + sized("n=1:d=2:w=1", "hi") + "\r\nlast")
+    let source = try terminal("x" + sized("s=2:n=1:d=2:v=2:h=1", "ab") + "y\r\nz\r\n" + sized("n=1:d=2:w=1", "hi") + "\r\n"
+                              + sized("w=2", "W") + "last")
     let capture = source.core.recoveryCapture(maximumBytes: 1 << 20)
     var text: String?
     while text == nil { text = capture.advance() }
@@ -253,6 +254,8 @@ import Testing
     copy.core.seedRecovery(try #require(text))
     #expect(try picture(copy).prefix(4) == picture(source).prefix(4))
     #expect(try cells(copy)[1][2].scale == cells(source)[1][2].scale && cells(copy)[2][0].scale == cells(source)[2][0].scale)
+    // Text given a width alone keeps it too.
+    #expect(try cells(copy)[3][0].scale == TextScale(scale: 1, width: 2) && cells(source)[3][0].scale == cells(copy)[3][0].scale)
     // The marks are not escape codes: a damaged or foreign one draws nothing it was not given.
     let odd = try #require(HeadlessTerminal(columns: 12, rows: 5))
     let open = TerminalRecoveryCapture.scaledOpen, middle = TerminalRecoveryCapture.scaledMiddle
@@ -316,6 +319,16 @@ import Testing
     #expect(page.resize(columns: 3, rows: 4))
     #expect(try picture(page)[0] == "a+.")
     #expect(try copied(page, from: (0, 0), to: (0, 3)) == "ab beside")
+    // Find looks in it too, and shows the match at the end of the row.
+    func found(_ query: String) -> Bool {
+      var result = page.beginSearch(query)
+      for _ in 0..<10_000 where result == .working { result = page.advanceSearch() }
+      if case .found = result { return true }
+      return false
+    }
+    #expect(found("beside") && found("ab be") && !found("nothing"))
+    page.feed("\u{1b}[1;1HX")
+    #expect(!found("beside"))
   }
 
   /// Scaled text under everything that edits, scrolls and resizes the grid:

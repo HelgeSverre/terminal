@@ -132,7 +132,9 @@ runs only in a terminal that answers glyph coverage queries
 ([#33](https://github.com/HelgeSverre/terminal/issues/33)). Scaled text
 (OSC 66 `s=`), the one capability ucs-detect probed for and did not find in
 those runs, was added afterwards
-([#32](https://github.com/HelgeSverre/terminal/issues/32)). The summaries are in
+([#32](https://github.com/HelgeSverre/terminal/issues/32)): run alone in this
+terminal on 2026-12-25, ucs-detect 2.3.13 reports `text_sizing` with both
+`width` and `scale` true. The summaries are in
 [reports/unicode-comparison-2026-12-16](../reports/unicode-comparison-2026-12-16/README.md)
 and [reports/unicode-comparison-2026-12-17](../reports/unicode-comparison-2026-12-17/README.md).
 

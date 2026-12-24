@@ -467,7 +467,7 @@ final class TerminalSelection {
         }
         // A row cut for a narrower screen still has the rest of its text,
         // kept aside: a selection that runs to the row's end copies it too.
-        if span.columns.upperBound == row.count, let rest = row.overflow?.cells {
+        if span.columns.upperBound == row.count, let rest = document.overflow(of: row)?.cells {
           var kept = ""
           for cell in 0..<rest.count {
             let kind = rest.kind(at: cell)
