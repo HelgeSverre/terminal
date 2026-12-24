@@ -24,8 +24,25 @@ import TerminalInterop
   static func hit(_ snapshot: TerminalSnapshot, row: Int, column: Int) -> TerminalSelectionHit {
     snapshot.selectionPresentation!.hit(row: row, boundary: column, affinity: .before)!
   }
+  /// Whether a test is holding the retirement queue still. The suite is
+  /// serialized, so one test at a time reads and writes this.
+  nonisolated(unsafe) private static var retirementPaused = false
+  /// Runs `body` with replaced selections kept from being released, for the
+  /// tests of admission under that backpressure.
+  static func withRetirementPaused(_ body: () -> Void) {
+    TerminalSelection.drainRetirementForTesting()
+    TerminalSelection.withRetirementPausedForTesting {
+      retirementPaused = true; defer { retirementPaused = false }
+      body()
+    }
+    TerminalSelection.drainRetirementForTesting()
+  }
   static func perform(_ core: OpaquePointer, _ action: TerminalSelectionAction) -> TerminalSelectionProgress {
-    finish(core, TerminalSelectionBridge.begin(core: core, action: action))
+    // A replaced selection gives its admission slot back on a utility queue.
+    // A test that is not about that backpressure waits for it: on a busy
+    // machine the queue falls behind and the fifth gesture is refused.
+    if !retirementPaused { TerminalSelection.drainRetirementForTesting() }
+    return finish(core, TerminalSelectionBridge.begin(core: core, action: action))
   }
   static func finish(_ core: OpaquePointer, _ initial: TerminalSelectionProgress) -> TerminalSelectionProgress {
     var result = initial
@@ -91,9 +108,6 @@ import TerminalInterop
     defer { helge_terminal_destroy(core) }
     feed(core, "abcde\r\nABCDE")
     func drag(_ start: (Int, Int), _ end: (Int, Int), _ granularity: TerminalSelectionGranularity = .character) {
-      // This fixture checks pointer ranges, not retirement backpressure
-      // (which has a dedicated paused-queue control below).
-      TerminalSelection.drainRetirementForTesting()
       let begin = perform(core, .begin(hit(snapshot(core), row: start.0, column: start.1), granularity: granularity))
       guard case .completed = begin else { Issue.record("pointer begin: \(begin)"); return }
       let extend = perform(core, .extend(hit(snapshot(core), row: end.0, column: end.1)))
@@ -134,14 +148,12 @@ import TerminalInterop
     helge_terminal_set_history_limit(core, 0)
     #expect(copy(core) == nil, "selection does not pin 50k rows against eviction")
 
-    TerminalSelection.drainRetirementForTesting()
-    TerminalSelection.withRetirementPausedForTesting {
+    withRetirementPaused {
       for _ in 0..<4 { select(core, snapshot(core), (2, 0), (2, 1)) }
       let result = perform(core, .range(start: hit(snapshot(core), row: 2, column: 0), end: hit(snapshot(core), row: 2, column: 1), mode: .linear))
       if case .rejected(.busy) = result {} else { Issue.record("retiring proof storage retains its admission slot"); return }
       #expect(snapshot(core).selection.phase == .committed, "resource rejection preserves the current selection")
     }
-    TerminalSelection.drainRetirementForTesting()
     select(core, snapshot(core), (2, 0), (2, 1))
     #expect(copy(core) == "x", "retirement releases admission only after resources are dropped")
   }
@@ -189,8 +201,7 @@ import TerminalInterop
       "copy-byte rejection preserves valid selection geometry")
     #expect(rejected.selection.issue == .limitExceeded && rejected.selection.revision > selected.selection.revision,
       "copy-byte rejection publishes its issue")
-    TerminalSelection.drainRetirementForTesting()
-    TerminalSelection.withRetirementPausedForTesting {
+    withRetirementPaused {
       if case .rejected(.limitExceeded) = perform(core, .copy(expectedSelectionRevision: snapshot(core).selection.revision)) {}
       else { Issue.record("repeated oversized copy reaches byte cap"); return }
       let admission = TerminalSelectionBridge.begin(core: core, action: .copy(expectedSelectionRevision: snapshot(core).selection.revision))
@@ -198,11 +209,10 @@ import TerminalInterop
         Issue.record("retired copy buffer must retain admission credit until its storage is released"); return
       }
     }
-    TerminalSelection.drainRetirementForTesting()
     select(core, rejected, (0, 0), (0, 1))
     #expect(copy(core) == cluster && snapshot(core).selection.issue == nil,
       "rejected copy retires its buffer and releases pending work for recovery")
-    TerminalSelection.withRetirementPausedForTesting {
+    withRetirementPaused {
       let first = copy(core), second = copy(core)
       #expect(first == cluster && second == cluster,
         "successful immutable transfer admits sequential copies without waiting for utility retirement")
@@ -322,7 +332,7 @@ import TerminalInterop
   @Test static func finishedWordJobsDoNotHoldTheirSlots() {
     var cores: [OpaquePointer] = []
     defer { cores.forEach { helge_terminal_destroy($0) } }
-    TerminalSelection.withRetirementPausedForTesting {
+    withRetirementPaused {
       for index in 0..<12 {
         let core = helge_terminal_create(16, 3)!
         cores.append(core)
