@@ -316,6 +316,23 @@ import TerminalInterop
       }
     }
     #expect(inked[0] > 10 && inked[1] > 10, "the letter spans both rows: \(inked)")
+
+    // Half-size text keeps its own width: two letters fill one cell, and a
+    // right-aligned one sits at the right edge of its block.
+    SnapshotBridgeTests.feed(core, "\u{1b}[2J\u{1b}[H\u{1b}]66;n=1:d=2:w=1;AA\u{7}\u{1b}]66;s=2:w=1:n=1:d=2:h=1;A\u{7}")
+    let small = RenderRequest(snapshot: try #require(SnapshotBridge.read(core, scroll: 0, now: 0).snapshot),
+      width: width, height: height, inset: 0, cellWidth: cellWidth, cellHeight: cellHeight, fontSize: 14,
+      focused: true, linkUnderline: [], cursorVisible: false)
+    func ink(_ columns: Range<Int>) -> Int {
+      (0..<height).reduce(0) { total, y in total + columns.filter { result[(y * width + $0) * 4 + 2] > 128 }.count }
+    }
+    for _ in 0..<400 {
+      result = try #require(await render(small, using: rendering))
+      if ink(0..<cellWidth) > 0 && ink(cellWidth..<(cellWidth * 3)) > 0 { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(ink(0..<(cellWidth / 2)) > 0 && ink((cellWidth / 2)..<cellWidth) > 0, "two half-size letters in one cell")
+    #expect(ink(cellWidth..<(cellWidth * 2)) == 0 && ink((cellWidth * 2)..<(cellWidth * 3)) > 0, "right-aligned")
   }
 
   @Test static func metalFractionalViewportClipsGuardRowAndBlinkHidesInk() async throws {

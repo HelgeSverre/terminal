@@ -748,8 +748,10 @@ public final class TerminalRendering: @unchecked Sendable {
                     row.cells[c + cells].scale == scale.at(column: cells, row: scale.row) { cells += 1 }
               let blockWidth = request.cellWidth * scale.columns
               let blockHeight = request.cellHeight * scale.scale
-              // Smaller text has a smaller box, placed inside the block.
-              let width = max(1, Int((Float(blockWidth) * scale.fraction).rounded()))
+              // The text is as wide as its characters at their size, up to
+              // the block's width; smaller text is then placed in the block.
+              let advance = Float(TextScale.cells(of: cell.text) * request.cellWidth * scale.scale) * scale.fraction
+              let width = max(1, min(blockWidth, Int(advance.rounded())))
               let height = max(1, Int((Float(blockHeight) * scale.fraction).rounded()))
               let left = scale.horizontal == 1 ? blockWidth - width
                 : scale.horizontal == 2 ? (blockWidth - width) / 2 : 0

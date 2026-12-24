@@ -395,6 +395,8 @@ private final class TerminalRowStorage {
   @exclusivity(unchecked) var styles: [TerminalStyle]
   @exclusivity(unchecked) var logicalCapacity: Int
   @exclusivity(unchecked) var detachCapacity: Int
+  // The cells a narrower screen had no room for; see `TerminalRow.overflow`.
+  @exclusivity(unchecked) var overflow: (column: Int, cells: TerminalRow)?
   init(slots: [TerminalRowSlot], payloads: TerminalRowPayloads = TerminalRowPayloads(),
        styles: [TerminalStyle] = [], logicalCapacity: Int, detachCapacity: Int) {
     self.slots = slots; self.payloads = payloads; self.styles = styles
@@ -467,6 +469,7 @@ private final class TerminalRowStorage {
     if !plain { styles.append(style) }
     slots.withUnsafeMutableBufferPointer { TerminalRowSlot(style: plain ? 0 : 1).fill($0) }
     if !payloads.isEmpty { payloads.removeAll(keepingCapacity: true) }
+    overflow = nil
   }
 }
 
@@ -718,8 +721,24 @@ struct TerminalRow: Equatable {
       storage = TerminalRowStorage(slots: storage.slots, payloads: storage.payloads, styles: storage.styles,
                                    logicalCapacity: storage.detachCapacity,
                                    detachCapacity: storage.detachCapacity)
-    }
+    } else if storage.overflow != nil { storage.overflow = nil }
     storage.compactStylesIfNeeded()
+  }
+  /// A row of scaled text taller than one row cannot wrap: its cells must
+  /// stay under one another. When the screen becomes narrower than the row,
+  /// the cells from `column` on, which no longer fit, wait here and return
+  /// when it widens. They belong to the row as it was then: any edit of the
+  /// row discards them.
+  var overflow: (column: Int, cells: TerminalRow)? {
+    get { storage.overflow }
+    set { ensureUniqueForCellEdit(); storage.overflow = newValue }
+  }
+  /// Where to cut this row for a screen `limit` columns wide: at `limit`, or
+  /// before the scaled text or wide character that would straddle it.
+  func cut(atMost limit: Int) -> Int {
+    guard limit < count else { return count }
+    if let run = scaledRun(at: limit) { return run.lowerBound }
+    return limit > 0 && kind(at: limit) == 3 ? limit - 1 : limit
   }
 
   mutating func setCell(_ cell: TerminalCell, at index: Int) {

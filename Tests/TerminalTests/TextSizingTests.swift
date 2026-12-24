@@ -187,11 +187,34 @@ import Testing
     #expect(heading.resize(columns: 8, rows: 6))
     let narrow = try picture(heading)
     #expect(narrow.prefix(2) == ["a+b+c+..", "a+b+c+.."] && narrow.contains("body tex"))
-    // Narrower than the text: the blocks that lose cells are erased, the rest stay.
+    // Narrower than the text: the blocks with no room wait, whole, and
+    // return with the width. Ordinary text beside them does too.
     #expect(heading.resize(columns: 5, rows: 6))
     let cut = try picture(heading)
     #expect(cut.contains("a+b+."), "\(cut)")
     #expect(try picture(heading).allSatisfy { !$0.contains("c") })
+    #expect(heading.resize(columns: 20, rows: 5))
+    let back = try picture(heading)
+    #expect(back.prefix(3) == ["a+b+c+..............", "a+b+c+..............", "body text here......"], "\(back)")
+    let beside = try terminal(sized("s=2", "ab") + " beside\r\nbelow\r\n", columns: 16, rows: 4)
+    let whole = try picture(beside)
+    #expect(whole.prefix(2) == ["a+b+ beside.....", "a+b+below......."])
+    #expect(beside.resize(columns: 3, rows: 4) && beside.resize(columns: 16, rows: 4))
+    let restored = try picture(beside)
+    #expect(restored == whole, "\(restored)")
+    // In history as well.
+    let scrolled = try terminal(sized("s=2", "abc") + "\r\n\r\n1\r\n2\r\n3\r\n4\r\n5", columns: 12, rows: 3)
+    let before = try picture(scrolled, scrolledBack: 4)
+    #expect(before.prefix(2) == ["a+b+c+......", "a+b+c+......"])
+    #expect(scrolled.resize(columns: 4, rows: 3) && scrolled.resize(columns: 12, rows: 3))
+    #expect(try picture(scrolled, scrolledBack: 4) == before)
+    // What is kept aside belongs to the row as it was: an edit discards it.
+    let edited = try terminal(sized("s=2", "ab") + " beside", columns: 16, rows: 4)
+    #expect(edited.resize(columns: 4, rows: 4))
+    edited.feed("\u{1b}[1;1H\u{1b}[K")
+    #expect(edited.resize(columns: 16, rows: 4))
+    let blank = try picture(edited)
+    #expect(blank.allSatisfy { $0 == "................" }, "\(blank)")
     // The alternate screen is cropped, with the same rule.
     let alternate = try terminal("\u{1b}[?1049h" + sized("s=2", "ab"), columns: 12, rows: 5)
     #expect(alternate.resize(columns: 3, rows: 5))

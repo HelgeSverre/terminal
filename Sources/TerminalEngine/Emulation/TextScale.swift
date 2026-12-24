@@ -34,6 +34,11 @@ package struct TextScale: Equatable, Hashable, Decodable, Sendable {
   /// This cell's position in the block, from its top left.
   package var column: Int { Int(raw >> 18 & 63) }
   package var row: Int { Int(raw >> 24 & 7) }
+  /// The cells `text` takes at the terminal's own size, a character at a
+  /// time. Smaller text is drawn that wide, scaled, inside its block.
+  package static func cells(of text: String) -> Int {
+    TerminalText.clusters(in: text).reduce(0) { $0 + max(1, TerminalText.cellWidth(of: $1)) }
+  }
   /// The same block, seen from the cell at `column`, `row` of it.
   package func at(column: Int, row: Int) -> TextScale {
     TextScale(raw: raw & 0x3ffff | UInt32(column) << 18 | UInt32(row) << 24)!

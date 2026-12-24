@@ -326,6 +326,10 @@ final class DocumentReflowTransaction {
     /// Rows other state names by identity, and the new row each one starts in.
     let trackedRows: Set<UInt64>
     var mappedRows: [UInt64: UInt64] = [:]
+    /// Rows with their kept-aside cells put back, and for each row cut this
+    /// time the cells to keep aside.
+    var widened: [Int: TerminalRow] = [:]
+    var tails: [Int: Range<Int>] = [:]
 
     init(source: TerminalDocument, geometry: TerminalResizeGeometry, anchor: UInt64?, promptEraseStyle: TerminalStyle?,
          historyRows: Int, historyBytes: Int, lease: ReflowReservationLedger.Lease, alternateResources: UInt64,
@@ -343,18 +347,42 @@ final class DocumentReflowTransaction {
     var cursorSource: Int { source.history.count + source.primary.cursorRow }
     var savedSource: Int { source.history.count + source.primary.savedRow }
     var cursorBoundary: Int {
+      if let boundary = boundaries.cursor { return boundary }
       let column = source.primary.cursorColumn
-      if source.primary.pendingWrap { return column + 1 }
-      return column > 0 && source.primary.rows[source.primary.cursorRow].kind(at: column) == 3 ? column - 1 : column
+      let boundary = uncut(cursorSource, source.primary.pendingWrap ? column + 1
+        : column > 0 && source.primary.rows[source.primary.cursorRow].kind(at: column) == 3 ? column - 1 : column)
+      boundaries.cursor = boundary
+      return boundary
     }
     var savedBoundary: Int {
+      if let boundary = boundaries.saved { return boundary }
       let column = source.primary.savedColumn
-      if source.primary.savedPendingWrap { return column + 1 }
-      return column > 0 && source.primary.rows[source.primary.savedRow].kind(at: column) == 3 ? column - 1 : column
+      let boundary = uncut(savedSource, source.primary.savedPendingWrap ? column + 1
+        : column > 0 && source.primary.rows[source.primary.savedRow].kind(at: column) == 3 ? column - 1 : column)
+      boundaries.saved = boundary
+      return boundary
+    }
+    var boundaries: (cursor: Int?, saved: Int?) = (nil, nil)
+    /// A row of scaled text more than one row tall is cut, not wrapped: a
+    /// cursor past the cut stays in the row, at its last column.
+    func uncut(_ index: Int, _ boundary: Int) -> Int {
+      guard widthChanges else { return boundary }
+      let item = row(index)
+      guard item.hasTallScaledText else { return boundary }
+      let cut = item.cut(atMost: geometry.columns)
+      return min(boundary, cut < geometry.columns ? cut : geometry.columns - 1)
     }
     var widthChanges: Bool { source.columns != geometry.columns }
     func row(_ index: Int) -> TerminalRow {
-      index < source.history.count ? source.history[index] : source.primary.rows[index - source.history.count]
+      let stored = index < source.history.count ? source.history[index] : source.primary.rows[index - source.history.count]
+      // A row cut for a narrower screen is reflowed with the cells it kept aside.
+      guard widthChanges, let tail = stored.overflow else { return stored }
+      if let whole = widened[index] { return whole }
+      var whole = stored
+      whole.appendBlanks(max(0, tail.column + tail.cells.count - stored.count))
+      whole.copyCells(from: tail.cells, range: 0..<tail.cells.count, to: tail.column)
+      widened[index] = whole
+      return whole
     }
     func outputEntry(_ index: Int) -> TerminalHistory.RetainedRow {
       if widthChanges { return output!.retainedRow(at: index) }
@@ -418,9 +446,9 @@ final class DocumentReflowTransaction {
           var extent = 0
           for cell in 0..<item.count where item.kind(at: cell) != 0 || item.style(at: cell).background != 0 { extent = cell + 1 }
           // A row of scaled text more than one row tall keeps its columns,
-          // so what the new width has no room for is dropped, not wrapped.
-          let tall = item.hasTallScaledText
-          if tall { extent = min(extent, geometry.columns) }
+          // so what the new width has no room for is kept aside, not wrapped.
+          let tall = item.hasTallScaledText, content = extent
+          if tall { extent = min(extent, item.cut(atMost: geometry.columns)) }
           extent = max(extent, primarySelection?.extent(item.id) ?? 0)
           if let anchors = graphicsAnchors[item.id] {
             extent = max(extent, min(source.columns, (anchors.map(\.column).max() ?? 0) + 1))
@@ -429,6 +457,7 @@ final class DocumentReflowTransaction {
           if item.softWrapped && !tall { extent = source.columns }
           if index == cursorSource { extent = max(extent, min(source.columns, cursorBoundary)) }
           if index == savedSource { extent = max(extent, min(source.columns, savedBoundary)) }
+          if tall && content > extent { tails[index] = extent..<content }
           ends.append(extent)
           work += item.count * 2; index += 1; return nil
         }
@@ -552,6 +581,11 @@ final class DocumentReflowTransaction {
         mapBoundary(sourceIndex: index, sourceColumn: sourceColumn, after: false)
         primarySelection?.mapBoundary(source: item.id, column: sourceColumn, output: current?.id, targetColumn: column, after: false)
         guard !atEnd else {
+          if let tail = tails[index], current != nil {
+            var rest = TerminalRow(columns: tail.count)
+            rest.copyCells(from: item, range: tail, to: 0)
+            current!.overflow = (tail.lowerBound, rest)
+          }
           if !continues(index) { finish(soft: false); work += geometry.columns }
           sourceColumn = 0; enteredRow = false; index += 1; work += 1; return nil
         }
