@@ -12,6 +12,7 @@ final class RecordingTransport: TerminalTransport, @unchecked Sendable {
   private var storedStarts = 0
   var connection: TerminalConnection? { lock.lock(); defer { lock.unlock() }; return storedConnection }
   var sent: String { lock.lock(); defer { lock.unlock() }; return String(decoding: storedSent, as: UTF8.self) }
+  var sentBytes: Data { lock.lock(); defer { lock.unlock() }; return storedSent }
   var sizes: [[Int]] { lock.lock(); defer { lock.unlock() }; return storedSizes }
   var closes: Int { lock.lock(); defer { lock.unlock() }; return storedCloses }
   var starts: Int { lock.lock(); defer { lock.unlock() }; return storedStarts }

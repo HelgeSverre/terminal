@@ -4,15 +4,6 @@ import Testing
 @testable import TerminalUI
 
 @Suite(.serialized) @MainActor enum LinkTargetPreviewTests {
-  private final class Line: TerminalTransport, @unchecked Sendable {
-    private let lock = NSLock()
-    private var storedConnection: TerminalConnection?
-    var connection: TerminalConnection? { lock.lock(); defer { lock.unlock() }; return storedConnection }
-    func start(_ connection: TerminalConnection, columns: Int, rows: Int) {
-      lock.lock(); storedConnection = connection; lock.unlock()
-    }
-    func send(_ bytes: Data) {}
-  }
   private final class HoverWindow: NSWindow {
     var pointer = NSPoint.zero
     override var isKeyWindow: Bool { true }
@@ -21,7 +12,7 @@ import Testing
 
   @Test static func cursorUpdatesDoNotDismissCommandHover() async throws {
     _ = NSApplication.shared
-    let line = Line()
+    let line = RecordingTransport()
     let session = TerminalSession(transport: line)
     let view = TerminalCanvasView(frame: NSRect(x: 0, y: 0, width: 600, height: 300),
       session: session, rendering: nil, clipboard: nil)

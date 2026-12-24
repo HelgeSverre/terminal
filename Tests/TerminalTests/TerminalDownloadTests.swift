@@ -104,16 +104,8 @@ import TerminalInterop
     #expect(next.generation.isLive, "files after reset belong to a fresh generation")
   }
 
-  private final class Transport: TerminalTransport, @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: TerminalConnection?
-    var connection: TerminalConnection? { lock.lock(); defer { lock.unlock() }; return stored }
-    func start(_ connection: TerminalConnection, columns: Int, rows: Int) { lock.lock(); stored = connection; lock.unlock() }
-    func send(_ bytes: Data) {}
-  }
-
   @Test @MainActor func sessionDeliversMetadataThenExplicitDataAndInvalidatesOnClose() async throws {
-    let transport = Transport(), payload = Data("received file".utf8)
+    let transport = RecordingTransport(), payload = Data("received file".utf8)
     let session = TerminalSession(transport: transport)
     defer { session.close() }
     var offers: [TerminalDownloadRequest] = []

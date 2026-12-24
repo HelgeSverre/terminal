@@ -4,21 +4,6 @@ import Testing
 @testable import TerminalHost
 @testable import TerminalUI
 
-/// Records the bytes leaving the real view/session/encoder path.
-private final class DropTransport: TerminalTransport, @unchecked Sendable {
-  private let lock = NSLock()
-  private var storedConnection: TerminalConnection?
-  private var storedBytes = Data()
-  var connection: TerminalConnection? { lock.lock(); defer { lock.unlock() }; return storedConnection }
-  var bytes: Data { lock.lock(); defer { lock.unlock() }; return storedBytes }
-  func start(_ connection: TerminalConnection, columns: Int, rows: Int) {
-    lock.lock(); storedConnection = connection; lock.unlock()
-  }
-  func send(_ bytes: Data) { lock.lock(); storedBytes.append(bytes); lock.unlock() }
-  func resize(columns: Int, rows: Int, pixelWidth: Int, pixelHeight: Int) {}
-  func close() { lock.lock(); storedConnection = nil; lock.unlock() }
-}
-
 @MainActor private final class FileDrop: NSObject, NSDraggingInfo {
   let draggingPasteboard = NSPasteboard(name: .init("terminal-drop-test-\(UUID().uuidString)"))
   var draggingDestinationWindow: NSWindow? { nil }
@@ -43,7 +28,7 @@ private final class DropTransport: TerminalTransport, @unchecked Sendable {
 @Suite(.serialized) @MainActor struct DropInputTests {
   @Test func fileDropIsBracketedAndTheFollowingMouseReportIsOutsideThePaste() async throws {
     _ = NSApplication.shared
-    let transport = DropTransport()
+    let transport = RecordingTransport()
     let session = TerminalSession(transport: transport)
     defer { session.close() }
     let view = TerminalCanvasView(frame: NSRect(x: 0, y: 0, width: 1000, height: 1000), session: session,
@@ -68,7 +53,7 @@ private final class DropTransport: TerminalTransport, @unchecked Sendable {
     view.mouseMoved(with: move)
     let expected = Data(("\u{1b}[200~'" + path.replacingOccurrences(of: "'", with: "'\\''")
       + "'\u{1b}[201~\u{1b}[<35;114;47M").utf8)
-    #expect(await TestEnvironment.wait { transport.bytes == expected },
-      "actual wire bytes: \(String(decoding: transport.bytes, as: UTF8.self).debugDescription)")
+    #expect(await TestEnvironment.wait { transport.sentBytes == expected },
+      "actual wire bytes: \(String(decoding: transport.sentBytes, as: UTF8.self).debugDescription)")
   }
 }

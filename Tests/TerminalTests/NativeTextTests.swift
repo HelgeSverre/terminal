@@ -104,7 +104,7 @@ import Testing
   }
 
   @MainActor @Test func nativeClientPreservesAttributesAndCommitsOnlyPendingStorage() async throws {
-    let transport = HistoryPageTransport()
+    let transport = RecordingTransport()
     let session = TerminalSession(transport: transport)
     defer { session.close() }
     let view = TerminalCanvasView(frame: .zero, session: session, rendering: nil, clipboard: nil)

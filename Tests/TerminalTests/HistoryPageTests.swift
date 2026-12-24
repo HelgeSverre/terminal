@@ -4,20 +4,6 @@ import Testing
 import TerminalInterop
 @testable import TerminalHost
 
-final class HistoryPageTransport: TerminalTransport, @unchecked Sendable {
-  private let lock = NSLock()
-  private var endpoint: TerminalConnection?
-  private var output = Data()
-  var connection: TerminalConnection? { lock.lock(); defer { lock.unlock() }; return endpoint }
-  var sent: String { lock.lock(); defer { lock.unlock() }; return String(decoding: output, as: UTF8.self) }
-  func start(_ connection: TerminalConnection, columns: Int, rows: Int) {
-    lock.lock(); endpoint = connection; lock.unlock()
-  }
-  func send(_ bytes: Data) { lock.lock(); output.append(bytes); lock.unlock() }
-  func resize(columns: Int, rows: Int, pixelWidth: Int, pixelHeight: Int) {}
-  func close() { lock.lock(); endpoint = nil; lock.unlock() }
-}
-
 @Suite(.serialized) @MainActor struct HistoryPageTests {
   @Test func pagesAreBoundedOrderedAndRetainedAcrossOutput() throws {
     let core = try #require(helge_terminal_create(20, 3))
@@ -63,7 +49,7 @@ final class HistoryPageTransport: TerminalTransport, @unchecked Sendable {
   }
 
   @Test func sessionFetchOrdersAfterOutputAndBoundsPendingMainCallbacks() async throws {
-    let transport = HistoryPageTransport()
+    let transport = RecordingTransport()
     let session = TerminalSession(transport: transport)
     defer { session.close() }
     var observed = false

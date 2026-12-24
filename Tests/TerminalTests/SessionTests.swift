@@ -16,6 +16,14 @@ import TerminalInterop
     ownedSessions.append(session)
     return session
   }
+  /// A new directory of its own for a child's receipts. The caller removes it.
+  static func fixtureDirectory(_ name: String) -> URL {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("\(name)-\(UUID().uuidString)", isDirectory: true)
+    do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false) }
+    catch { Issue.record("could not create the \(name) fixture: \(error)") }
+    return directory
+  }
   /// A scenario closes its sessions at its own boundary and again here, so a
   /// failed assertion cannot strand a PTY; then every child must be reaped.
   func expectOwnedReaped() async {
@@ -629,14 +637,8 @@ import TerminalInterop
     defer { ownedSessions.forEach { $0.close() } }
     // A rejected resize must not signal the PTY, and a semantic event queued
     // behind it must still reach the child under the retained old geometry.
-    let rejectedResizeDirectory = FileManager.default.temporaryDirectory
-      .appendingPathComponent("terminal-resize-rejection-\(UUID().uuidString)", isDirectory: true)
+    let rejectedResizeDirectory = Self.fixtureDirectory("terminal-resize-rejection")
     let rejectedResizeReceipt = rejectedResizeDirectory.appendingPathComponent("winch.txt")
-    do {
-      try FileManager.default.createDirectory(at: rejectedResizeDirectory, withIntermediateDirectories: false)
-    } catch {
-      Issue.record("could not create rejected-resize fixture: \(error)")
-    }
     defer { try? FileManager.default.removeItem(at: rejectedResizeDirectory) }
     let rejectedResizeScript = #"""
       STDOUT.sync = true
@@ -674,14 +676,8 @@ import TerminalInterop
     // an earlier resize remains queued: it is the size that is wanted, and
     // the later input must observe it. The earlier size is superseded and may
     // be skipped, so the child sees either no size change or both.
-    let rapidResizeDirectory = FileManager.default.temporaryDirectory
-      .appendingPathComponent("terminal-rapid-resize-\(UUID().uuidString)", isDirectory: true)
+    let rapidResizeDirectory = Self.fixtureDirectory("terminal-rapid-resize")
     let rapidResizeReceipt = rapidResizeDirectory.appendingPathComponent("winch.txt")
-    do {
-      try FileManager.default.createDirectory(at: rapidResizeDirectory, withIntermediateDirectories: false)
-    } catch {
-      Issue.record("could not create rapid-resize fixture: \(error)")
-    }
     defer { try? FileManager.default.removeItem(at: rapidResizeDirectory) }
     let rapidResizeScript = #"""
       STDOUT.sync = true
@@ -780,14 +776,8 @@ import TerminalInterop
     // The reflow fixture builds enough wide history to require the bridge's
     // resumable path. Input and probes remain after the resize event until its
     // one coherent commit, where the PTY gets exactly one matching WINCH.
-    let committedResizeDirectory = FileManager.default.temporaryDirectory
-      .appendingPathComponent("terminal-resize-commit-\(UUID().uuidString)", isDirectory: true)
+    let committedResizeDirectory = Self.fixtureDirectory("terminal-resize-commit")
     let committedResizeReceipt = committedResizeDirectory.appendingPathComponent("winch.txt")
-    do {
-      try FileManager.default.createDirectory(at: committedResizeDirectory, withIntermediateDirectories: false)
-    } catch {
-      Issue.record("could not create committed-resize fixture: \(error)")
-    }
     defer { try? FileManager.default.removeItem(at: committedResizeDirectory) }
     let committedResizeScript = #"""
       STDOUT.sync = true
@@ -848,14 +838,8 @@ import TerminalInterop
     // and can only begin the transaction; its continuation is queued behind
     // Close. This proves cancellation after begin and before advance without a
     // timer, extra production API, or a workload-size assumption.
-    let cancelledResizeDirectory = FileManager.default.temporaryDirectory
-      .appendingPathComponent("terminal-resize-cancel-\(UUID().uuidString)", isDirectory: true)
+    let cancelledResizeDirectory = Self.fixtureDirectory("terminal-resize-cancel")
     let cancelledResizeReceipt = cancelledResizeDirectory.appendingPathComponent("winch.txt")
-    do {
-      try FileManager.default.createDirectory(at: cancelledResizeDirectory, withIntermediateDirectories: false)
-    } catch {
-      Issue.record("could not create cancelled-resize fixture: \(error)")
-    }
     defer { try? FileManager.default.removeItem(at: cancelledResizeDirectory) }
     let cancelledResizeScript = #"""
       STDOUT.sync = true
