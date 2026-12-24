@@ -827,9 +827,38 @@ struct TerminalRow: Equatable {
   // with the reflow atom owner.
   func unchangedReflowRun(from start: Int, until limit: Int) -> Range<Int> {
     let slots = storage.slots
+    let limit = min(limit, slots.count)
     var end = start
-    while end < min(limit, slots.count), slots[end].scale != nil || slots[end].kind == 1 && slots[end].flags & 1 == 0 { end += 1 }
+    while end < limit {
+      if let scale = slots[end].scale {
+        // Scaled text moves whole: a row of a block that would not all fit
+        // is left to the atom owner, which wraps before it.
+        let run = scale.column == 0 ? (scaledRun(at: end)?.count ?? 1) : 1
+        if end + run > limit { break }
+        end += run
+      } else if slots[end].kind == 1 && slots[end].flags & 1 == 0 { end += 1 }
+      else { break }
+    }
     return start..<end
+  }
+  /// The cells that must stay together from `index` on when rows are
+  /// rewrapped to `columns`: a whole row of scaled text from its first cell,
+  /// when it can fit a row at all, and otherwise one.
+  func reflowRun(at index: Int, fitting columns: Int) -> Int {
+    guard let scale = storage.slots[index].scale, scale.column == 0,
+          let run = scaledRun(at: index), run.count <= columns else { return 1 }
+    return run.count
+  }
+  /// Fills this blank row as row `line` of the scaled text whose first rows
+  /// are in `head`: the same blocks, in the same columns.
+  mutating func setLaterRow(_ line: Int, of head: TerminalRow) {
+    for column in 0..<min(count, head.count) {
+      guard let scale = head.scale(at: column), scale.row == 0, line < scale.scale else { continue }
+      var cell = head.cell(column)
+      cell.kind = 3
+      cell.scale = scale.at(column: scale.column, row: line)
+      setCell(cell, at: column)
+    }
   }
   mutating func copyCells(from source: TerminalRow, range: Range<Int>, to destination: Int) {
     guard !range.isEmpty else { return }

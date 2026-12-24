@@ -465,6 +465,18 @@ final class TerminalSelection {
           work.text += text; column += 1; units += 1; work.copyColumn = column
           if units >= 2048 || (units.isMultiple(of: 64) && DispatchTime.now().uptimeNanoseconds >= deadline) { return nil }
         }
+        // A row cut for a narrower screen still has the rest of its text,
+        // kept aside: a selection that runs to the row's end copies it too.
+        if span.columns.upperBound == row.count, let rest = row.overflow?.cells {
+          var kept = ""
+          for cell in 0..<rest.count {
+            let kind = rest.kind(at: cell)
+            kept += kind == 0 ? " " : (kind == 1 || kind == 2 ? rest.cell(cell).text : "")
+          }
+          while kept.hasSuffix(" ") { kept.removeLast() }
+          guard work.text.utf8.count <= Self.maximumCopyBytes - kept.utf8.count else { cancel(in: &document); return .failure(.limitExceeded) }
+          work.text += kept
+        }
         let next = work.copyIndex + 1 < work.state.content.spans.count ? work.state.content.spans[work.copyIndex + 1] : nil
         let newline = next.map { work.state.mode == .rectangular ? $0.group != span.group : ($0.rowID != span.rowID && span.softNextID == nil) } ?? false
         if newline {

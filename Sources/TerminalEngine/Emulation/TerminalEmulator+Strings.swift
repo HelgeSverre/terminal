@@ -364,10 +364,10 @@ extension TerminalEmulator {
     }
     let clusters = TerminalText.clusters(in: text)
     let widths = clusters.map { max(1, TerminalText.cellWidth(of: $0)) }
-    // One character given one or two cells, or text too wide for them,
-    // becomes a single cell of that width.
-    if width <= 2, clusters.count == 1 || widths.reduce(0, +) > width {
-      putSized(text, width: width)
+    // One character, or text too wide for its cells, is one block of that
+    // width: drawn from its left edge, and made smaller when it has to be.
+    if clusters.count == 1 || widths.reduce(0, +) > width {
+      putScaled(text, scale: TextScale(scale: 1, width: width))
       return
     }
     // Otherwise each character keeps its own cells, as many as fit, and

@@ -74,7 +74,13 @@ enum TerminalFuzzer {
   }
   private static func osc(_ random: inout Random) -> String {
     let body: String
-    switch random.below(11) {
+    switch random.below(13) {
+    case 11, 12:
+      // Text sizing: scale, width and fraction, in and out of range.
+      let keys = (0..<random.below(5)).map { _ in
+        random.pick(["s", "w", "n", "d", "v", "h", "x", "q"]) + "=" + (random.chance(85) ? String(random.below(9)) : number(&random))
+      }.joined(separator: ":")
+      body = "66;" + keys + ";" + (0..<random.below(4)).map { _ in random.pick(words) }.joined(separator: random.pick(["", " ", "界", "e\u{301}"]))
     case 0: body = "0;" + random.pick(words)
     case 1: body = "2;" + String(repeating: "t", count: random.below(10_000))
     case 2: body = "4;\(random.below(300));" + random.pick(["?", "rgb:ff/00/00", "#123456", "rgb:zz"])

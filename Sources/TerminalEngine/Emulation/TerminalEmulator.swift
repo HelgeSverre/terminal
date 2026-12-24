@@ -943,14 +943,6 @@ package final class TerminalEmulator {
     forgetLastPrinted()
     changed()
   }
-  /// OSC 66 text as one cell of `width` cells (1 or 2), whatever its
-  /// Unicode width.
-  func putSized(_ text: String, width: Int) {
-    guard let effect = document.printSized(
-      text, width: width, usingAlternate: usingAlternate, leftRightMargins: leftRightMargins,
-      autoWrap: autoWrap, insertMode: insertMode, attributes: attributes) else { return }
-    apply(effect)
-  }
   /// OSC 66 text as one block of `scale.columns` by `scale.scale` cells with
   /// its top left at the cursor, which then moves right past it. A block
   /// that does not fit the line goes to the next one, or back to fit when
@@ -998,7 +990,8 @@ package final class TerminalEmulator {
       s = screen; s.cursorRow = row - missing; s.cursorColumn = column
     }
     let margins = horizontalMargins
-    if insertMode, height == 1, (margins.left...margins.right).contains(s.cursorColumn) {
+    // Insert mode makes room in the cursor's row, as for any character.
+    if insertMode, (margins.left...margins.right).contains(s.cursorColumn) {
       document.shift(&s, row: s.cursorRow, column: s.cursorColumn, right: margins.right, count: width,
                      inserting: true, eraseStyle: eraseStyle())
     }

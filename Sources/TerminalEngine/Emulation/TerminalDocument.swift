@@ -521,30 +521,6 @@ struct TerminalDocument {
                            retainHistory: true, state: &printState, nextRowID: &nextRowID)
   }
 
-  /// Prints `text` as one cell `width` cells wide (1 or 2), whatever the
-  /// width of its scalars: OSC 66 `w=`. It wraps, clips and shifts in insert
-  /// mode as a character of that width does, and ends any open cluster.
-  mutating func printSized(_ text: String, width: Int, usingAlternate: Bool, leftRightMargins: Bool,
-                           autoWrap: Bool, insertMode: Bool, attributes: PrintAttributes) -> PrintEffect? {
-    guard let first = text.unicodeScalars.first, (1...2).contains(width) else { return nil }
-    resetPrintCluster()
-    var effect = PrintEffect(appendedHistoryCount: 0, lastPrinted: nil, repeatAttributes: nil)
-    func place(_ screen: inout TerminalScreen, retainHistory: Bool) {
-      Self.print(first, category: .other, startsCluster: true, in: &screen, columns: columns,
-                 blankCellCapacity: blankCellCapacity, leftRightMargins: leftRightMargins, autoWrap: autoWrap,
-                 insertMode: insertMode, attributes: attributes, history: &history, nextRowID: &nextRowID,
-                 retainHistory: retainHistory, state: &printState, effect: &effect, width: width)
-      if let owner = printState.openCluster, text.unicodeScalars.count > 1, screen.rows.indices.contains(owner.row) {
-        screen.rows[owner.row].setClusterText(text, link: attributes.link, linkID: attributes.linkID, at: owner.column)
-      }
-    }
-    if usingAlternate { place(&alternate, retainHistory: false) } else { place(&primary, retainHistory: true) }
-    // REP repeats the run as text, at its own width.
-    effect.lastPrinted = .cluster(text)
-    resetPrintCluster()
-    return effect
-  }
-
   struct UTF8PrintResult {
     var consumedBytes: Int
     var mutationCount: Int
@@ -986,7 +962,7 @@ struct TerminalDocument {
                             attributes: borrowing PrintAttributes, history: inout TerminalHistory,
                             nextRowID: inout UInt64, retainHistory: Bool,
                             state: inout PrintState,
-                            effect: inout PrintEffect, width forcedWidth: Int? = nil) {
+                            effect: inout PrintEffect) {
     let horizontal = leftRightMargins ? (screen.leftMargin, screen.rightMargin) : (0, columns - 1)
     func writeBounds(_ column: Int) -> (left: Int, right: Int) {
       return column <= horizontal.1 ? (horizontal.0, horizontal.1) : (0, columns - 1)
@@ -1090,8 +1066,7 @@ struct TerminalDocument {
       return
     }
     state.openCluster = nil; state.retainedScalars = 0
-    let measuredWidth = forcedWidth ?? (scalar.value < 0x80 && category == .other
-      ? 1 : TerminalWidth.width(of: scalar))
+    let measuredWidth = scalar.value < 0x80 && category == .other ? 1 : TerminalWidth.width(of: scalar)
     if measuredWidth == 0 {
       if TerminalText.isDefaultIgnorable(scalar) {
         return

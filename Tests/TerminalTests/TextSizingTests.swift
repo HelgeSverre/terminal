@@ -46,8 +46,12 @@ import Testing
       && line.cells[0][5].text == "z")
     line = try screen(sized("w=2", "ab") + "z")
     #expect(line.cells[0].prefix(3).map(\.text) == ["a", "b", "z"])
+    // Text too wide for its cells is one block of them, drawn smaller.
     line = try screen(sized("w=3", "abcd") + "z")
-    #expect(line.cells[0].prefix(4).map(\.text) == ["a", "b", "c", "z"], "clipped to its cells")
+    #expect(line.cells[0].prefix(4).map(\.text) == ["abcd", "", "", "z"] && line.cells[0][2].isContinuation)
+    // Insert mode makes room for a block in the cursor's row.
+    line = try screen("zz\r\u{1b}[4h" + sized("s=2", "a"))
+    #expect(line.rows[0] == "azz" && line.cells[0][2].text == "z" && line.cells[1][1].isContinuation)
     #expect(try screen(sized("s=2:w=3", "ab")).cursorColumn == 6)
     // w=0 is ordinary text; fractional sizes keep the cells.
     #expect(try screen(sized("w=0", "界")).cursorColumn == 2)
@@ -81,7 +85,7 @@ import Testing
     try cells(terminal, scrolledBack: scrolledBack).map { row in
       row.map { cell in
         if let scale = cell.scale { return scale.column == 0 ? cell.text : "+" }
-        return cell.kind == .empty ? "." : cell.text
+        return cell.kind == .empty || cell.kind == .wrapSpacer ? "." : cell.text
       }.joined()
     }
   }
@@ -113,7 +117,7 @@ import Testing
     let padded = try #require(try cells(terminal(sized("s=2:n=1:d=2:v=2", "x")))[1][1].scale)
     #expect(padded.scale == 2 && padded.fraction == 0.5 && padded.vertical == 2)
     // A fraction that is not below one is no fraction.
-    #expect(try cells(terminal(sized("n=2:d=2:w=1", "a")))[0][0].scale == nil)
+    #expect(try cells(terminal(sized("n=2:d=2:w=1", "a")))[0][0].scale?.fraction == 1)
     #expect(try cells(terminal(sized("s=2:n=3:d=2", "a")))[0][0].scale?.fraction == 1)
     #expect(try picture(terminal(sized("n=16:d=2", "a")))[0] == "............", "out of range is ignored")
   }
@@ -185,42 +189,32 @@ import Testing
     #expect(try picture(scrolled, scrolledBack: 1).prefix(2) == ["a+..........", "a+.........."], "the rest is in history")
   }
 
-  @Test func resizingKeepsABlockThatStillFits() throws {
-    let heading = try terminal(sized("s=2", "abc") + "\r\n\r\nbody text here", columns: 12, rows: 5)
-    #expect(heading.resize(columns: 20, rows: 5))
-    #expect(try picture(heading).prefix(3) == ["a+b+c+..............", "a+b+c+..............", "body text here......"])
-    #expect(heading.resize(columns: 8, rows: 6))
-    let narrow = try picture(heading)
-    #expect(narrow.prefix(2) == ["a+b+c+..", "a+b+c+.."] && narrow.contains("body tex"))
-    // Narrower than the text: the blocks with no room wait, whole, and
-    // return with the width. Ordinary text beside them does too.
-    #expect(heading.resize(columns: 5, rows: 6))
-    let cut = try picture(heading)
-    #expect(cut.contains("a+b+."), "\(cut)")
-    #expect(try picture(heading).allSatisfy { !$0.contains("c") })
-    #expect(heading.resize(columns: 20, rows: 5))
-    let back = try picture(heading)
-    #expect(back.prefix(3) == ["a+b+c+..............", "a+b+c+..............", "body text here......"], "\(back)")
+  @Test func aRowThatCannotRewrapKeepsItsColumns() throws {
+    // Ordinary text under a block, beside its later rows, pins the rows:
+    // what a narrower screen has no room for waits, whole blocks at a time,
+    // and returns with the width.
     let beside = try terminal(sized("s=2", "ab") + " beside\r\nbelow\r\n", columns: 16, rows: 4)
     let whole = try picture(beside)
     #expect(whole.prefix(2) == ["a+b+ beside.....", "a+b+below......."])
-    #expect(beside.resize(columns: 3, rows: 4) && beside.resize(columns: 16, rows: 4))
-    let restored = try picture(beside)
-    #expect(restored == whole, "\(restored)")
-    // In history as well.
-    let scrolled = try terminal(sized("s=2", "abc") + "\r\n\r\n1\r\n2\r\n3\r\n4\r\n5", columns: 12, rows: 3)
-    let before = try picture(scrolled, scrolledBack: 4)
-    #expect(before.prefix(2) == ["a+b+c+......", "a+b+c+......"])
-    #expect(scrolled.resize(columns: 4, rows: 3) && scrolled.resize(columns: 12, rows: 3))
-    #expect(try picture(scrolled, scrolledBack: 4) == before)
+    #expect(beside.resize(columns: 3, rows: 4))
+    #expect(try picture(beside).prefix(2) == ["a+.", "a+."])
+    #expect(beside.resize(columns: 16, rows: 4))
+    #expect(try picture(beside) == whole)
     // What is kept aside belongs to the row as it was: an edit discards it.
-    let edited = try terminal(sized("s=2", "ab") + " beside", columns: 16, rows: 4)
+    let edited = try terminal(sized("s=2", "ab") + " beside\r\nbelow", columns: 16, rows: 4)
     #expect(edited.resize(columns: 4, rows: 4))
     edited.feed("\u{1b}[1;1H\u{1b}[K")
     #expect(edited.resize(columns: 16, rows: 4))
     let blank = try picture(edited)
     #expect(blank.allSatisfy { $0 == "................" }, "\(blank)")
-    // The alternate screen is cropped, with the same rule.
+    // A block wider than the screen waits too.
+    let wide = try terminal(sized("s=2:w=3", "ab") + "\r\n\r\nend", columns: 12, rows: 4)
+    #expect(wide.resize(columns: 4, rows: 4))
+    #expect(try picture(wide).prefix(3) == ["....", "....", "end."])
+    #expect(wide.resize(columns: 12, rows: 4))
+    let restored = try picture(wide)
+    #expect(restored.prefix(3) == ["ab+++++......", "ab+++++......", "end........."], "\(restored)")
+    // The alternate screen is cropped: blocks that lose cells are erased.
     let alternate = try terminal("\u{1b}[?1049h" + sized("s=2", "ab"), columns: 12, rows: 5)
     #expect(alternate.resize(columns: 3, rows: 5))
     #expect(try picture(alternate).prefix(2) == ["a+.", "a+."])
@@ -265,6 +259,102 @@ import Testing
     let close = TerminalRecoveryCapture.scaledClose
     odd.core.seedRecovery("a\(open)s=9\(middle)no\(close)b\(open)s=2\nc\(close)d")
     #expect(try picture(odd).prefix(2) == ["ab..........", "cd.........."])
+  }
+
+  @Test func tallTextRewrapsAsABand() throws {
+    let heading = try terminal(sized("s=2", "abcdef") + "\r\n\r\nbody", columns: 12, rows: 9)
+    let wide = try picture(heading)
+    #expect(wide.prefix(3) == ["a+b+c+d+e+f+", "a+b+c+d+e+f+", "body........"])
+    // Blocks that no longer fit go under the others, with all their rows.
+    #expect(heading.resize(columns: 8, rows: 9))
+    #expect(try picture(heading).prefix(5) == ["a+b+c+d+", "a+b+c+d+", "e+f+....", "e+f+....", "body...."])
+    #expect(try #require(heading.screen()).rows.prefix(5) == ["abcd", "", "ef", "", "body"], "still read once")
+    #expect(heading.resize(columns: 5, rows: 9))
+    let three = try picture(heading)
+    #expect(three.prefix(7) == ["a+b+.", "a+b+.", "c+d+.", "c+d+.", "e+f+.", "e+f+.", "body."], "\(three)")
+    #expect(heading.resize(columns: 12, rows: 9))
+    #expect(try picture(heading) == wide)
+    // Ordinary text beside the first row wraps on under the band, and returns.
+    let beside = try terminal(sized("s=2", "ab") + " beside\r\n\r\nnext", columns: 16, rows: 6)
+    let whole = try picture(beside)
+    #expect(beside.resize(columns: 6, rows: 6))
+    #expect(try picture(beside).prefix(4) == ["a+b+ b", "a+b+..", "eside.", "next.."])
+    #expect(beside.resize(columns: 16, rows: 6))
+    #expect(try picture(beside) == whole)
+    // Blocks of different heights make a band as tall as the tallest in each row.
+    let mixed = try terminal(sized("s=3", "A") + sized("s=2", "bc") + "\r\n\r\n\r\nend", columns: 10, rows: 9)
+    let tall = try picture(mixed)
+    #expect(tall.prefix(4) == ["A++b+c+...", "A++b+c+...", "A++.......", "end......."])
+    #expect(mixed.resize(columns: 5, rows: 9))
+    #expect(try picture(mixed).prefix(6) == ["A++b+", "A++b+", "A++..", "c+...", "c+...", "end.."])
+    #expect(mixed.resize(columns: 10, rows: 9))
+    #expect(try picture(mixed) == tall)
+    // In history too.
+    let scrolled = try terminal(sized("s=2", "abcd") + "\r\n\r\n1\r\n2\r\n3\r\n4\r\n5", columns: 8, rows: 3)
+    let before = try picture(scrolled, scrolledBack: 4)
+    #expect(scrolled.resize(columns: 4, rows: 3))
+    let narrow = try (0...9).map { try picture(scrolled, scrolledBack: $0).first ?? "" }
+    #expect(narrow.prefix(7) == ["3...", "2...", "1...", "c+d+", "c+d+", "a+b+", "a+b+"], "\(narrow)")
+    #expect(scrolled.resize(columns: 8, rows: 3))
+    #expect(try picture(scrolled, scrolledBack: 4) == before)
+  }
+
+  @Test func sizedTextOfOneRowWrapsWhole() throws {
+    let line = try terminal("xxx" + sized("n=1:d=2:w=3", "abc") + "y", columns: 8, rows: 4)
+    let whole = try picture(line)
+    #expect(whole[0] == "xxxabc++y.")
+    #expect(line.resize(columns: 5, rows: 4))
+    let wrapped = try picture(line)
+    #expect(wrapped.prefix(2) == ["xxx..", "abc++y."], "\(wrapped)")
+    #expect(line.resize(columns: 8, rows: 4))
+    let back = try picture(line)
+    #expect(back == whole, "\(back)")
+  }
+
+  @Test func aCutRowCopiesTheTextKeptAside() throws {
+    let page = try terminal(sized("s=2", "ab") + " beside\r\nbelow\r\n", columns: 16, rows: 4)
+    #expect(page.resize(columns: 3, rows: 4))
+    #expect(try picture(page)[0] == "a+.")
+    #expect(try copied(page, from: (0, 0), to: (0, 3)) == "ab beside")
+  }
+
+  /// Scaled text under everything that edits, scrolls and resizes the grid:
+  /// the cells stay sound and nothing traps.
+  @Test func randomEditsAndResizesKeepScaledTextSound() throws {
+    for seed in UInt64(1)...40 {
+      var state = seed &* 0x9E3779B97F4A7C15
+      func next(_ bound: Int) -> Int {
+        state = state &* 6364136223846793005 &+ 1442695040888963407
+        return Int((state >> 33) % UInt64(bound))
+      }
+      let texts = ["a", "ab", "heading", "界", "e\u{301}", "🐈", " ", "xyz w", "long text that wraps over the edge"]
+      let terminal = try #require(HeadlessTerminal(columns: 4 + next(40), rows: 2 + next(14)))
+      for step in 0..<300 {
+        let row = 1 + next(16), column = 1 + next(44), count = 1 + next(6)
+        switch next(22) {
+        case 0...5:
+          var keys = ["s=\(1 + next(4))"]
+          if next(2) == 0 { keys.append("w=\(next(5))") }
+          if next(3) == 0 { keys.append("n=\(next(4)):d=\(1 + next(4)):v=\(next(3)):h=\(next(3))") }
+          terminal.feed(sized(keys.joined(separator: ":"), texts[next(texts.count)]))
+        case 6...8: terminal.feed(texts[next(texts.count)])
+        case 9: terminal.feed("\r\n")
+        case 10: terminal.feed("\u{1b}[\(row);\(column)H")
+        case 11: terminal.feed("\u{1b}[\(count)" + ["@", "P", "X", "L", "M", "S", "T"][next(7)])
+        case 12: terminal.feed("\u{1b}[\(next(3))" + ["J", "K"][next(2)])
+        case 13: terminal.feed("\u{1b}[\(row);\(row + count)r")
+        case 14: terminal.feed(["\u{1b}M", "\u{1b}D", "\u{1b}[?7l", "\u{1b}[?7h", "\u{1b}[4h", "\u{1b}[4l", "\u{1b}[r", "\u{301}"][next(8)])
+        case 15: terminal.feed("\u{1b}[?69h\u{1b}[\(column);\(column + count + 2)s")
+        case 16: terminal.feed("\u{1b}[\(row);\(column);\(row + count);\(column + count)$" + ["z", "v"][next(2)])
+        case 17: terminal.feed(["\u{1b}[?1049h", "\u{1b}[?1049l", "\u{1b}7", "\u{1b}8"][next(4)])
+        default:
+          // Other suites share the process's reflow budget, so a resize
+          // may be turned away here; the grid must be sound either way.
+          terminal.resize(columns: 1 + next(48), rows: 1 + next(18))
+        }
+        guard terminal.core.isValid() else { Issue.record("seed \(seed) step \(step): cells unsound"); return }
+      }
+    }
   }
 
   @Test func handoffAndSelectionSeeTheBlockOnce() throws {
