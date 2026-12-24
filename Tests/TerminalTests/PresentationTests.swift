@@ -335,6 +335,38 @@ import TerminalInterop
     #expect(ink(cellWidth..<(cellWidth * 2)) == 0 && ink((cellWidth * 2)..<(cellWidth * 3)) > 0, "right-aligned")
   }
 
+  /// A selection that holds one row of a block highlights all of it, and
+  /// text too wide for its block is drawn smaller, inside it.
+  @Test static func scaledTextIsHighlightedWholeAndShrinksToFit() async throws {
+    try #require(MTLCreateSystemDefaultDevice() != nil, "the local Metal gate requires a real GPU")
+    let rendering = try TerminalRendering()
+    let terminal = try #require(HeadlessTerminal(columns: 6, rows: 2))
+    terminal.feed("\u{1b}]11;#000000\u{7}\u{1b}[38;2;255;255;255m\u{1b}]66;s=2;A\u{7}\u{1b}]66;w=1;MMMM\u{7}")
+    let screen = try #require(terminal.screen())
+    var progress = terminal.select(from: try #require(screen.selectionPoint(row: 1, column: 0)),
+      to: try #require(screen.selectionPoint(row: 1, column: 1)))
+    while progress == .pending { progress = terminal.advanceSelection() }
+    let snapshot = try #require(terminal.core.snapshotValue(scroll: 0, now: 0).snapshot)
+    let cellWidth = 12, cellHeight = 20, width = cellWidth * 6
+    let request = RenderRequest(snapshot: snapshot, width: width, height: cellHeight * 2, inset: 0,
+      cellWidth: cellWidth, cellHeight: cellHeight, fontSize: 14, focused: true, linkUnderline: [],
+      cursorVisible: false)
+    var result: [UInt8] = []
+    func lit(_ columns: Range<Int>, _ rows: Range<Int>) -> Int {
+      rows.reduce(0) { total, y in total + columns.filter { result[(y * width + $0) * 4 + 2] > 200 }.count }
+    }
+    for _ in 0..<400 {
+      result = try #require(await render(request, using: rendering))
+      if lit((cellWidth * 2)..<(cellWidth * 3), 0..<cellHeight) > 0 { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    // The corner of the block's first row, which the selection did not touch.
+    #expect(Array(result[4..<7]) != [0, 0, 0], "the whole block is highlighted")
+    #expect(Array(result[((cellWidth * 5) * 4)..<((cellWidth * 5) * 4 + 3)]) == [0, 0, 0])
+    #expect(lit((cellWidth * 2)..<(cellWidth * 3), 0..<cellHeight) > 0, "four letters, in the one cell")
+    #expect(lit((cellWidth * 3)..<(cellWidth * 6), 0..<(cellHeight * 2)) == 0, "and nowhere else")
+  }
+
   @Test static func metalFractionalViewportClipsGuardRowAndBlinkHidesInk() async throws {
     try #require(MTLCreateSystemDefaultDevice() != nil, "the local Metal gate requires a real GPU")
     let rendering = try TerminalRendering()

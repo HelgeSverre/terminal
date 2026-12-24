@@ -662,6 +662,16 @@ public final class TerminalRendering: @unchecked Sendable {
     }
     var linkSegment = 0
     var selectionSegment = 0
+    // Scaled text (OSC 66) is highlighted as a block, from any of its rows,
+    // so a row near a highlight is drawn afresh, not from its cache.
+    var highlightRows = Set(snap.selection.segments.map(\.row))
+    highlightRows.formUnion(currentSearchRows.keys)
+    highlightRows.formUnion(otherSearchRows.keys)
+    if snap.cols > 0 {
+      for range in request.linkUnderline where !range.isEmpty {
+        highlightRows.formUnion((range.lowerBound / snap.cols)...((range.upperBound - 1) / snap.cols))
+      }
+    }
     for (r, row) in snap.rows.enumerated() {
         let currentSearch = currentSearchRows.isEmpty ? nil : currentSearchRows[r]
         let otherSearch = otherSearchRows.isEmpty ? nil : otherSearchRows[r]
@@ -682,6 +692,7 @@ public final class TerminalRendering: @unchecked Sendable {
         let rowY = Float(request.inset + r * request.cellHeight)
         let canUseCache = row.id != 0 && currentSearch == nil && otherSearch == nil
           && !rowHasSelection && !rowHasLink
+          && (highlightRows.isEmpty || !((r - 6)...(r + 6)).contains(where: highlightRows.contains))
         if canUseCache, let cached = surfaceRowCache.rows[row.id], cached.revision == row.revision {
           for var q in cached.backgrounds { q.rect.y += rowY; scratchBackgrounds.append(q) }
           for var q in cached.textQuads { q.rect.y += rowY; scratchTextQuads.append(q) }
@@ -717,15 +728,35 @@ public final class TerminalRendering: @unchecked Sendable {
             bg = selectionBackgroundLinear
             fg = selectionForegroundLinear
           }
+          // A block takes the highlight of the first cell of any of its rows.
+          let block = highlightRows.isEmpty ? nil : cell.scale
+          let blockTop = r - (block?.row ?? 0), blockLeft = c - (block?.column ?? 0)
+          if block != nil {
+            func matches(_ rows: [Int: [SearchHighlight]]) -> Bool {
+              rows[blockTop]?.contains { $0.start <= blockLeft && blockLeft < $0.end } == true
+            }
+            if matches(currentSearchRows) {
+              bg = accentLinear
+              fg = chromeBackgroundLinear
+            } else if matches(otherSearchRows) {
+              bg = selectionBackgroundLinear
+              fg = selectionForegroundLinear
+            }
+          }
           while selectionSegment < snap.selection.segments.count {
             let segment = snap.selection.segments[selectionSegment]
             if segment.row < r || segment.row == r && segment.end <= c {
               selectionSegment += 1
             } else { break }
           }
-          let selected = selectionSegment < snap.selection.segments.count
+          var selected = selectionSegment < snap.selection.segments.count
             && snap.selection.segments[selectionSegment].row == r
             && snap.selection.segments[selectionSegment].start <= c
+          if !selected, let block {
+            selected = snap.selection.segments.contains {
+              $0.row >= blockTop && $0.row < blockTop + block.scale && $0.start <= blockLeft && blockLeft < $0.end
+            }
+          }
           if selected {
             bg = selectionBackgroundLinear
             fg = selectionForegroundLinear
@@ -748,15 +779,18 @@ public final class TerminalRendering: @unchecked Sendable {
                     row.cells[c + cells].scale == scale.at(column: cells, row: scale.row) { cells += 1 }
               let blockWidth = request.cellWidth * scale.columns
               let blockHeight = request.cellHeight * scale.scale
-              // The text is as wide as its characters at their size, up to
-              // the block's width; smaller text is then placed in the block.
+              // The text is as wide as its characters at their size. Text
+              // too wide for the block is drawn smaller, to fit it; smaller
+              // text is then placed in the block.
               let advance = Float(TextScale.cells(of: cell.text) * request.cellWidth * scale.scale) * scale.fraction
+              let fit = min(1, Float(blockWidth) / max(1, advance))
+              let area = max(1, Int((Float(blockHeight) * scale.fraction).rounded()))
               let width = max(1, min(blockWidth, Int(advance.rounded())))
-              let height = max(1, Int((Float(blockHeight) * scale.fraction).rounded()))
+              let height = max(1, Int((Float(area) * fit).rounded()))
               let left = scale.horizontal == 1 ? blockWidth - width
                 : scale.horizontal == 2 ? (blockWidth - width) / 2 : 0
-              let top = scale.vertical == 1 ? blockHeight - height
-                : scale.vertical == 2 ? (blockHeight - height) / 2 : 0
+              let top = (scale.vertical == 1 ? blockHeight - area
+                : scale.vertical == 2 ? (blockHeight - area) / 2 : 0) + (area - height) / 2
               // The part of that box inside this row's cells, in block pixels.
               let rowTop = scale.row * request.cellHeight
               let x0 = max(left, 0), x1 = min(left + width, cells * request.cellWidth)
@@ -764,7 +798,7 @@ public final class TerminalRendering: @unchecked Sendable {
               if x0 < x1, y0 < y1 {
                 switch glyph(
                   text: cell.text, width: width, height: height,
-                  magnification: Float(scale.scale) * scale.fraction, bold: cell.style.bold,
+                  magnification: Float(scale.scale) * scale.fraction * fit, bold: cell.style.bold,
                   italic: cell.style.italic, pointSize: pointSize,
                   fontIdentity: cell.style.bold
                     ? (cell.style.italic ? boldItalicFontIdentity : boldFontIdentity)
@@ -794,21 +828,27 @@ public final class TerminalRendering: @unchecked Sendable {
                 }
               }
             }
-            // Lines belong to the block: under its last row, over its first,
-            // and through its middle.
-            if visible, cell.style.underline > 0, scale.row == scale.scale - 1 {
-              let color = colors.underline(matching: fg)
-              UnderlineGeometry.forEach(kind: cell.style.underline,
+            // Lines belong to the block and grow with it: under its last
+            // row, over its first, and through its middle. Each is drawn by
+            // the cells of the row it starts in.
+            let blockHeight = request.cellHeight * scale.scale, blockY = y - scale.row * request.cellHeight
+            let weight = request.backingScale * scale.scale
+            let hovered = !request.linkUnderline.isEmpty && request.linkUnderline.contains {
+              $0.contains((r - scale.row) * snap.cols + c - scale.column)
+            }
+            if visible, cell.style.underline > 0 || hovered, scale.row == scale.scale - 1 {
+              let color = hovered ? fg : colors.underline(matching: fg)
+              UnderlineGeometry.forEach(kind: hovered ? 1 : cell.style.underline,
                 x: c * request.cellWidth, width: request.cellWidth,
-                height: request.cellHeight, scale: request.backingScale) { shape in
-                decoration(x + shape.x, y + shape.y, shape.width, shape.height, color)
+                height: blockHeight, scale: weight) { shape in
+                decoration(x + shape.x, blockY + shape.y, shape.width, shape.height, color)
               }
             }
             if visible, cell.style.strike || cell.style.overline {
-              let stroke = UnderlineGeometry.stroke(height: request.cellHeight, scale: request.backingScale)
-              if cell.style.strike, scale.row == scale.scale / 2 {
-                let offset = scale.scale % 2 == 1 ? (request.cellHeight - stroke) / 2 : 0
-                decoration(x, y + offset, request.cellWidth, stroke, fg)
+              let stroke = UnderlineGeometry.stroke(height: blockHeight, scale: weight)
+              let middle = (blockHeight - stroke) / 2
+              if cell.style.strike, scale.row == middle / request.cellHeight {
+                decoration(x, blockY + middle, request.cellWidth, stroke, fg)
               }
               if cell.style.overline, scale.row == 0 { decoration(x, y, request.cellWidth, stroke, fg) }
             }
