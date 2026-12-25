@@ -84,17 +84,22 @@ enum TestEnvironment {
     closeAll()
     var unreaped = Set(sessions.indices)
     var inFlight = Set<Int>()
+    var states: [Int: [String: Any]] = [:]
     let reaped = await TestEnvironment.wait {
       for index in unreaped where !inFlight.contains(index) {
         inFlight.insert(index)
         sessions[index].statistics { values in
           inFlight.remove(index)
+          states[index] = values
           if values["child_reaped"] as? Bool == true { unreaped.remove(index) }
         }
       }
       return unreaped.isEmpty
     }
-    #expect(reaped, "fixture children were not reaped: \(unreaped)", sourceLocation: sourceLocation)
+    #expect(
+      reaped,
+      "fixture children were not reaped: unreaped=\(unreaped.sorted()), states=\(states)",
+      sourceLocation: sourceLocation)
   }
 }
 

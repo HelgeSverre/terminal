@@ -9,15 +9,15 @@ import TerminalInterop
 /// Shared PTY session ownership, launch fixtures, and cleanup verification for
 /// the `Session*Tests` suites.
 @MainActor final class SessionTestHarness {
-  var ownedSessions: [TerminalSession] = []
+  private let owned = OwnedSessions()
 
+  @discardableResult
   func own(_ session: TerminalSession) -> TerminalSession {
-    ownedSessions.append(session)
-    return session
+    owned.own(session)
   }
 
   func closeOwned() {
-    ownedSessions.forEach { $0.close() }
+    owned.closeAll()
   }
 
   /// A new directory of its own for a child's receipts. The caller removes it.
@@ -31,25 +31,8 @@ import TerminalInterop
 
   /// A scenario closes its sessions at its own boundary and again here, so a
   /// failed assertion cannot strand a PTY; then every child must be reaped.
-  /// Polls `statistics` with at most one in-flight request per session so the
-  /// 5 ms wait loop does not flood session queues.
-  func expectOwnedReaped() async {
-    closeOwned()
-    var unreaped = Set(ownedSessions.indices)
-    var inFlight = Set<Int>()
-    var states: [Int: [String: Any]] = [:]
-    let reaped = await TestEnvironment.wait {
-      for index in unreaped where !inFlight.contains(index) {
-        inFlight.insert(index)
-        ownedSessions[index].statistics { values in
-          inFlight.remove(index)
-          states[index] = values
-          if values["child_reaped"] as? Bool == true { unreaped.remove(index) }
-        }
-      }
-      return unreaped.isEmpty
-    }
-    #expect(reaped, "owned session cleanup incomplete: unreaped=\(unreaped.sorted()), states=\(states)")
+  func expectOwnedReaped(sourceLocation: SourceLocation = #_sourceLocation) async {
+    await owned.expectReaped(sourceLocation: sourceLocation)
   }
 
   static func pause(_ seconds: TimeInterval) async {
