@@ -14,24 +14,18 @@ import TerminalInterop
   static func hit(_ snapshot: TerminalSnapshot, row: Int, column: Int) -> TerminalSelectionHit {
     snapshot.selectionPresentation!.hit(row: row, boundary: column, affinity: .before)!
   }
-  /// Whether a test is holding the retirement queue still. The suite is
-  /// serialized, so one test at a time reads and writes this.
-  nonisolated(unsafe) private static var retirementPaused = false
   /// Runs `body` with replaced selections kept from being released, for the
   /// tests of admission under that backpressure.
   static func withRetirementPaused(_ body: () -> Void) {
     TerminalSelection.drainRetirementForTesting()
-    TerminalSelection.withRetirementPausedForTesting {
-      retirementPaused = true; defer { retirementPaused = false }
-      body()
-    }
+    TerminalSelection.withRetirementPausedForTesting(body)
     TerminalSelection.drainRetirementForTesting()
   }
   static func perform(_ core: OpaquePointer, _ action: TerminalSelectionAction) -> TerminalSelectionProgress {
     // A replaced selection gives its admission slot back on a utility queue.
     // A test that is not about that backpressure waits for it: on a busy
     // machine the queue falls behind and the fifth gesture is refused.
-    if !retirementPaused { TerminalSelection.drainRetirementForTesting() }
+    if !TerminalSelection.isRetirementPausedForTesting { TerminalSelection.drainRetirementForTesting() }
     return finish(core, TerminalSelectionBridge.begin(core: core, action: action))
   }
   static func finish(_ core: OpaquePointer, _ initial: TerminalSelectionProgress) -> TerminalSelectionProgress {

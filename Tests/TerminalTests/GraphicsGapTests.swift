@@ -239,7 +239,12 @@ import TerminalInterop
 
   @Test @MainActor func slowTransportYieldsAndCancellationDropsItsResult() async throws {
     let gate = DispatchSemaphore(value: 0)
-    let store = KittyGraphicsStore { _, _, _ in gate.wait(); return Data([1, 2, 3, 4]) }
+    let done = DispatchSemaphore(value: 0)
+    let store = KittyGraphicsStore { _, _, _ in
+      gate.wait()
+      defer { done.signal() }
+      return Data([1, 2, 3, 4])
+    }
     store.asynchronousTransport = true
     let context = KittyGraphicsContext(alternate: false, row: 1, column: 0, cellWidth: 8, cellHeight: 16)
     let packet = Data("Ga=T,t=f,f=32,s=1,v=1,i=1;L2ZpbGU=".utf8)
@@ -250,6 +255,11 @@ import TerminalInterop
     #expect(store.completeTransport() == nil)
     store.abort()
     gate.signal()
+    var workerDone = false
+    #expect(await TestEnvironment.wait {
+      if !workerDone && done.wait(timeout: .now()) == .success { workerDone = true }
+      return workerDone
+    })
     #expect(!store.transportPending)
     #expect(store.visible(alternate: false, positions: [1: 0], height: 4).isEmpty)
     let completed = KittyTransport.Read(fields: [:], payload: Data(), limit: 4) { Data([1]) }
@@ -258,10 +268,14 @@ import TerminalInterop
 
   @Test @MainActor func transportTimeoutAndSuccessfulAsyncReplyAreBounded() async throws {
     let gate = DispatchSemaphore(value: 0)
+    let done = DispatchSemaphore(value: 0)
+    var released = false
     let blocked = KittyTransport.Read(fields: [:], payload: Data(), limit: 4, timeout: .milliseconds(10)) {
-      gate.wait(); return Data([9])
+      gate.wait()
+      defer { done.signal() }
+      return Data([9])
     }
-    defer { gate.signal() }
+    defer { if !released { gate.signal() } }
     #expect(await TestEnvironment.wait { blocked.take() != nil })
     if case .failure(.notFound) = blocked.take() {} else { Issue.record("slow filesystem did not time out") }
     let store = KittyGraphicsStore { _, _, _ in Data([1, 2, 3, 4]) }
@@ -276,6 +290,13 @@ import TerminalInterop
     let reply = String(decoding: try #require(result?.reply), as: UTF8.self)
     #expect(reply.contains("I=7;OK") && reply.contains("i="))
     #expect(store.visible(alternate: false, positions: [1: 0], height: 4).count == 1)
+    released = true
+    gate.signal()
+    var workerDone = false
+    #expect(await TestEnvironment.wait {
+      if !workerDone && done.wait(timeout: .now()) == .success { workerDone = true }
+      return workerDone
+    })
   }
 
   @Test func lineFeedAndDeferredWrapMovePartialWidthGraphics() throws {

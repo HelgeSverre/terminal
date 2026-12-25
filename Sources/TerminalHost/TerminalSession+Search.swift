@@ -36,7 +36,7 @@ extension TerminalSession {
   // retries, lifetime and source validation. Canvas only submits a query and
   // receives an outcome; it never reconstructs history positions or epochs.
   final class HistorySearch: @unchecked Sendable {
-    private static let worker = DispatchQueue(label: "no.helgesverre.terminal.search", qos: .utility)
+    private static let worker = DispatchQueue(label: "no.helgesverre.terminal.search", qos: .userInitiated)
     private final class Job: @unchecked Sendable {
       let token: TerminalSearchToken
       let generation: UInt64

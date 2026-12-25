@@ -53,6 +53,16 @@ final class TerminalSelection {
     deinit { credit.signal() }
   }
   private static let retirement = DispatchQueue(label: "terminal.selection.retirement", qos: .utility)
+  #if DEBUG
+  private final class RetirementPauseState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var depth = 0
+    var isPaused: Bool { lock.lock(); defer { lock.unlock() }; return depth > 0 }
+    func enter() { lock.lock(); depth += 1; lock.unlock() }
+    func leave() { lock.lock(); depth -= 1; lock.unlock() }
+  }
+  private static let retirementPause = RetirementPauseState()
+  static var isRetirementPausedForTesting: Bool { retirementPause.isPaused }
   // Owner-side test synchronization only; production word work remains asynchronous.
   static func drainWordJobsForTesting() -> Bool { TerminalWordCapture.drainJobsForTesting() }
   static func withWordJobsPausedForTesting(_ body: () -> Void) { TerminalWordCapture.withJobsPausedForTesting(body) }
@@ -60,9 +70,15 @@ final class TerminalSelection {
   static func withRetirementPausedForTesting(_ body: () -> Void) {
     let entered = DispatchSemaphore(value: 0), resume = DispatchSemaphore(value: 0)
     retirement.async { entered.signal(); resume.wait() }
-    entered.wait(); defer { resume.signal() }
+    entered.wait()
+    retirementPause.enter()
+    defer {
+      retirementPause.leave()
+      resume.signal()
+    }
     body()
   }
+  #endif
   private let proofSlots = ProofSlots()
   private let copyBufferCredit = DispatchSemaphore(value: 1)
   private final class State: @unchecked Sendable {
@@ -583,9 +599,12 @@ private final class TerminalWordCapture: @unchecked Sendable {
     }
     return nil
   }
+  #if DEBUG
   static func drainJobsForTesting() -> Bool { WordJob.drainForTesting() }
   static func withJobsPausedForTesting(_ body: () -> Void) { WordJob.withPausedForTesting(body) }
+  #endif
   private final class WordJob: @unchecked Sendable {
+    #if DEBUG
     static func drainForTesting() -> Bool {
       let finished = DispatchSemaphore(value: 0)
       queue.async { finished.signal() }
@@ -597,6 +616,7 @@ private final class TerminalWordCapture: @unchecked Sendable {
       entered.wait(); defer { resume.signal() }
       body()
     }
+    #endif
     private static let queue = DispatchQueue(label: "terminal.selection.words", qos: .userInitiated)
     private static let slots = DispatchSemaphore(value: 4)
     private let lock = NSLock()

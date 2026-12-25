@@ -20,11 +20,11 @@ enum KittyTransport {
          operation: @escaping @Sendable () throws -> Data) {
       guard Self.slots.wait(timeout: .now()) == .success else { result = .failure(.noSpace); return }
       DispatchQueue.global(qos: .utility).async { [self] in
-        defer { Self.slots.signal() }
         let value: Result<Data, KittyGraphicsError>
         do { value = .success(try operation()) }
         catch let error as KittyGraphicsError { value = .failure(error) }
         catch { value = .failure(.invalid) }
+        Self.slots.signal()
         complete(value)
       }
       DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) { [weak self] in

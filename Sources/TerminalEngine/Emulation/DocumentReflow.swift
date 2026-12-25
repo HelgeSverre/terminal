@@ -224,6 +224,7 @@ final class DocumentReflowTransaction {
     Self.retirement.async { [retired, fence] in retired.release(); fence.finish() }
   }
   deinit { retire() }
+  #if DEBUG
   static func drainRetirementForTesting() { retirement.sync {} }
   static func withRetirementPausedForTesting(_ body: () -> Void) {
     let entered = DispatchSemaphore(value: 0), resume = DispatchSemaphore(value: 0)
@@ -231,6 +232,7 @@ final class DocumentReflowTransaction {
     entered.wait(); defer { resume.signal() }
     body()
   }
+  #endif
 
   private final class RowPages {
     private var pages: [[TerminalHistory.RetainedRow]] = []
