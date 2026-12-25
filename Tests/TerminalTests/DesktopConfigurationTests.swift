@@ -7,7 +7,7 @@ import TerminalUI
 
 @Suite(.serialized) @MainActor enum DesktopConfigurationTests {
   @Test static func recoveryDoesNotRunDefaultProfile() throws {
-    var preferences = TerminalPreferences.load(from: UserDefaults(suiteName: "recovery-profile-\(UUID().uuidString)")!)
+    var preferences = TerminalPreferences.load(from: MemoryDefaults())
     preferences.desktop.profiles = [.init(id: "command", name: "Command", executable: "/bin/echo",
       arguments: ["must-not-run-during-restore"], directory: "", environment: ["PROFILE_ONLY": "yes"])]
     preferences.desktop.defaultProfile = "command"
@@ -18,9 +18,7 @@ import TerminalUI
   }
 
   @Test static func configurationRoundTripAndInvalidStorageFallback() throws {
-    let name = "desktop-configuration-\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: name))
-    defer { defaults.removePersistentDomain(forName: name) }
+    let defaults = MemoryDefaults()
     var preferences = TerminalPreferences.load(from: defaults)
     preferences.desktop.leftOptionSendsEscape = true
     preferences.desktop.rightOptionSendsEscape = false
@@ -51,9 +49,7 @@ import TerminalUI
   }
 
   @Test static func unreadableStoredConfigurationSurvivesUnrelatedSaves() throws {
-    let name = "desktop-unreadable-\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: name))
-    defer { defaults.removePersistentDomain(forName: name) }
+    let defaults = MemoryDefaults()
     let unreadable = Data(#"{"cursorStyle":9}"#.utf8)
     defaults.set(unreadable, forKey: "desktopConfiguration")
     var preferences = TerminalPreferences.load(from: defaults)
@@ -66,15 +62,14 @@ import TerminalUI
   }
 
   @Test static func splitKeepsProfileDirectoryUntilThePaneReportsOne() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent("split-\(UUID().uuidString)").resolvingSymlinksInPath()
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let launch = LaunchSpec(executable: "/bin/sh", arguments: ["/bin/sh"], cwd: "/usr", environment: ["A": "b"])
-    #expect(launch.inheritingDirectory(nil) == launch)
-    #expect(launch.inheritingDirectory("file://remote.invalid/tmp") == launch)
-    #expect(launch.inheritingDirectory(root.appendingPathComponent("missing").absoluteString) == launch)
-    let inherited = launch.inheritingDirectory(root.absoluteString)
-    #expect(inherited.cwd == root.path && inherited.environment == ["A": "b"] && inherited.executable == "/bin/sh")
+    try TestEnvironment.withTemporaryDirectory("split") { root in
+      let launch = LaunchSpec(executable: "/bin/sh", arguments: ["/bin/sh"], cwd: "/usr", environment: ["A": "b"])
+      #expect(launch.inheritingDirectory(nil) == launch)
+      #expect(launch.inheritingDirectory("file://remote.invalid/tmp") == launch)
+      #expect(launch.inheritingDirectory(root.appendingPathComponent("missing").absoluteString) == launch)
+      let inherited = launch.inheritingDirectory(root.absoluteString)
+      #expect(inherited.cwd == root.path && inherited.environment == ["A": "b"] && inherited.executable == "/bin/sh")
+    }
   }
 
   @Test static func profileLaunchIsLiteralAndChecksFilesystem() throws {

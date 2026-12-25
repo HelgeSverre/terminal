@@ -9,15 +9,11 @@ import TerminalInterop
 // Exercise the decoder through the C ABI as well as directly. These tests
 // only collect core-owned requests and never touch a system pasteboard.
 @Suite enum OSC52ProtocolTests {
-  private final class Capture { var requests: [(UInt64, Data, Bool)] = []; var replies = Data() }
+  private final class Capture { var requests: [(UInt64, Data, Bool)] = [] }
   private static let collect: ClipboardCallback = { context, id, bytes, count in
     guard let context, count >= 0 else { return }
     let data = bytes.map { Data(bytes: $0, count: count) } ?? Data()
     Unmanaged<Capture>.fromOpaque(context).takeUnretainedValue().requests.append((id, data, bytes != nil))
-  }
-  private static let collectReply: BytesCallback = { context, bytes, count in
-    guard let context, let bytes, count > 0 else { return }
-    Unmanaged<Capture>.fromOpaque(context).takeUnretainedValue().replies.append(bytes, count: count)
   }
   static func decode(_ text: String) -> Data? {
     let decoder = OSC52Decoder()
@@ -49,8 +45,8 @@ import TerminalInterop
     feed(terminal, "\u{1b}]52;c;\u{7}"); helge_terminal_take_clipboard_requests(terminal, nil, nil); take(terminal, capture)
     guard let empty = capture.requests.last else { Issue.record("empty write missing"); return }
     #expect(empty.1.isEmpty && empty.2, "empty callback has a non-null pointer"); #expect(helge_terminal_complete_clipboard_request(terminal, empty.0))
-    feed(terminal, "\u{1b}]52;c;?\u{1b}\\", chunk: 1); helge_terminal_replies(terminal, Unmanaged.passUnretained(capture).toOpaque(), collectReply)
-    #expect(capture.replies == Data("\u{1b}]52;c;\u{1b}\\".utf8))
+    feed(terminal, "\u{1b}]52;c;?\u{1b}\\", chunk: 1)
+    #expect(TerminalSnapshotTestSupport.replies(terminal) == Data("\u{1b}]52;c;\u{1b}\\".utf8))
     for _ in 0..<12 { feed(terminal, "\u{1b}]52;c;eA==\u{7}") }; take(terminal, capture)
     let saturated = Array(capture.requests.suffix(4)); #expect(saturated.count == 4 && saturated.allSatisfy { $0.1 == Data("x".utf8) })
     for request in saturated { #expect(helge_terminal_complete_clipboard_request(terminal, request.0)) }

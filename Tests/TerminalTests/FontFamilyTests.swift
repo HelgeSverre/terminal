@@ -90,12 +90,8 @@ import Testing
   }
 
   @Test func aViewMeasuresItsGridInTheChosenFamily() {
-    final class Idle: TerminalTransport {
-      func start(_ connection: TerminalConnection, columns: Int, rows: Int) {}
-      func send(_ bytes: Data) {}
-    }
     func size(_ family: String?) -> NSSize {
-      let session = TerminalSession(transport: Idle())
+      let session = TerminalSession(transport: RecordingTransport())
       defer { session.close() }
       let view = TerminalCanvasView(
         frame: .zero, session: session, rendering: nil, clipboard: nil,

@@ -211,13 +211,8 @@ import TerminalInterop
     query.withUnsafeBytes { bytes in
       #expect(helge_terminal_feed(core, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, 0) == bytes.count)
     }
-    final class Capture { var bytes = Data() }
-    let result = Capture()
-    helge_terminal_replies(core, Unmanaged.passUnretained(result).toOpaque()) { context, bytes, count in
-      guard let context, let bytes else { return }
-      Unmanaged<Capture>.fromOpaque(context).takeUnretainedValue().bytes.append(bytes, count: count)
-    }
-    #expect(String(decoding: result.bytes, as: UTF8.self) == dcs(">|EmbeddedHost 9.8.7"))
+    let replies = TerminalSnapshotTestSupport.replies(core)
+    #expect(String(decoding: replies, as: UTF8.self) == dcs(">|EmbeddedHost 9.8.7"))
   }
 
   @Test func statusQueriesRoundTripThePenAndSettings() throws {

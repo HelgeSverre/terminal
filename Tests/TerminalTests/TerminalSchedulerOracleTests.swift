@@ -25,7 +25,7 @@ import TerminalInterop
     (value["rows"] as! [[String: Any]]).flatMap { $0["cells"] as! [[String: Any]] }.map { $0["text"] as! String }.joined()
   }
   static func replies(_ terminal: OpaquePointer) -> Data {
-    let box = Bytes(); helge_terminal_replies(terminal, Unmanaged.passUnretained(box).toOpaque(), collect); return box.value
+    TerminalSnapshotTestSupport.replies(terminal)
   }
   static func input(_ terminal: OpaquePointer, text: String = "", key: UInt32) -> Data {
     let box = Bytes()

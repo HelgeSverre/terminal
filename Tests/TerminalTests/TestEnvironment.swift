@@ -1,4 +1,5 @@
 import Foundation
+import Testing
 @testable import TerminalApp
 @testable import TerminalEngine
 @testable import TerminalHost
@@ -34,9 +35,66 @@ enum TestEnvironment {
   /// runs on utility queues, which a loaded machine starves for seconds.
   /// Give `seconds` only to wait for something that must not happen.
   @MainActor static func wait(seconds: TimeInterval = 30, until condition: () -> Bool) async -> Bool {
-    let deadline = Date().addingTimeInterval(seconds)
-    while !condition() && Date() < deadline { try? await Task.sleep(for: .milliseconds(5)) }
+    let deadline = ContinuousClock.now + .seconds(seconds)
+    while !condition() && ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
     return condition()
+  }
+
+  /// Creates a unique temporary directory, passes its resolved URL to `body`,
+  /// and removes it on exit.
+  static func withTemporaryDirectory<T>(_ prefix: String, _ body: (URL) throws -> T) throws -> T {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("\(prefix)-\(UUID().uuidString)")
+      .resolvingSymlinksInPath()
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    return try body(directory)
+  }
+
+  /// Creates a unique temporary directory, passes its resolved URL to `body`,
+  /// and removes it on exit.
+  static func withTemporaryDirectory<T>(
+    _ prefix: String,
+    isolation: isolated (any Actor)? = #isolation,
+    _ body: (URL) async throws -> T
+  ) async throws -> T {
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("\(prefix)-\(UUID().uuidString)")
+      .resolvingSymlinksInPath()
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    return try await body(directory)
+  }
+}
+
+/// The sessions one test started, so it can close them and check that
+/// their children were reaped.
+@MainActor final class OwnedSessions {
+  var sessions: [TerminalSession] = []
+
+  @discardableResult
+  func own(_ session: TerminalSession) -> TerminalSession {
+    sessions.append(session)
+    return session
+  }
+
+  func closeAll() { sessions.forEach { $0.close() } }
+
+  func expectReaped(sourceLocation: SourceLocation = #_sourceLocation) async {
+    closeAll()
+    var unreaped = Set(sessions.indices)
+    var inFlight = Set<Int>()
+    let reaped = await TestEnvironment.wait {
+      for index in unreaped where !inFlight.contains(index) {
+        inFlight.insert(index)
+        sessions[index].statistics { values in
+          inFlight.remove(index)
+          if values["child_reaped"] as? Bool == true { unreaped.remove(index) }
+        }
+      }
+      return unreaped.isEmpty
+    }
+    #expect(reaped, "fixture children were not reaped: \(unreaped)", sourceLocation: sourceLocation)
   }
 }
 

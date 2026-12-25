@@ -24,30 +24,6 @@ import Testing
     }
   }
 
-  /// The sessions one test started, so it can close them and check that
-  /// their children were reaped.
-  @MainActor final class Owned {
-    var sessions: [TerminalSession] = []
-    func own(_ session: TerminalSession) -> TerminalSession {
-      sessions.append(session)
-      return session
-    }
-    func closeAll() { sessions.forEach { $0.close() } }
-    func expectReaped() async {
-      closeAll()
-      var unreaped = Set(sessions.indices)
-      let reaped = await TestEnvironment.wait {
-        for index in unreaped {
-          sessions[index].statistics { values in
-            if values["child_reaped"] as? Bool == true { unreaped.remove(index) }
-          }
-        }
-        return unreaped.isEmpty
-      }
-      #expect(reaped, "clipboard fixture children were not reaped: \(unreaped)")
-    }
-  }
-
   static func pause(_ seconds: TimeInterval) async {
     try? await Task.sleep(for: .milliseconds(Int(seconds * 1000)))
   }
@@ -58,7 +34,7 @@ import Testing
     snapshot.rows.flatMap(\.cells).map(\.text).joined()
   }
   static func selectedSession(
-    _ owned: Owned, _ value: String, display: String? = nil, selection: Range<Int>? = nil,
+    _ owned: OwnedSessions, _ value: String, display: String? = nil, selection: Range<Int>? = nil,
     trailingOutput: String? = nil
   ) async -> (TerminalSession, UInt64)? {
     let displayed = display ?? value
@@ -66,7 +42,7 @@ import Testing
     // The trailing output waits for a line of input, so the test decides
     // when it comes.
     let suffix = trailingOutput.map { "; read line; printf '\($0)'" } ?? ""
-    let session = owned.own(TerminalSession(launch: TestEnvironment.shell("sleep 0.05; printf '\(displayed)'\(suffix); sleep 1")))
+    let session = owned.own(TerminalSession(launch: TestEnvironment.shell("sleep 0.05; printf '\(displayed)'\(suffix); exec /bin/sleep 30")))
     var latest: TerminalSnapshot?
     session.onSnapshot = { latest = $0 }
     _ = await TestEnvironment.wait { latest.map(text)?.contains(displayed) == true }
@@ -207,7 +183,7 @@ import Testing
   }
 
   @Test static func ptyWriteReachesPrivatePasteboard() async {
-    let owned = Owned()
+    let owned = OwnedSessions()
     let orderedPasteboard = pasteboard("pty")
     let orderedAccess = ClipboardAccess(pasteboard: orderedPasteboard) { _, _, completion in
       completion(.allow)
@@ -223,7 +199,7 @@ import Testing
   }
 
   @Test static func eofCancelsPendingWrite() async {
-    let owned = Owned()
+    let owned = OwnedSessions()
     let closedPasteboard = pasteboard("closed")
     let closedOriginal = Data("closed original".utf8)
     closedPasteboard.clearContents()
@@ -254,7 +230,7 @@ import Testing
   }
 
   @Test static func lateCloseHandlerDeliveredOnce() async {
-    let owned = Owned()
+    let owned = OwnedSessions()
     let late = owned.own(TerminalSession(launch: TestEnvironment.shell("printf LATE_CLOSE_READY")))
     var lateCloseNotifications = 0
     // `statistics` answers on a later turn, so the flag outlives each poll.
@@ -272,7 +248,7 @@ import Testing
   }
 
   @Test static func readQueryDeniedWithoutHostRequest() async {
-    let owned = Owned()
+    let owned = OwnedSessions()
     let reader = owned.own(TerminalSession(launch: TestEnvironment.shell(
       #"stty raw -echo; exec /usr/bin/ruby -e 'STDOUT.sync=true; print "\e]52;c;?\a"; answer=STDIN.read(9); print(answer == "\e]52;c;\e\\" ? "READ_DENIED_OK" : "READ_BAD")'"#)))
     var queryRequestedHostClipboard = false
@@ -289,7 +265,7 @@ import Testing
   }
 
   @Test static func userCopyEmptyString() async {
-    let owned = Owned()
+    let owned = OwnedSessions()
     let copyPasteboard = pasteboard("copy-empty")
     let copyAccess = ClipboardAccess(pasteboard: copyPasteboard)
     guard let (empty, revision) = await selectedSession(owned, "", display: "x", selection: 1..<2) else {
@@ -314,7 +290,7 @@ import Testing
 
   /// A completion from an older copy request is rejected and the newer one wins.
   @Test static func userCopyNewerRequestWins() async {
-    let owned = Owned()
+    let owned = OwnedSessions()
     let copyPasteboard = pasteboard("copy-newer")
     let copyAccess = ClipboardAccess(pasteboard: copyPasteboard)
     guard let (first, firstRevision) = await selectedSession(owned, "first pane"),
@@ -329,7 +305,7 @@ import Testing
   }
 
   @Test static func userCopyExternalChangeWins() async {
-    let owned = Owned()
+    let owned = OwnedSessions()
     let copyPasteboard = pasteboard("copy-external")
     let copyAccess = ClipboardAccess(pasteboard: copyPasteboard)
     guard let (external, revision) = await selectedSession(owned, "external source") else {
@@ -345,7 +321,7 @@ import Testing
   }
 
   @Test static func userCopyCaptureSurvivesLaterPTYMutation() async {
-    let owned = Owned()
+    let owned = OwnedSessions()
     let copyPasteboard = pasteboard("copy-capture")
     let copyAccess = ClipboardAccess(pasteboard: copyPasteboard)
     guard let (captured, revision) = await selectedSession(owned, "captured text", trailingOutput: "CHANGED") else {
@@ -364,7 +340,7 @@ import Testing
   }
 
   @Test static func userCopyClosedSessionCannotWrite() async {
-    let owned = Owned()
+    let owned = OwnedSessions()
     let copyPasteboard = pasteboard("copy-closed")
     let copyAccess = ClipboardAccess(pasteboard: copyPasteboard)
     guard let (closedCopy, revision) = await selectedSession(owned, "closed source") else {
@@ -382,7 +358,7 @@ import Testing
   /// A user copy made after an OSC 52 write was allowed beats that write's
   /// delayed completion, and a later allowed OSC 52 write beats the copy.
   @Test static func copyOrderingAgainstOSC52() async {
-    let owned = Owned()
+    let owned = OwnedSessions()
     let orderingPasteboard = pasteboard("ordering")
     var orderingDecisions: [(ClipboardAccessDecision) -> Void] = []
     let orderingAccess = ClipboardAccess(pasteboard: orderingPasteboard, decide: { _, _, completion in
@@ -420,7 +396,7 @@ import Testing
   }
 
   @Test static func rejectedCopyPreservesAllowedOSC52() async {
-    let owned = Owned()
+    let owned = OwnedSessions()
     let orderingPasteboard = pasteboard("rejected")
     var orderingDecisions: [(ClipboardAccessDecision) -> Void] = []
     let orderingAccess = ClipboardAccess(pasteboard: orderingPasteboard, decide: { _, _, completion in

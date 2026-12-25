@@ -34,7 +34,7 @@ import Testing
       mouseMode = Int($0.modes.mouse)
       sgr = $0.modes.sgr_mouse
     }
-    try #require(await TestEnvironment.wait(seconds: 20) {
+    try #require(await TestEnvironment.wait {
       // StartupDraft also shows a session header and enables these modes;
       // this only establishes that the input surface has appeared.
       bracketed && text.contains("OpenAI Codex") && text.contains("for shortcuts")
@@ -45,7 +45,7 @@ import Testing
     _ = await TestEnvironment.wait(seconds: 2) { false }
     #expect(session.paste("'\(image.path)'"))
     session.rawInput(Data("\u{1b}[<35;114;47M".utf8))
-    let attached = await TestEnvironment.wait(seconds: 2) {
+    let attached = await TestEnvironment.wait {
       text.replacingOccurrences(of: " ", with: "").contains("[Image#1]")
     }
     print("INFO image attached=\(attached) path=\(image.path.debugDescription)")
@@ -63,7 +63,7 @@ import Testing
     print("INFO complete SGR report parsed; deliberately split ESC reproduced literal [<35;114;47M")
     session.close()
     var reaped = false
-    #expect(await TestEnvironment.wait(seconds: 4) {
+    #expect(await TestEnvironment.wait {
       session.statistics { reaped = $0["child_reaped"] as? Bool == true }
       return reaped
     }, "the diagnostic must reap its Codex child")
