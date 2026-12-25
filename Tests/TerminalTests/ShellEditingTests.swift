@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 import Testing
 @testable import TerminalApp
@@ -11,15 +10,15 @@ import TerminalInterop
 // terminal disagree about the width of a Unicode prompt. This owns an isolated
 // interactive zsh and reaches it through Session's real PTY; it deliberately
 // does not inherit shell startup files, history, or completion configuration.
-// Serialized: it sets TERMINAL_SHELL_EDIT_STATE and clears locale and color
-// variables in the process environment while the child runs.
-@Suite(.serialized) @MainActor struct ShellEditingTests {
-  /// Variables the old recipe removed from the test's environment. A
-  /// non-UTF-8 LC_ALL or LC_CTYPE would override the UTF-8 LANG the spawner
-  /// gives the child and fail the locale check, and color settings change
-  /// what the shell and completion print. The child inherits the process
-  /// environment, so the test clears them and restores them afterwards.
-  private static let isolatedVariables = ["LANG", "LC_ALL", "LC_CTYPE", "NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "FORCE_COLOR"]
+// Locale, color, and state-path isolation are applied to the child via
+// LaunchSpec.environment and `/usr/bin/env -u`, leaving the test process
+// environment untouched.
+@Suite @MainActor struct ShellEditingTests {
+  /// Variables cleared in the child environment via `/usr/bin/env -u`. A
+  /// non-UTF-8 LC_ALL or LC_CTYPE would override the UTF-8 LANG given to the
+  /// child and fail the locale check, and color settings change what the shell
+  /// and completion print.
+  private static let isolatedVariables = ["LC_ALL", "LC_CTYPE", "NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "FORCE_COLOR"]
 
   @Test static func isolatedZshEditing() async throws {
     let runID = UUID().uuidString
@@ -29,13 +28,6 @@ import TerminalInterop
     var latest: TerminalSnapshot?
     var reaped = false
     var statuses: [String] = []
-
-    var saved: [String: String] = [:]
-    for name in isolatedVariables {
-      if let value = getenv(name) { saved[name] = String(cString: value) }
-      unsetenv(name)
-    }
-    defer { for (name, value) in saved { setenv(name, value, 1) } }
 
     func text(_ snapshot: TerminalSnapshot?) -> String {
       snapshot?.rows.flatMap(\.cells).map(\.text).joined() ?? ""
@@ -49,8 +41,8 @@ import TerminalInterop
         .replacingOccurrences(of: "SHELL_EDIT_REDRAW_RPROMPT", with: "")
         .trimmingCharacters(in: .whitespacesAndNewlines)
     }
-    func waitFor(_ label: String, timeout: TimeInterval = 4, _ condition: () -> Bool) async -> Bool {
-      let completed = await TestEnvironment.wait(seconds: timeout, until: condition)
+    func waitFor(_ label: String, _ condition: () -> Bool) async -> Bool {
+      let completed = await TestEnvironment.wait(until: condition)
       #expect(completed, "timed out waiting for \(label); visible=\(text(latest).suffix(512))")
       return completed
     }
@@ -83,11 +75,17 @@ import TerminalInterop
     for name in ["crescat", "crescat-app", "crescat-printer", "crescat-猫"] {
       try FileManager.default.createDirectory(at: fixture.appendingPathComponent(name), withIntermediateDirectories: false)
     }
-    try #require(setenv("TERMINAL_SHELL_EDIT_STATE", statePath.path, 1) == 0, "set state environment")
-    defer { unsetenv("TERMINAL_SHELL_EDIT_STATE") }
 
+    let arguments = ["/usr/bin/env"] + isolatedVariables.flatMap { ["-u", $0] } + ["/bin/zsh", "-dfi"]
     let session = TerminalSession(launch: LaunchSpec(
-      executable: "/bin/zsh", arguments: ["/bin/zsh", "-dfi"], cwd: fixture.path, launcher: TestEnvironment.launcher))
+      executable: "/usr/bin/env",
+      arguments: arguments,
+      cwd: fixture.path,
+      launcher: TestEnvironment.launcher,
+      environment: [
+        "LANG": "en_US.UTF-8",
+        "TERMINAL_SHELL_EDIT_STATE": statePath.path,
+      ]))
     session.onSnapshot = { latest = $0 }
     session.onStatus = {
       statuses.append($0)
@@ -106,17 +104,20 @@ import TerminalInterop
       "PS1=$'%F{blue}猫 SHELL_EDIT_PROMPT%f\\n%F{magenta}❯%f '",
       "RPS1=$'%F{green}SHELL_EDIT_RPROMPT%f'",
       "typeset -g TERMINAL_SHELL_EDIT_PROBE=0",
+      "typeset -g TERMINAL_SHELL_EDIT_READY=0",
       "function terminal_edit_probe() { (( TERMINAL_SHELL_EDIT_PROBE += 1 )); print -r -- \"PROBE|${TERMINAL_SHELL_EDIT_PROBE}|${BUFFER}|${CURSOR}\" >| \"$TERMINAL_SHELL_EDIT_STATE\"; zle redisplay; }",
       "function terminal_edit_redraw() { PS1=$'%F{cyan}猫 SHELL_EDIT_REDRAW_PROMPT%f\\n%F{magenta}❯%f '; RPS1=$'%F{yellow}SHELL_EDIT_REDRAW_RPROMPT%f'; zle reset-prompt; }",
       "zle -N terminal_edit_probe", "bindkey '^G' terminal_edit_probe",
       "zle -N terminal_edit_redraw", "bindkey '^T' terminal_edit_redraw",
-      "print -r -- \"READY|$PWD|$(locale charmap)\" >| \"$TERMINAL_SHELL_EDIT_STATE\"",
+      "function zle-line-init() { if (( ! TERMINAL_SHELL_EDIT_READY )); then TERMINAL_SHELL_EDIT_READY=1; print -r -- \"READY|$PWD|$(locale charmap)\" >| \"$TERMINAL_SHELL_EDIT_STATE\"; fi; }",
+      "zle -N zle-line-init",
     ]
     if continueTesting {
       for command in setup { send(session, command); enter(session) }
       continueTesting = await waitFor("isolated zsh setup receipt", {
         guard let state = readState(), state.count == 3, state[0] == "READY" else { return false }
         return state[1] == fixture.path && (state[2] == "UTF-8" || state[2] == "UTF8")
+          && currentRow(latest).hasPrefix("❯ ")
       })
     }
 
@@ -128,7 +129,7 @@ import TerminalInterop
       send(session, "cd cresca")
       session.rawInput(Data([20]))
       continueTesting = await waitFor("prompt redraw during editable line", {
-        text(latest).contains("SHELL_EDIT_REDRAW_PROMPT") && currentRow(latest).contains("cd cresca")
+        currentRow(latest).contains("SHELL_EDIT_REDRAW_RPROMPT") && currentRow(latest).contains("cd cresca")
       })
     }
     if continueTesting {
@@ -169,7 +170,7 @@ import TerminalInterop
     }
 
     session.close()
-    let childReaped = await waitFor("zsh child reaping", timeout: 3, { reaped })
+    let childReaped = await waitFor("zsh child reaping", { reaped })
     #expect(childReaped && reaped)
     #expect(!statuses.contains(where: { $0.hasPrefix("Process failed") }), "zsh session failed: \(statuses)")
   }
