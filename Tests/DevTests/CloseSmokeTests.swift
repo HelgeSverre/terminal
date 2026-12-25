@@ -15,11 +15,13 @@ import Testing
   @Test("close smoke: a successful app exit does not hide a surviving child") func aSuccessfulAppExitDoesNotHide() throws {
     let sentinel = try ProcessTree(["/bin/sleep", "30"])
     defer { sentinel.cleanup() }
-    // The app outlives the first look at its tree, so the child is known to be its own.
+    // CloseSmoke.run offers no handshake for ProcessTree.observe() (50 ms poll);
+    // the app must outlive at least one tick so cleanup owns the child before it
+    // is reparented to PID 1 on exit.
     let script = """
       sleep 30 &
       printf '{"passed": true, "trigger": "last-window-close", "child_pid": %d}' $! > "$2"
-      sleep 2
+      sleep 1
       """
     try withFakeApp(script) { bundle, reports in
       let failure = try #require(throws: Failure.self) {

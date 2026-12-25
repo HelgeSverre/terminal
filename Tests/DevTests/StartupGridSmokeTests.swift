@@ -4,15 +4,16 @@ import Testing
 
 @Suite struct StartupGridSmokeTests {
   /// Runs `body` with a stand-in app that reports `columns`, a shell
-  /// expression, as the width it saw. It lives long enough to be seen as the
-  /// owner of its report.
+  /// expression, as the width it saw. StartupGridSmoke.run offers no handshake
+  /// for ProcessTree.observe() (50 ms poll), so the app sleeps 1 s to outlive
+  /// at least one tick and be recorded as the owner of its report.
   private func withFakeApp(columns: String, pixelWidth: Int = 640,
                            _ body: (String, String) throws -> Void) throws {
     try withTemporaryDirectory("dev-startup-grid-") { directory in
       let script = """
         printf '{"terminal_pid": %d, "columns": %d, "rows": %d, "pixel_width": \(pixelWidth), "pixel_height": 384}' \
           $$ "\(columns)" "$4" > "${11}"
-        sleep 2
+        sleep 1
         """
       try body(try fakeBundle(in: directory, script: script), directory + "/reports/startup-grid.json")
     }

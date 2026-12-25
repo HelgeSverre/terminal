@@ -16,11 +16,30 @@ import Testing
     }
   }
 
+  /// A probe script that succeeds as soon as the fixture writes its
+  /// `controlled-child.pid` beside the probe binary. Exiting without a passing
+  /// report lets `AccessibilitySmoke.waitForProbe` retry if the fixture is slow
+  /// to start under load, staying well inside each query's 6 s timeout.
+  private static func waitForChildPIDProbe(probePath: String) -> String {
+    let childFile = (probePath as NSString).deletingLastPathComponent + "/controlled-child.pid"
+    return """
+      pid_file=\(AccessibilitySmoke.shellEscaped(childFile))
+      i=0
+      while [ "$i" -lt 100 ]; do
+        if [ -s "$pid_file" ] && read -r _ < "$pid_file"; then
+          printf '{"passed": true}' > "$6"
+          exit 0
+        fi
+        sleep 0.02
+        i=$((i + 1))
+      done
+      """
+  }
+
   @Test("accessibility smoke: a passing probe passes and the fixture's tree is ended and recorded") func aPassingProbePasses() throws {
     try withFakeApp { bundle, directory in
-      // The probe answers after the fixture has had time to record its PID.
       try AccessibilitySmoke.run(bundle: bundle, reportDirectory: directory + "/reports") { probe in
-        try writeScript(#"sleep 2; printf '{"passed": true}' > "$6""#, to: probe)
+        try writeScript(Self.waitForChildPIDProbe(probePath: probe), to: probe)
       }
       let provenance = try readJSONObject(directory + "/reports/provenance.json")
       let status = provenance["app_exit_status"] as? [String: Any]
@@ -56,7 +75,7 @@ import Testing
     try withFakeApp(script: script) { bundle, directory in
       let failure = try #require(throws: Failure.self) {
         try AccessibilitySmoke.run(bundle: bundle, reportDirectory: directory + "/reports") { probe in
-          try writeScript(#"sleep 2; printf '{"passed": true}' > "$6""#, to: probe)
+          try writeScript(Self.waitForChildPIDProbe(probePath: probe), to: probe)
         }
       }
       #expect(failure.message.hasPrefix("cannot inspect process 1:"), "got: \(failure.message)")

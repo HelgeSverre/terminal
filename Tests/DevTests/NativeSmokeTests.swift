@@ -28,8 +28,10 @@ import Testing
   }
 
   @Test("native smoke: a lingering child fails the run and is ended") func aLingeringChildFailsTheRun() throws {
-    // The app must live long enough for its child to be seen under it.
-    try withFakeApp("sleep 30 & printf '{\"passed\": true}' > \"$2\"; sleep 2") { executable, directory in
+    // NativeSmoke.run offers no handshake for ProcessTree.observe() (50 ms poll);
+    // the app must outlive at least one tick so its child is seen under it before
+    // being reparented to PID 1 on exit.
+    try withFakeApp("sleep 30 & printf '{\"passed\": true}' > \"$2\"; sleep 1") { executable, directory in
       let failure = try #require(throws: Failure.self) {
         try NativeSmoke.run(NativeSmoke.modes[0], executable: executable, reportDirectory: directory)
       }

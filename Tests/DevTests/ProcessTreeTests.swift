@@ -37,11 +37,28 @@ import Testing
   }
 
   @Test("process tree: an exited app does not hide a lingering child") func anExitedAppDoesNotHide() throws {
-    let tree = try ProcessTree(["/bin/sh", "-c", "sleep 30 & sleep 2; exit 0"])
-    defer { tree.cleanup() }
-    #expect(tree.wait(seconds: 20)?.succeeded == true, "app exits cleanly")
-    #expect(!tree.livePIDs.isEmpty, "child still listed")
-    #expect(tree.cleanup().isEmpty, "cleanup ends the child")
+    try withTemporaryDirectory("dev-process-tree-lingering-") { directory in
+      let childFile = directory + "/child.pid"
+      let releaseFile = directory + "/release"
+      // Keep the parent alive until ProcessTree has observed the child under it,
+      // then release the parent to exit cleanly.
+      let tree = try ProcessTree(["/bin/sh", "-c",
+        "sleep 30 & echo $! > \"$0\"; until [ -e \"$1\" ]; do sleep 0.02; done; exit 0",
+        childFile, releaseFile])
+      defer { tree.cleanup() }
+      let deadline = Date().addingTimeInterval(20)
+      while (try? String(contentsOfFile: childFile, encoding: .utf8))?.hasSuffix("\n") != true,
+            Date() < deadline { usleep(10_000) }
+      let child = try #require(
+        Int(try String(contentsOfFile: childFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)),
+        "child PID recorded")
+      while !tree.observedOwned(child), Date() < deadline { tree.wait(seconds: 0.02) }
+      #expect(tree.observedOwned(child), "child observed before parent exits")
+      try Data().write(to: URL(fileURLWithPath: releaseFile))
+      #expect(tree.wait(seconds: 20)?.succeeded == true, "app exits cleanly")
+      #expect(!tree.livePIDs.isEmpty, "child still listed")
+      #expect(tree.cleanup().isEmpty, "cleanup ends the child")
+    }
   }
 
   @Test("process tree: launched processes do not inherit colour controls") func launchedProcessesDoNotInheritColour() throws {
