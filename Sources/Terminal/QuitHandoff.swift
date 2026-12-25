@@ -42,6 +42,13 @@ enum QuitHandoff {
     try? FileManager.default.removeItem(at: directory)
   }
 
+  /// Removes a manifest directory and the stale socket left behind by a keeper
+  /// that exited without cleaning up (e.g. SIGKILL or a crash).
+  private static func removeStale(directory: URL, socket: String) {
+    unlink(socket)
+    remove(directory)
+  }
+
   static func discover(directory: URL) -> String? {
     guard FileManager.default.fileExists(atPath: directory.path), let descriptor = lock(directory) else { return nil }
     defer { close(descriptor) }
@@ -49,12 +56,20 @@ enum QuitHandoff {
       remove(directory)
       return nil
     }
-    guard SessionKeeper.isAvailable(socketPath: manifest.socket) else {
-      if !FileManager.default.fileExists(atPath: manifest.socket) { remove(directory) }
+    switch SessionKeeper.probe(socketPath: manifest.socket) {
+    case .answered: break
+    case .gone:
+      removeStale(directory: directory, socket: manifest.socket)
+      return nil
+    case .unresponsive:
       return nil
     }
     guard hasLivePrograms(manifest) else {
-      if SessionKeeper.discard(socketPath: manifest.socket) { remove(directory) }
+      switch SessionKeeper.discard(socketPath: manifest.socket) {
+      case .answered: remove(directory)
+      case .gone: removeStale(directory: directory, socket: manifest.socket)
+      case .unresponsive: break
+      }
       return nil
     }
     return manifest.socket
@@ -67,14 +82,21 @@ enum QuitHandoff {
     return SessionHandoffCoordinator.claim(directory: directory, preserveOnTransferFailure: true)
   }
 
-  /// False means the keeper still answers and the choice can be retried.
+  /// False means the keeper may still be alive and the choice can be retried.
   static func discard(directory: URL, socket: String) -> Bool {
     guard let descriptor = lock(directory) else { return false }
     defer { close(descriptor) }
     guard SessionHandoffCoordinator.manifest(in: directory)?.socket == socket else { return true }
-    guard SessionKeeper.discard(socketPath: socket) || !FileManager.default.fileExists(atPath: socket) else { return false }
-    remove(directory)
-    return true
+    switch SessionKeeper.discard(socketPath: socket) {
+    case .answered:
+      remove(directory)
+      return true
+    case .gone:
+      removeStale(directory: directory, socket: socket)
+      return true
+    case .unresponsive:
+      return false
+    }
   }
 
   static func removeExpired(directory: URL, socket: String) {
@@ -85,6 +107,7 @@ enum QuitHandoff {
 
   @MainActor static func handOff(
     windows: [TerminalWindow], directory: URL, seconds: Int,
+    executable: String? = Bundle.main.executablePath,
     completion: @escaping @MainActor (SessionHandoffCoordinator.Outcome) -> Void
   ) {
     guard let descriptor = lock(directory) else { return completion(.unchanged) }
@@ -92,12 +115,29 @@ enum QuitHandoff {
     // makes a launch choice, even if this instance was launched by automation.
     if let manifest = SessionHandoffCoordinator.manifest(in: directory),
       FileManager.default.fileExists(atPath: manifest.socket) {
-      guard !hasLivePrograms(manifest), SessionKeeper.discard(socketPath: manifest.socket) else {
-        close(descriptor)
-        return completion(.unchanged)
+      if hasLivePrograms(manifest) {
+        switch SessionKeeper.probe(socketPath: manifest.socket) {
+        case .gone:
+          removeStale(directory: directory, socket: manifest.socket)
+        case .answered, .unresponsive:
+          close(descriptor)
+          return completion(.unchanged)
+        }
+      } else {
+        switch SessionKeeper.discard(socketPath: manifest.socket) {
+        case .answered:
+          remove(directory)
+        case .gone:
+          removeStale(directory: directory, socket: manifest.socket)
+        case .unresponsive:
+          close(descriptor)
+          return completion(.unchanged)
+        }
       }
     }
-    SessionHandoffCoordinator.handOff(windows: windows, directory: directory, quitSeconds: seconds) { outcome in
+    SessionHandoffCoordinator.handOff(
+      windows: windows, directory: directory, quitSeconds: seconds, executable: executable
+    ) { outcome in
       close(descriptor)
       completion(outcome)
     }

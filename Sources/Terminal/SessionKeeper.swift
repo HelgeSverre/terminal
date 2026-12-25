@@ -188,21 +188,46 @@ enum SessionKeeper {
     return nil
   }
 
-  private static func connect(_ path: String) -> Int32? {
-    guard var address = address(path) else { return nil }
+  /// Outcome of probing or discarding a keeper over its Unix domain socket.
+  enum Response {
+    /// The keeper answered the request.
+    case answered
+    /// No keeper is listening (the socket is missing or refused the connection).
+    case gone
+    /// A keeper may still be alive (slow to answer or another error).
+    case unresponsive
+  }
+
+  private enum Connection {
+    case open(Int32)
+    case gone
+    case failed
+  }
+
+  private static func openConnection(_ path: String) -> Connection {
+    guard var address = address(path) else { return .failed }
     let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
-    guard descriptor >= 0 else { return nil }
+    guard descriptor >= 0 else { return .failed }
     let connected = withUnsafePointer(to: &address) {
       $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
         Darwin.connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
       }
     }
-    guard connected == 0 else { close(descriptor); return nil }
+    guard connected == 0 else {
+      let error = errno
+      close(descriptor)
+      return (error == ENOENT || error == ECONNREFUSED) ? .gone : .failed
+    }
     _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
     var user: uid_t = 0, group: gid_t = 0
-    guard getpeereid(descriptor, &user, &group) == 0, user == getuid() else { close(descriptor); return nil }
+    guard getpeereid(descriptor, &user, &group) == 0, user == getuid() else { close(descriptor); return .failed }
     configure(descriptor)
-    return descriptor
+    return .open(descriptor)
+  }
+
+  private static func connect(_ path: String) -> Int32? {
+    if case .open(let descriptor) = openConnection(path) { return descriptor }
+    return nil
   }
 
   private static func configure(_ client: Int32) {
@@ -218,14 +243,19 @@ enum SessionKeeper {
     return write(client, &value, 1) == 1
   }
 
-  private static func ask(_ command: UInt8, socketPath: String) -> Bool {
-    guard let client = connect(socketPath) else { return false }
-    defer { close(client) }
-    return sendByte(command, to: client) && byte(from: client, milliseconds: 1_000) == acknowledgement
+  private static func ask(_ command: UInt8, socketPath: String) -> Response {
+    switch openConnection(socketPath) {
+    case .gone: return .gone
+    case .failed: return .unresponsive
+    case .open(let client):
+      defer { close(client) }
+      return sendByte(command, to: client) && byte(from: client, milliseconds: 1_000) == acknowledgement
+        ? .answered : .unresponsive
+    }
   }
 
-  static func isAvailable(socketPath: String) -> Bool { ask(probe, socketPath: socketPath) }
-  static func discard(socketPath: String) -> Bool { ask(discard, socketPath: socketPath) }
+  static func probe(socketPath: String) -> Response { ask(probe, socketPath: socketPath) }
+  static func discard(socketPath: String) -> Response { ask(discard, socketPath: socketPath) }
 
   /// Takes `count` descriptors from the keeper at `socketPath`, which then
   /// exits. Nil when no keeper answers or it holds something else.

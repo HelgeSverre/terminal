@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 import Testing
@@ -168,5 +169,152 @@ import TerminalHost
     try Data("not a manifest".utf8).write(to: directory.appendingPathComponent("manifest.json"))
     #expect(SessionHandoffCoordinator.claim(directory: directory) == nil)
     #expect(!FileManager.default.fileExists(atPath: directory.path))
+  }
+
+  /// Helper that writes a valid quit manifest for `socket` and a single pane.
+  private func writeQuitManifest(in directory: URL, socket: String, pid: Int32, started: UInt64) throws {
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let id = PaneID()
+    let layout = SessionLayout(appBuild: "1", windows: [WindowLayout(
+      id: UUID(), frame: CGRect(x: 0, y: 0, width: 800, height: 600), root: .pane(id), activePane: id,
+      panes: [PaneState(id: id, directory: "/tmp", title: "")], tabGroup: UUID(), tabIndex: 0,
+      selectedTab: true, zoomed: false, fullScreen: false)], keyWindow: nil)
+    let pane = HandoffManifest.Pane(id: id, index: 0, pid: pid, started: started,
+      columns: 80, rows: 24, executable: "/bin/sleep", arguments: [], cwd: "/tmp", environment: [:])
+    let manifest = HandoffManifest(appBuild: "1", socket: socket, descriptorCount: 1, layout: layout, panes: [pane])
+    try JSONEncoder().encode(manifest).write(to: directory.appendingPathComponent("manifest.json"))
+  }
+
+  @Test @MainActor func aKilledKeeperLeavesNoStaleSocketBlockingDiscoveryOrHandoff() async throws {
+    try #require(FileManager.default.isExecutableFile(atPath: Self.app))
+    _ = NSApplication.shared
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("quit-killed-\(UUID().uuidString)")
+    defer {
+      try? FileManager.default.removeItem(at: directory)
+      try? FileManager.default.removeItem(at: directory.appendingPathExtension("lock"))
+    }
+
+    // 1. Kill a keeper with SIGKILL so its socket stays behind, then verify discover cleans up.
+    let firstEnds = try pipeEnds()
+    defer { close(firstEnds.read) }
+    let firstSocket = socketPath()
+    defer { unlink(firstSocket) }
+    let firstKeeper = try #require(SessionKeeper.start(executable: Self.app, socketPath: firstSocket,
+      seconds: 30, descriptors: [firstEnds.write], quitDirectory: directory))
+    close(firstEnds.write)
+    try writeQuitManifest(in: directory, socket: firstSocket, pid: getpid(), started: 1)
+    kill(firstKeeper, SIGKILL)
+    var status: Int32 = 0
+    #expect(waitpid(firstKeeper, &status, 0) == firstKeeper)
+    #expect(FileManager.default.fileExists(atPath: firstSocket), "SIGKILL leaves the socket file behind")
+    #expect(QuitHandoff.discover(directory: directory) == nil)
+    #expect(!FileManager.default.fileExists(atPath: firstSocket), "discover removes a stale socket")
+    #expect(!FileManager.default.fileExists(atPath: directory.path), "discover removes a stale manifest")
+
+    // 2. Kill another keeper with SIGKILL (even with a live pid in its manifest),
+    // then hand off a real window into the same directory.
+    let secondEnds = try pipeEnds()
+    defer { close(secondEnds.read) }
+    let staleSocket = socketPath()
+    defer { unlink(staleSocket) }
+    let secondKeeper = try #require(SessionKeeper.start(executable: Self.app, socketPath: staleSocket,
+      seconds: 30, descriptors: [secondEnds.write], quitDirectory: directory))
+    close(secondEnds.write)
+    let dummy = Process()
+    dummy.executableURL = URL(fileURLWithPath: "/bin/sleep")
+    dummy.arguments = ["30"]
+    try dummy.run()
+    defer {
+      if dummy.isRunning { kill(dummy.processIdentifier, SIGKILL) }
+      dummy.waitUntilExit()
+    }
+    let dummyStart = try #require(ProcessIdentity.start(of: dummy.processIdentifier))
+    try writeQuitManifest(in: directory, socket: staleSocket, pid: dummy.processIdentifier, started: dummyStart)
+    kill(secondKeeper, SIGKILL)
+    #expect(waitpid(secondKeeper, &status, 0) == secondKeeper)
+    #expect(FileManager.default.fileExists(atPath: staleSocket), "SIGKILL leaves the stale socket behind")
+
+    let window = TerminalWindow(launch: TestEnvironment.shell("printf READY; exec /bin/sleep 30"))
+    defer { window.panes.forEach { $0.session.close() } }
+    let pane = try #require(window.panes.first)
+    var sawReady = false
+    pane.session.onSnapshot = { snapshot in
+      if snapshot.rows.flatMap(\.cells).map(\.text).joined().contains("READY") { sawReady = true }
+    }
+    try #require(await TestEnvironment.wait { sawReady })
+
+    var outcome: SessionHandoffCoordinator.Outcome?
+    QuitHandoff.handOff(windows: [window], directory: directory, seconds: 15, executable: Self.app) {
+      outcome = $0
+    }
+    try #require(await TestEnvironment.wait { outcome != nil })
+    #expect(outcome == .handedOff, "handOff must recover from a killed keeper's stale socket")
+    #expect(!FileManager.default.fileExists(atPath: staleSocket), "the stale socket is removed before handOff")
+    let freshSocket = try #require(QuitHandoff.discover(directory: directory))
+    #expect(freshSocket != staleSocket)
+    #expect(QuitHandoff.discard(directory: directory, socket: freshSocket))
+    #expect(!FileManager.default.fileExists(atPath: directory.path))
+  }
+
+  @Test @MainActor func aSlowLiveKeeperIsPreservedAcrossDiscoverDiscardAndHandOff() async throws {
+    try #require(FileManager.default.isExecutableFile(atPath: Self.app))
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("quit-slow-\(UUID().uuidString)")
+    defer {
+      try? FileManager.default.removeItem(at: directory)
+      try? FileManager.default.removeItem(at: directory.appendingPathExtension("lock"))
+    }
+    let ends = try pipeEnds()
+    defer { close(ends.read) }
+    let path = socketPath()
+    defer { unlink(path) }
+    let keeper = try #require(SessionKeeper.start(executable: Self.app, socketPath: path,
+      seconds: 30, descriptors: [ends.write], quitDirectory: directory))
+    close(ends.write)
+    defer {
+      kill(keeper, SIGCONT)
+      kill(keeper, SIGTERM)
+      var status: Int32 = 0
+      waitpid(keeper, &status, 0)
+    }
+    let dummy = Process()
+    dummy.executableURL = URL(fileURLWithPath: "/bin/sleep")
+    dummy.arguments = ["30"]
+    try dummy.run()
+    defer {
+      if dummy.isRunning { kill(dummy.processIdentifier, SIGKILL) }
+      dummy.waitUntilExit()
+    }
+    let dummyStart = try #require(ProcessIdentity.start(of: dummy.processIdentifier))
+    try writeQuitManifest(in: directory, socket: path, pid: dummy.processIdentifier, started: dummyStart)
+    #expect(QuitHandoff.discover(directory: directory) == path)
+
+    // Pause the live keeper so connecting succeeds but it cannot answer in time.
+    kill(keeper, SIGSTOP)
+    #expect(QuitHandoff.discover(directory: directory) == nil)
+    #expect(FileManager.default.fileExists(atPath: path), "a slow keeper's socket must be preserved")
+    #expect(FileManager.default.fileExists(atPath: directory.path), "a slow keeper's manifest must be preserved")
+
+    var outcome: SessionHandoffCoordinator.Outcome?
+    QuitHandoff.handOff(windows: [], directory: directory, seconds: 15, executable: Self.app) {
+      outcome = $0
+    }
+    try #require(await TestEnvironment.wait { outcome != nil })
+    #expect(outcome == .unchanged)
+    #expect(FileManager.default.fileExists(atPath: path))
+    #expect(FileManager.default.fileExists(atPath: directory.path))
+
+    // Once resumed, the keeper answers probes again.
+    kill(keeper, SIGCONT)
+    #expect(QuitHandoff.discover(directory: directory) == path)
+
+    // A discard sent while the keeper is paused also returns false and preserves state
+    // until the keeper actually answers.
+    kill(keeper, SIGSTOP)
+    #expect(!QuitHandoff.discard(directory: directory, socket: path))
+    #expect(FileManager.default.fileExists(atPath: path))
+    #expect(FileManager.default.fileExists(atPath: directory.path))
+    kill(keeper, SIGCONT)
+    // Wait for the resumed keeper to process the queued discard and remove the manifest.
+    #expect(await TestEnvironment.wait { !FileManager.default.fileExists(atPath: directory.path) })
   }
 }

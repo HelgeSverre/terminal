@@ -130,6 +130,7 @@ enum SessionHandoffCoordinator {
   /// programs belong to the keeper; the app should end.
   @MainActor static func handOff(
     windows: [TerminalWindow], directory: URL, quitSeconds: Int? = nil,
+    executable: String? = Bundle.main.executablePath,
     completion: @escaping @MainActor (Outcome) -> Void
   ) {
     let saved = windows.compactMap { $0.layout() }
@@ -137,7 +138,7 @@ enum SessionHandoffCoordinator {
     let layout = SessionLayout(appBuild: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
                                windows: saved, keyWindow: key)
     let panes = windows.flatMap(\.panes)
-    guard layout.isValid, !panes.isEmpty, let executable = Bundle.main.executablePath,
+    guard layout.isValid, !panes.isEmpty, let executable,
       let socket = socketPath() else { return completion(.unchanged) }
     do {
       try? FileManager.default.removeItem(at: directory)
