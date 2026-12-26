@@ -59,9 +59,16 @@ private struct SurfaceImageKey: Hashable {
 public final class TerminalRendering: @unchecked Sendable {
   final class SurfaceLease: @unchecked Sendable {
     fileprivate let id = UUID()
-    fileprivate let number = FrameLog.nextSurface()
+    fileprivate let number: Int
+    fileprivate let drawableQueue: DispatchQueue
     private let completionLock = NSLock()
     private var completedSnapshotRevision: UInt64 = 0
+    fileprivate init() {
+      let number = FrameLog.nextSurface()
+      self.number = number
+      self.drawableQueue = DispatchQueue(
+        label: "no.helgesverre.terminal.drawable.\(number)", qos: .userInteractive)
+    }
     fileprivate func recordCompletedRevision(_ revision: UInt64) {
       completionLock.lock()
       completedSnapshotRevision = max(completedSnapshotRevision, revision)
@@ -131,8 +138,10 @@ public final class TerminalRendering: @unchecked Sendable {
   private let solidPipeline: MTLRenderPipelineState
   private let imagePipeline: MTLRenderPipelineState
   private var imageTextures: [SurfaceImageKey: MTLTexture] = [:]
-  // All Metal encoding, drawable acquisition, and shared residency mutation
-  // happen on this serial render queue.
+  // All Metal encoding and shared residency mutation happen on this serial
+  // render queue. Drawable acquisition (`nextDrawable()`) runs on each
+  // surface's own serial queue so one covered or stalled layer cannot block
+  // other panes.
   let executor = DispatchQueue(label: "no.helgesverre.terminal.render", qos: .userInteractive)
   private let surfacesLock = NSLock()
   private var surfaces: [UUID: SurfaceState] = [:]
@@ -361,14 +370,15 @@ public final class TerminalRendering: @unchecked Sendable {
   private func armEligibleSurfacesLocked() -> [DrawableDemand] {
     Array(surfaces.values).compactMap { armSurfaceLocked($0) }
   }
-  // Acquires drawables directly from CAMetalLayer on the serial render queue.
-  // Each surface admits at most 3 unpresented frames (tracked via
-  // `addPresentedHandler`), matching `maximumDrawableCount`, so a flooding or
-  // non-displaying surface stops calling `nextDrawable()` instead of stalling
-  // the shared render queue for other panes.
+  // Acquires drawables from each surface's CAMetalLayer on that surface's own
+  // serial queue so a blocked `nextDrawable()` (e.g. when macOS stops
+  // displaying a covered window and hits its 1 s timeout) cannot stall the
+  // shared render queue for other panes. Each surface also admits at most 3
+  // unpresented frames (tracked via `addPresentedHandler`), matching
+  // `maximumDrawableCount`.
   private func requestDrawables(_ demands: [DrawableDemand]) {
     for demand in demands {
-      executor.async { [weak self, demand] in
+      demand.lease.drawableQueue.async { [weak self, demand] in
         guard let self, let layer = demand.layer else { return }
         let lease = demand.lease
         let began = FrameLog.requestTime
@@ -497,7 +507,6 @@ public final class TerminalRendering: @unchecked Sendable {
     surface lease: SurfaceLease
   ) {
     var demands: [DrawableDemand] = []
-    var work: ScheduledWork?
     surfacesLock.lock()
     guard var surface = surfaces[lease.id] else {
       surfacesLock.unlock()
@@ -518,10 +527,9 @@ public final class TerminalRendering: @unchecked Sendable {
     enqueueReadyLocked(lease.id)
     surfaces[lease.id] = surface
     demands = armEligibleSurfacesLocked()
-    work = nextWorkLocked()
     surfacesLock.unlock()
     requestDrawables(demands)
-    submit(work)
+    scheduleDrain()
   }
   /// A failed frame or a frame dropped for a size-mismatched drawable quiesces
   /// the surface until the view sends a new request.
