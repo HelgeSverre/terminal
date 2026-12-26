@@ -14,11 +14,33 @@ public struct TerminalView {
   let rendering: TerminalRendering?
   let configuration: TerminalViewConfiguration
   var onTitle: ((String) -> Void)?
+  var onOpenLink: ((URL) -> Bool)?
   #if os(macOS)
-  let clipboard: ClipboardAccess?
-  public init(session: TerminalSession, rendering: TerminalRendering?, clipboard: ClipboardAccess? = nil,
+  private enum ClipboardChoice {
+    case shared
+    case explicit(ClipboardAccess?)
+  }
+  public final class Coordinator {
+    weak var attachedFindBar: TerminalFindBar?
+    public init() {}
+  }
+  private let clipboardChoice: ClipboardChoice
+  var onContextMenu: ((NSMenu) -> Void)?
+  var onActivated: (() -> Void)?
+  var onFocused: (() -> Void)?
+  var onHoverLink: ((URL?) -> Void)?
+  var showsLinkTargetPreview: Bool?
+  var shouldHandleKeyEquivalent: ((NSEvent) -> Bool)?
+  var findBar: TerminalFindBar?
+  /// Uses the shared `ClipboardAccess.general` on macOS.
+  public init(session: TerminalSession, rendering: TerminalRendering?,
               configuration: TerminalViewConfiguration = TerminalViewConfiguration()) {
-    self.session = session; self.rendering = rendering; self.clipboard = clipboard; self.configuration = configuration
+    self.session = session; self.rendering = rendering; self.clipboardChoice = .shared; self.configuration = configuration
+  }
+  /// Uses an explicit `ClipboardAccess`; pass `nil` to disable Copy and OSC 52.
+  public init(session: TerminalSession, rendering: TerminalRendering?, clipboard: ClipboardAccess?,
+              configuration: TerminalViewConfiguration = TerminalViewConfiguration()) {
+    self.session = session; self.rendering = rendering; self.clipboardChoice = .explicit(clipboard); self.configuration = configuration
   }
   #else
   public init(session: TerminalSession, rendering: TerminalRendering?,
@@ -32,26 +54,114 @@ public struct TerminalView {
     copy.onTitle = handler
     return copy
   }
-  @MainActor fileprivate func make() -> TerminalCanvasView {
-    #if os(macOS)
+  /// Called when the user opens a link. Return true when the host has handled it.
+  public func onOpenLink(_ handler: @escaping (URL) -> Bool) -> TerminalView {
+    var copy = self
+    copy.onOpenLink = handler
+    return copy
+  }
+  #if os(macOS)
+  /// Called with the context menu before it is shown.
+  public func onContextMenu(_ handler: @escaping (NSMenu) -> Void) -> TerminalView {
+    var copy = self
+    copy.onContextMenu = handler
+    return copy
+  }
+  /// Called when the view is becoming the window's first responder.
+  public func onActivated(_ handler: @escaping () -> Void) -> TerminalView {
+    var copy = self
+    copy.onActivated = handler
+    return copy
+  }
+  /// Called when the view has become the window's first responder.
+  public func onFocused(_ handler: @escaping () -> Void) -> TerminalView {
+    var copy = self
+    copy.onFocused = handler
+    return copy
+  }
+  /// Called when the hovered link changes while Command is held, or with `nil` when cleared.
+  public func onHoverLink(_ handler: @escaping (URL?) -> Void) -> TerminalView {
+    var copy = self
+    copy.onHoverLink = handler
+    return copy
+  }
+  /// Controls whether the view shows its built-in link target preview on Command-hover.
+  public func showsLinkTargetPreview(_ shows: Bool) -> TerminalView {
+    var copy = self
+    copy.showsLinkTargetPreview = shows
+    return copy
+  }
+  /// Decides whether `performKeyEquivalent(with:)` sends a key event to the terminal.
+  public func shouldHandleKeyEquivalent(_ handler: @escaping (NSEvent) -> Bool) -> TerminalView {
+    var copy = self
+    copy.shouldHandleKeyEquivalent = handler
+    return copy
+  }
+  /// Attaches a `TerminalFindBar` for the Find actions on the underlying view.
+  public func findBar(_ findBar: TerminalFindBar?) -> TerminalView {
+    var copy = self
+    copy.findBar = findBar
+    return copy
+  }
+  @MainActor func make(coordinator: Coordinator) -> TerminalCanvasView {
+    let clipboard: ClipboardAccess?
+    switch clipboardChoice {
+    case .shared: clipboard = .general
+    case .explicit(let explicit): clipboard = explicit
+    }
     let view = TerminalCanvasView(frame: .zero, session: session, rendering: rendering, clipboard: clipboard,
                                   configuration: configuration)
-    #else
-    let view = TerminalCanvasView(frame: .zero, session: session, rendering: rendering, configuration: configuration)
-    #endif
-    view.onTitle = onTitle
+    applyModifiers(to: view, coordinator: coordinator)
     return view
   }
-  @MainActor fileprivate func update(_ view: TerminalCanvasView) {
-    view.onTitle = onTitle
-    view.apply(configuration)
+  @MainActor func update(_ view: TerminalCanvasView, coordinator: Coordinator) {
+    applyModifiers(to: view, coordinator: coordinator)
+    if view.configuration != configuration {
+      view.apply(configuration)
+    }
   }
+  @MainActor private func applyModifiers(to view: TerminalCanvasView, coordinator: Coordinator) {
+    view.onTitle = onTitle
+    view.onOpenLink = onOpenLink
+    view.onContextMenu = onContextMenu
+    view.onActivated = onActivated
+    view.onFocused = onFocused
+    view.onHoverLink = onHoverLink
+    if let showsLinkTargetPreview {
+      view.showsLinkTargetPreview = showsLinkTargetPreview
+    }
+    view.shouldHandleKeyEquivalent = shouldHandleKeyEquivalent
+    if let findBar {
+      if coordinator.attachedFindBar !== findBar {
+        view.attach(findBar: findBar)
+        coordinator.attachedFindBar = findBar
+      }
+    } else {
+      coordinator.attachedFindBar = nil
+    }
+  }
+  #else
+  @MainActor func make() -> TerminalCanvasView {
+    let view = TerminalCanvasView(frame: .zero, session: session, rendering: rendering, configuration: configuration)
+    view.onTitle = onTitle
+    view.onOpenLink = onOpenLink
+    return view
+  }
+  @MainActor func update(_ view: TerminalCanvasView) {
+    view.onTitle = onTitle
+    view.onOpenLink = onOpenLink
+    if view.configuration != configuration {
+      view.apply(configuration)
+    }
+  }
+  #endif
 }
 
 #if os(macOS)
 extension TerminalView: NSViewRepresentable {
-  public func makeNSView(context: Context) -> TerminalCanvasView { make() }
-  public func updateNSView(_ view: TerminalCanvasView, context: Context) { update(view) }
+  public func makeCoordinator() -> Coordinator { Coordinator() }
+  public func makeNSView(context: Context) -> TerminalCanvasView { make(coordinator: context.coordinator) }
+  public func updateNSView(_ view: TerminalCanvasView, context: Context) { update(view, coordinator: context.coordinator) }
 }
 #else
 extension TerminalView: UIViewRepresentable {
