@@ -28,6 +28,7 @@ reproducible builds.
 | --- | --- |
 | Platform | macOS 14 or later with AppKit, or iOS 17 or later with UIKit (a session there runs over a transport; iOS starts no processes). SwiftUI on both. Apple silicon is what the test suite runs on; the app's releases and SDK XCFrameworks are universal. On an Intel Mac (MacBookPro16,1, macOS 14.8.7) rendering and a child process on a PTY were checked by hand with cross-compiled builds; the test suite has not run there. |
 | Swift tools | 6.1. All four library targets compile in the Swift 6 language mode. |
+| Language / ABI | Swift-only (SwiftPM or prebuilt `.xcframework` bundles). Non-Swift embedding and a public C ABI are out of scope. |
 | Graphics | A Metal device |
 | Sandbox | The app must be allowed to start child processes. A sandboxed app can show the view but cannot usefully run a login shell. |
 
@@ -617,10 +618,14 @@ initializer throws `TerminalRendering.RendererError` (`.noDevice`, `.noShaders`,
 
 The compatibility boundary is the documented `public` Swift API in the four
 library products (`TerminalEngine`, `TerminalHost`, `TerminalUI`, and
-`TerminalFonts`). `package` declarations, internal C bridges, the app,
-diagnostics and serialized implementation snapshots are outside it. Prebuilt
-`.xcframework` releases are compiled with `-enable-library-evolution` and ship
-`.swiftinterface` files for Swift module stability.
+`TerminalFonts`). Embedding is scoped to Swift hosts on Apple platforms
+(macOS 14+ and iOS 17+) via SwiftPM or prebuilt `.xcframework` bundles; a
+public C ABI for non-Swift embedders (C/C++, Rust, Zig, Python, Electron) is
+not provided. `package` declarations, internal C bridges (`TerminalInterop` /
+`Bridge.h`), the app, diagnostics and serialized implementation snapshots are
+outside the compatibility boundary. Prebuilt `.xcframework` releases are
+compiled with `-enable-library-evolution` and ship `.swiftinterface` files for
+Swift module stability.
 
 Before 1.0, a tagged `0.x.y` patch preserves documented source signatures and
 default behavior, except for fixes to incorrect terminal behavior. A breaking
