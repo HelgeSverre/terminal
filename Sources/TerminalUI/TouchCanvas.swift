@@ -63,6 +63,7 @@ public final class TerminalCanvasView: UIView, UITextInput {
       self.onTitle?(value.title)
       self.redraw()
     }
+    session.requestSnapshot()
     addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
     addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(selected(_:))))
     let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
