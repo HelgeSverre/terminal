@@ -56,6 +56,11 @@ enum AppBundle {
       try replace(resources + "/Terminal.icns", with: scratch + "/Terminal.icns")
       try Console.quietly(["/usr/bin/ditto", Repository.path("Sources/TerminalHost/Resources/ShellIntegration"),
                            resources + "/ShellIntegration"])
+      try? FileManager.default.removeItem(atPath: resources + "/ResizeSmokeZsh")
+      if configuration != .release {
+        try Console.quietly(["/usr/bin/ditto", Repository.path("Tests/Fixtures/ResizeSmokeZsh"),
+                             resources + "/ResizeSmokeZsh"])
+      }
       try Console.quietly(["/usr/bin/ditto", Repository.path("Sources/TerminalUI/Resources/Fonts"), resources + "/Fonts"])
       try embedUpdater(into: frameworks, universal: configuration == .release || configuration == .diagnostic,
         framework: configuration == .testing

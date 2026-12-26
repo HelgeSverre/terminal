@@ -137,6 +137,7 @@ extension TerminalSession {
       deliveryScheduled = false
       publication.unlock()
       if let snapshot {
+        let previousDirectoryURL = workingDirectory
         let directoryChanged = deliveredDirectory != snapshot.cwd
         deliveredDirectory = snapshot.cwd
         onSnapshot?(snapshot)
@@ -144,6 +145,7 @@ extension TerminalSession {
           recoveryReadyDelivered = true
           onRecoveryReady?()
         }
+        if previousDirectoryURL != workingDirectory { onWorkingDirectory?(workingDirectory) }
         if directoryChanged { onRecoveryMetadata?() }
       }
     }

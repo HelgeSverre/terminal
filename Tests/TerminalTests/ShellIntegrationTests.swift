@@ -7,6 +7,19 @@ import TerminalInterop
 @Suite enum ShellIntegrationTests {
   static let resources = TestEnvironment.repository.appendingPathComponent("Sources/TerminalHost/Resources/ShellIntegration").path
 
+  @Test static func bundledDirectoryContainsOnlyShellHooks() throws {
+    let sourceEntries = Set(try FileManager.default.contentsOfDirectory(atPath: resources))
+    #expect(sourceEntries.isSuperset(of: ["zsh", "bash", "fish"]))
+    #expect(!sourceEntries.contains("ResizeSmokeZsh"))
+    #expect(!sourceEntries.contains("README.md"))
+    if let bundled = TerminalShellIntegration.directory {
+      let bundledEntries = Set(try FileManager.default.contentsOfDirectory(atPath: bundled.path))
+      #expect(bundledEntries.isSuperset(of: ["zsh", "bash", "fish"]))
+      #expect(!bundledEntries.contains("ResizeSmokeZsh"))
+      #expect(!bundledEntries.contains("README.md"))
+    }
+  }
+
   @Test static func startupContracts() {
     let bash = LaunchSpec(executable: "/bin/bash", arguments: ["/bin/bash"], cwd: "/",
                           shellIntegrationDirectory: resources).preparedShellIntegration()

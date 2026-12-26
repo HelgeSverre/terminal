@@ -172,12 +172,14 @@ public final class TerminalSession: @unchecked Sendable {
     guard let location = deliveredDirectory, let url = URL(string: location), url.isFileURL else { return nil }
     return url
   }
+  /// Called when `workingDirectory` changes to a different local file URL or nil.
+  public var onWorkingDirectory: (@MainActor (URL?) -> Void)?
   /// The program rang the bell (BEL). Bells that arrive together are
   /// reported once. The terminal makes no sound of its own.
   public var onBell: (@MainActor () -> Void)?
   /// A desktop notification the program asked for (OSC 9, 777 or 99), or
   /// its request to close one. The host decides whether to show it.
-  package var onNotification: (@MainActor (TerminalNotificationRequest) -> Void)?
+  public var onNotification: (@MainActor (TerminalNotificationRequest) -> Void)?
   /// The OSC 22 pointer shapes the view shows; a program can set only these.
   package func setPointerShapes(_ shapes: Set<String>) {
     readBroker.submit { [self] in
@@ -187,7 +189,7 @@ public final class TerminalSession: @unchecked Sendable {
   }
   /// Whether the host posts notifications, so the terminal accepts and
   /// answers them (OSC 9, 777 and 99). Off by default.
-  package func setNotificationsAvailable(_ available: Bool) {
+  public func setNotificationsAvailable(_ available: Bool) {
     readBroker.submit { [self] in
       notificationsAvailable = available
       core?.notificationsAvailable = available
@@ -210,6 +212,16 @@ public final class TerminalSession: @unchecked Sendable {
     onSnapshot = nil
     onSnapshotImmediate = nil
     onViewStatus = nil
+    onClipboardWrite = nil
+    onClipboardRead = nil
+  }
+  /// Requests a snapshot of the current live screen even when grid size and
+  /// output are unchanged, so a newly attached view renders immediately.
+  package func requestSnapshot() {
+    readBroker.submit { [self] in
+      guard !closed, core != nil else { return }
+      publish()
+    }
   }
   /// Called once, when the child has exited and its last output is parsed.
   public var onEnd: (@MainActor (SessionEnd) -> Void)?
@@ -273,6 +285,17 @@ public final class TerminalSession: @unchecked Sendable {
     statusReader?.cancel()
     process?.cancel()
     if pid > 0, !reaped { Self.endAbandonedChild(pid, adoptedStart: adoptedStart) }
+  }
+  /// Calls `handler` once, off the main thread, when no child started by any
+  /// session remains.
+  public static func whenNoChildrenRemain(_ handler: @escaping @Sendable () -> Void) {
+    LiveChildren.whenNoneRemain(handler)
+  }
+  /// Suspends until no child started by any session remains.
+  public static func waitForChildrenToExit() async {
+    await withCheckedContinuation { continuation in
+      LiveChildren.whenNoneRemain { continuation.resume() }
+    }
   }
   /// Hangs up a child whose session is gone, kills it after two seconds if
   /// it is still there, and reaps it. An unused early child was never added

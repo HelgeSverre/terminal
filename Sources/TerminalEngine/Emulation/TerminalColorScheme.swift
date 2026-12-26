@@ -32,4 +32,14 @@ public struct TerminalColorScheme: Equatable, Sendable {
     0x1b1c1f, 0xef4444, 0x22c55e, 0xfacc15, 0x60a5fa, 0xc084fc, 0x22d3ee, 0xd4d4d8,
     0x6b6f76, 0xf87171, 0x4ade80, 0xfde047, 0x93c5fd, 0xd8b4fe, 0x67e8f9, 0xfafafa,
   ]
+
+  /// A readable light-mode scheme for embedding hosts.
+  public static let light = TerminalColorScheme(
+    foreground: 0x18181b, background: 0xfafafa,
+    ansi: TerminalColorScheme.lightANSI,
+    cursor: 0x2563eb, selectionBackground: 0xdbeafe, selectionForeground: 0x18181b)
+  public static let lightANSI: [UInt32] = [
+    0x18181b, 0xdc2626, 0x15803d, 0xa16207, 0x2563eb, 0x9333ea, 0x0e7490, 0xd4d4d8,
+    0x52525b, 0xef4444, 0x16a34a, 0xca8a04, 0x3b82f6, 0xa855f7, 0x0891b2, 0xf4f4f5,
+  ]
 }

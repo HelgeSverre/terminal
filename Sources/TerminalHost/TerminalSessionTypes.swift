@@ -39,7 +39,7 @@ public struct SessionEnd {
   /// A shell that was left, by `exit` or end of input, takes its pane with
   /// it. One that fails as it starts stays, so what it printed can be read;
   /// so does any other command, whose output is the point of running it.
-  package var closesPane: Bool { ranLoginShell && (exitedCleanly || seconds >= 1) }
+  public var closesPane: Bool { ranLoginShell && (exitedCleanly || seconds >= 1) }
 }
 
 /// Why a session's child did not start. After `engineUnavailable`,

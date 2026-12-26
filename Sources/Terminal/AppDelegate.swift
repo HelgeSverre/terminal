@@ -492,7 +492,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       show(TerminalWindow(launch: launch))
     } else if CommandLine.arguments.contains("--resize-smoke") {
       let fixtureDirectory = Bundle.main.bundleURL
-        .appendingPathComponent("Contents/Resources/ShellIntegration/ResizeSmokeZsh").path
+        .appendingPathComponent("Contents/Resources/ResizeSmokeZsh").path
       setenv("ZDOTDIR", fixtureDirectory, 1)
       let shell = LaunchSpec.shell
       let launch = LaunchSpec(

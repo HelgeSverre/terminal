@@ -2,7 +2,7 @@ import Foundation
 
 // One value owns validation for preferences, automation and owner selection.
 // Order has no semantic meaning: sorted unique scalars make equality stable.
-package struct TerminalSelectionWordProfile: Equatable, Codable {
+package struct TerminalSelectionWordProfile: Equatable, Codable, Sendable {
   package let punctuation: String
   package static let standard = TerminalSelectionWordProfile(punctuation: "_-/.:~")!
 

@@ -3,31 +3,31 @@ import Foundation
 /// A desktop notification a program asked for with OSC 9, OSC 777 `notify`
 /// or OSC 99, or its request to close one it posted. The host decides
 /// whether to show it.
-package struct TerminalNotificationRequest: Equatable, Sendable {
+public struct TerminalNotificationRequest: Equatable, Sendable {
   /// When OSC 99's `o` key lets the notification be shown.
-  package enum Occasion: Equatable, Sendable { case always, unfocused, invisible }
+  public enum Occasion: Equatable, Sendable { case always, unfocused, invisible }
   /// OSC 99's `u` key: 0 low, 1 normal, 2 critical.
-  package enum Urgency: Equatable, Sendable { case low, normal, critical }
+  public enum Urgency: Equatable, Sendable { case low, normal, critical }
 
   /// OSC 99's `i` key; nil for an unidentified notification, which never
   /// replaces another.
-  package var identifier: String?
-  package var title = ""
-  package var body = ""
-  package var occasion = Occasion.always
-  package var urgency = Urgency.normal
+  public var identifier: String?
+  public var title = ""
+  public var body = ""
+  public var occasion = Occasion.always
+  public var urgency = Urgency.normal
   /// Clicking the notification focuses the pane (OSC 99 `a=focus`, the default).
-  package var focusesOnActivation = true
+  public var focusesOnActivation = true
   /// Clicking it sends `activationReport` to the program (`a=report`).
-  package var reportsActivation = false
+  public var reportsActivation = false
   /// Close the notification with `identifier` instead of posting (`p=close`).
-  package var closes = false
+  public var closes = false
 
-  package init() {}
+  public init() {}
 
   /// What the program reads when the user clicks a notification that asked
   /// for `a=report`. Without an identifier the protocol answers `i=0`.
-  package var activationReport: Data {
+  public var activationReport: Data {
     Data("\u{1b}]99;i=\(identifier ?? "0");\u{1b}\\".utf8)
   }
 }
