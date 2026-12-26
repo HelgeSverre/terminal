@@ -49,11 +49,15 @@ extension TerminalCanvasView {
   /// ⌘Z, ⇧⌘Z and ⌘X belong to the Edit menu's text items, which would take
   /// them even while disabled. Typed into the terminal they go to its program.
   public override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    guard window?.firstResponder === self, TerminalEditMenu.isTextOnlyKey(event) else {
+    guard window?.firstResponder === self else {
       return super.performKeyEquivalent(with: event)
     }
-    keyDown(with: event)
-    return true
+    let handle = shouldHandleKeyEquivalent?(event) ?? TerminalEditMenu.isTextOnlyKey(event)
+    if handle {
+      keyDown(with: event)
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
   }
   public override func keyUp(with event: NSEvent) {
     guard let delivered = terminalKeys.removeValue(forKey: event.keyCode) else { return }

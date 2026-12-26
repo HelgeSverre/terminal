@@ -16,7 +16,7 @@ public enum TerminalEditMenu {
 
   /// Whether `event` is one of `textOnlyKeys`, compared the way a menu
   /// matches it: by the key without modifiers and the exact modifier set.
-  static func isTextOnlyKey(_ event: NSEvent) -> Bool {
+  public static func isTextOnlyKey(_ event: NSEvent) -> Bool {
     guard event.type == .keyDown, let key = event.charactersIgnoringModifiers?.lowercased() else { return false }
     let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
     return textOnlyKeys.contains { $0.key == key && $0.modifiers == modifiers }

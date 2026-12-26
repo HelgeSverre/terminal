@@ -26,9 +26,8 @@ extension TerminalCanvasView {
   }
   public override func mouseExited(with event: NSEvent) {
     if hoveredLink != nil {
-      hoveredLink = nil
+      setHoveredLink(nil)
       updateLinkTargetPreview()
-      redraw()
     }
   }
   /// False where an ancestor takes the press instead, such as the grab area
@@ -137,9 +136,19 @@ extension TerminalCanvasView {
     if !admitted { showSelectionNotice(.busy) }
     return admitted
   }
+  func setHoveredLink(_ value: VisibleLinkProjection.Occurrence?) {
+    let previousTarget = hoveredLink?.target
+    if hoveredLink != value {
+      hoveredLink = value
+      redraw()
+    }
+    if previousTarget != value?.target {
+      onHoverLink?(value?.target)
+    }
+  }
   func updateLinkHoverForCurrentPointer(modifiers: NSEvent.ModifierFlags) {
     guard let window else {
-      hoveredLink = nil
+      setHoveredLink(nil)
       updateLinkTargetPreview()
       return
     }
@@ -151,12 +160,12 @@ extension TerminalCanvasView {
       && ownsPointer(locationInWindow: locationInWindow)
     let value = active && modifiers.contains(.command)
       ? linkOccurrence(locationInWindow: locationInWindow) : nil
-    if hoveredLink != value { hoveredLink = value; redraw() }
+    setHoveredLink(value)
     updateLinkTargetPreview(pointer: point)
     if active { (value == nil ? textPointer : NSCursor.pointingHand).set() }
   }
   func updateLinkTargetPreview(pointer: NSPoint? = nil) {
-    guard let target = hoveredLink?.target else {
+    guard showsLinkTargetPreview, let target = hoveredLink?.target else {
       linkTargetPreview?.removeFromSuperview()
       linkTargetPreview = nil
       return

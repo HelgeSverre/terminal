@@ -7,9 +7,9 @@ import TerminalHost
 public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient {
   package let automationID: String
   public let session: TerminalSession
-  private let rendering: TerminalRendering?
+  let rendering: TerminalRendering?
   let clipboard: ClipboardAccess?
-  var configuration: TerminalViewConfiguration
+  public private(set) var configuration: TerminalViewConfiguration
   /// What the program is told about this view's fonts (OSC 7771, APC 25a1).
   private var glyphCoverage: GlyphCoverage?
   private let fastRender = FastRenderBridge()
@@ -112,11 +112,27 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   /// the host has dealt with it; otherwise, and when unset, the view opens
   /// it with the workspace.
   public var onOpenLink: ((URL) -> Bool)?
-  /// Called with the context menu before it is shown, holding Copy and
-  /// Paste. The host adds, removes or reorders items.
+  /// Called with the context menu before it is shown, holding Copy, Paste,
+  /// a separator, Previous Command, and Next Command. The host adds, removes
+  /// or reorders items.
   public var onContextMenu: ((NSMenu) -> Void)?
   /// Called when this view has become the window's first responder.
   public var onFocused: (() -> Void)?
+  /// Called when the link target under the pointer changes while hovering
+  /// with Command held, or with `nil` when hover clears.
+  public var onHoverLink: ((URL?) -> Void)?
+  /// Whether the view shows its built-in link target preview while
+  /// Command-hovering a link.
+  public var showsLinkTargetPreview = true {
+    didSet {
+      if !showsLinkTargetPreview { updateLinkTargetPreview() }
+    }
+  }
+  /// Decides whether `performKeyEquivalent(with:)` sends a key event to the
+  /// terminal instead of letting menus handle it. Defaults to
+  /// `TerminalEditMenu.isTextOnlyKey`.
+  public var shouldHandleKeyEquivalent: ((NSEvent) -> Bool)?
+  private var detached = false
   package var onObservedSnapshot: ((TerminalSnapshot) -> Void)?
   package func refresh() { redraw() }
   public func contentSize(columns: Int, rows: Int) -> NSSize {
@@ -172,6 +188,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     session.attachView()
     session.configure(configuration.session)
     wantsLayer = true
+    layer?.backgroundColor = TerminalTheme.color(configuration.session.colors.background).cgColor
     // Let AppKit map top-left placement into the backing layer's coordinate
     // system. Direct layer gravity has different vertical meaning when flipped.
     layerContentsPlacement = .topLeft
@@ -246,14 +263,34 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     rendering?.detach(surface)
     self.surface = nil
   }
+  /// Releases the view's rendering surface, observers, hover state, find bar,
+  /// and session binding so a replacement view can attach safely. Idempotent.
+  public func detach() {
+    guard !detached else { return }
+    detached = true
+    blinkWake.cancel()
+    visibilityObservers.forEach { NotificationCenter.default.removeObserver($0) }
+    visibilityObservers.removeAll()
+    if let linkModifierMonitor {
+      NSEvent.removeMonitor(linkModifierMonitor)
+      self.linkModifierMonitor = nil
+    }
+    setHoveredLink(nil)
+    updateLinkTargetPreview()
+    dismissFind()
+    detachRenderingSurface()
+    session.detachView()
+  }
   deinit {
     blinkWake.cancel()
     visibilityObservers.forEach { NotificationCenter.default.removeObserver($0) }
     if let linkModifierMonitor { NSEvent.removeMonitor(linkModifierMonitor) }
     let session = session
     MainActor.assumeIsolated {
-      detachRenderingSurface()
-      session.detachView()
+      if !detached {
+        detachRenderingSurface()
+        session.detachView()
+      }
     }
   }
   private func display(_ value: TerminalSnapshot) {
@@ -293,6 +330,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   public func apply(_ configuration: TerminalViewConfiguration) {
     self.configuration = configuration
     fontPoints = configuration.fontSize
+    layer?.backgroundColor = TerminalTheme.color(configuration.session.colors.background).cgColor
     session.configure(configuration.session)
     updateGlyphCoverage()
     findBar?.apply(TerminalChromeColors(configuration.session.colors))
@@ -300,13 +338,14 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     updateGeometry()
   }
   package func updateFocus() {
+    guard !detached else { return }
     let value = window?.isKeyWindow == true && window?.firstResponder === self
     if !value {
       if dragging {
         dragging = false
         _ = session.selection(.commit)
       }
-      hoveredLink = nil
+      setHoveredLink(nil)
       updateLinkTargetPreview()
       releaseOwnedKeys()
       if hasMarkedText() { cancelComposition() }
@@ -319,6 +358,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     }
   }
   private func handleVisibilityChange() {
+    guard !detached else { return }
     if let surface, !isHiddenOrHasHiddenAncestor, window?.isMiniaturized != true,
       window?.occlusionState.contains(.visible) == true {
       rendering?.surfaceBecameVisible(surface)
@@ -327,6 +367,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   }
   public override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    guard !detached else { return }
     visibilityObservers.forEach { NotificationCenter.default.removeObserver($0) }
     visibilityObservers.removeAll()
     if let window {
@@ -335,9 +376,18 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
         visibilityObservers.append(NotificationCenter.default.addObserver(forName: name, object: window,
           queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.handleVisibilityChange() } })
       }
+      for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+        visibilityObservers.append(NotificationCenter.default.addObserver(forName: name, object: window,
+          queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.updateFocus() } })
+      }
+      window.acceptsMouseMovedEvents = true
+      updateGeometry()
+      handleVisibilityChange()
+      updateFocus()
+    } else {
+      blinkWake.cancel()
+      updateFocus()
     }
-    window?.acceptsMouseMovedEvents = true
-    updateGeometry()
   }
   public override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
@@ -374,7 +424,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   /// Grid sizing is also needed before the first AppKit layout pass, when the
   /// canvas still has a zero frame. Keep font metrics independent of bounds so
   /// a requested startup grid does not use the seed cell dimensions.
-  private func updateMetrics() {
+  func updateMetrics() {
     let font = TerminalFont.appKit(size: fontPoints, family: configuration.fontFamily)
     cellWidth = max(
       1, Int(ceil(("M" as NSString).size(withAttributes: [.font: font]).width * scale)))
@@ -404,6 +454,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   }
 
   private func updateGeometry() {
+    guard !detached else { return }
     guard bounds.width > 16, bounds.height > 16 else { return }
     updateMetrics()
     if let layer = layer as? CAMetalLayer {
@@ -477,6 +528,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     handleVisibilityChange()
   }
   func redraw() {
+    guard !detached else { return }
     let selected = snapshot.map {
       AccessibleSelectionKey(
         selection: $0.selection,
@@ -606,18 +658,23 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
       let end = value.selectionHit(row: toRow, boundary: toColumn) else { return false }
     return requestSelection(.range(start: start, end: end, mode: .linear))
   }
-  @objc package func increaseFont(_ sender: Any?) {
+  public var fontSize: CGFloat { fontPoints }
+  @objc public func increaseFont(_ sender: Any?) {
     fontPoints = min(40, fontPoints + 1)
     updateGeometry()
   }
-  @objc package func decreaseFont(_ sender: Any?) {
+  @objc public func decreaseFont(_ sender: Any?) {
     fontPoints = max(8, fontPoints - 1)
     updateGeometry()
   }
-  @objc package func resetFont(_ sender: Any?) {
-    fontPoints = 14
+  @objc public func resetFont(_ sender: Any?) {
+    fontPoints = configuration.fontSize
     updateGeometry()
   }
+  public var isFindVisible: Bool { findBar.map { !$0.isHidden } ?? false }
+  public var hasFindMatches: Bool { findBar?.hasMatches ?? false }
+  public var canFindNext: Bool { isFindVisible && hasFindMatches }
+  public var canFindPrevious: Bool { isFindVisible && hasFindMatches }
   /// Gives the view a find bar, which the Find actions then open. The host
   /// owns the bar's place in the layout: add it as a sibling over the top
   /// edge of this view, `TerminalFindBar.height` tall. It hides itself.
@@ -626,7 +683,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     findBar.apply(TerminalChromeColors(configuration.session.colors))
     findBar.onQuery = { [weak self] query in self?.runFind(query) }
     findBar.onStep = { [weak self] older in self?.stepFind(older: older) }
-    findBar.onClose = { [weak self] in self?.closeFind() }
+    findBar.onClose = { [weak self] in self?.dismissFind() }
   }
   /// Opens the attached find bar. Without one, nothing happens; a host with
   /// its own search interface calls `TerminalSession.search` instead.
@@ -688,12 +745,17 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
       }
     }
   }
-  private func closeFind() {
+  public func dismissFind() {
     findGeneration += 1
     findPending = false
     session.searchClear()
-    findBar?.dismiss()
-    window?.makeFirstResponder(self)
+    let findHadFocus = findBar.map { bar in
+      (window?.firstResponder as? NSView)?.isDescendant(of: bar) == true
+    } ?? false
+    findBar?.hide()
+    if findHadFocus && !isHiddenOrHasHiddenAncestor && !detached {
+      window?.makeFirstResponder(self)
+    }
   }
   public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
   public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {

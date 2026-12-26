@@ -72,7 +72,19 @@ public final class TerminalFindBar: NSView, NSTextFieldDelegate {
   var onStep: ((_ older: Bool) -> Void)?
   var onClose: (() -> Void)?
 
-  var query: String { field.stringValue }
+  public var query: String { field.stringValue }
+  public var hasMatches: Bool {
+    if case .matches = result { return true }
+    return false
+  }
+  public var matchCount: Int {
+    if case .matches(_, let total, _) = result { return total }
+    return 0
+  }
+  public var currentMatchIndex: Int? {
+    if case .matches(let index, _, _) = result { return index }
+    return nil
+  }
 
   public override init(frame frameRect: NSRect = .zero) {
     super.init(frame: frameRect)
@@ -170,10 +182,16 @@ public final class TerminalFindBar: NSView, NSTextFieldDelegate {
     field.currentEditor()?.selectAll(nil)
   }
 
-  func dismiss() {
+  func hide() {
     searchingNotice += 1
     isHidden = true
     apply(.idle)
+  }
+
+  /// Dismisses the find bar, clearing any active search when attached to a canvas.
+  public func dismiss() {
+    if let onClose { onClose() }
+    if !isHidden || result != .idle { hide() }
   }
 
   /// Reports a search outcome. `.searching` appears only if the search is

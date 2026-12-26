@@ -10,9 +10,10 @@ import UIKit
 /// (an SSH channel, say). Tap the view to bring up the keyboard.
 public final class TerminalCanvasView: UIView, UITextInput {
   public let session: TerminalSession
-  private let rendering: TerminalRendering?
+  let rendering: TerminalRendering?
   nonisolated(unsafe) private var surface: TerminalRendering.SurfaceLease?
-  private var configuration: TerminalViewConfiguration
+  public private(set) var configuration: TerminalViewConfiguration
+  private var detached = false
   var snapshot: TerminalSnapshot?
   var cellWidth = 1, cellHeight = 1
   let composition = TouchComposition()
@@ -45,7 +46,7 @@ public final class TerminalCanvasView: UIView, UITextInput {
     session.attachView()
     session.configure(configuration.session)
     isOpaque = true
-    backgroundColor = .black
+    backgroundColor = Self.color(configuration.session.colors.background)
     if let layer = layer as? CAMetalLayer, let rendering { surface = rendering.attach(layer) }
     session.onSnapshot = { [weak self] value in
       guard let self else { return }
@@ -73,26 +74,55 @@ public final class TerminalCanvasView: UIView, UITextInput {
     NotificationCenter.default.addObserver(self, selector: #selector(resumeDrawing), name: UIApplication.didBecomeActiveNotification, object: nil)
   }
   public required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
-  deinit {
+  /// Releases the view's rendering surface, observers, blink timer, and
+  /// session binding so a replacement view can attach safely. Idempotent.
+  public func detach() {
+    guard !detached else { return }
+    detached = true
     NotificationCenter.default.removeObserver(self)
     blinkWake.cancel()
-    if let surface { rendering?.detach(surface) }
+    if let surface {
+      rendering?.detach(surface)
+      self.surface = nil
+    }
+    session.detachView()
+  }
+  deinit {
     let session = session
-    MainActor.assumeIsolated { session.detachView() }
+    MainActor.assumeIsolated {
+      if !detached {
+        NotificationCenter.default.removeObserver(self)
+        blinkWake.cancel()
+        if let surface {
+          rendering?.detach(surface)
+          self.surface = nil
+        }
+        session.detachView()
+      }
+    }
   }
 
   /// Changes the configuration of a running view.
   public func apply(_ configuration: TerminalViewConfiguration) {
     self.configuration = configuration
+    backgroundColor = Self.color(configuration.session.colors.background)
     session.configure(configuration.session)
     updateGeometry()
+  }
+
+  private static func color(_ rgb: UInt32) -> UIColor {
+    UIColor(
+      red: CGFloat((rgb >> 16) & 255) / 255,
+      green: CGFloat((rgb >> 8) & 255) / 255,
+      blue: CGFloat(rgb & 255) / 255,
+      alpha: 1)
   }
 
   // MARK: Geometry and drawing
 
   var scale: CGFloat { window?.screen.scale ?? traitCollection.displayScale }
   var insetPixels: Int { Int((min(200, max(0, configuration.contentInset)) * scale).rounded()) }
-  private func updateMetrics() {
+  func updateMetrics() {
     let font = TerminalFont.core(size: configuration.fontSize, family: configuration.fontFamily)
     var glyph = CGGlyph(0)
     var character = UniChar(77)   // M
@@ -129,9 +159,11 @@ public final class TerminalCanvasView: UIView, UITextInput {
   }
   public override func didMoveToWindow() {
     super.didMoveToWindow()
+    guard !detached else { return }
     updateGeometry()
   }
   private func updateGeometry() {
+    guard !detached else { return }
     guard bounds.width > 16, bounds.height > 16 else { return }
     updateMetrics()
     accessibilityDirty = true
@@ -146,6 +178,7 @@ public final class TerminalCanvasView: UIView, UITextInput {
     redraw()
   }
   func redraw() {
+    guard !detached else { return }
     guard let snapshot, let surface, window != nil, window?.isHidden == false, !isHidden,
           (window?.windowScene?.activationState ?? .foregroundActive) == .foregroundActive else { scheduleBlink(nil); return }
     let blink = TerminalBlinkPresentation(now: CACurrentMediaTime(), cursorShape: snapshot.cursor.shape,
