@@ -365,6 +365,11 @@ unicode-width *args: _dev
 package: release-build
     just _distribution package
 
+# Build universal macOS .xcframework bundles and package the SDK ZIP.
+[group('release')]
+@xcframework *args: _dev
+    target/native/dev xcframework "$@"
+
 # Sign, notarize, staple and validate the app and ZIP.
 [group('release')]
 release: release-build

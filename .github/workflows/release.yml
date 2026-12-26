@@ -120,6 +120,11 @@ jobs:
           APPLE_APPLICATION_SIGNING_IDENTITY: ${{ secrets.APPLE_APPLICATION_SIGNING_IDENTITY }}
         run: target/native/distribute release
 
+      - name: Build and sign SDK XCFrameworks
+        env:
+          APPLE_APPLICATION_SIGNING_IDENTITY: ${{ secrets.APPLE_APPLICATION_SIGNING_IDENTITY }}
+        run: target/native/dev xcframework --sign "$APPLE_APPLICATION_SIGNING_IDENTITY" --output "dist/release/HelgeTerminal-SDK-${{ steps.metadata.outputs.version }}.xcframework.zip"
+
       - name: Sign the update feed
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
@@ -136,6 +141,7 @@ jobs:
           retention-days: 14
           path: |
             dist/release/HelgeTerminal-*-universal.zip
+            dist/release/HelgeTerminal-SDK-*.xcframework.zip
             dist/release/appcast.xml
             dist/release/release-metadata.json
             dist/release/release-manifest.json

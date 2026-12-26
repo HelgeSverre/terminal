@@ -49,6 +49,7 @@ let commands = [
   // Releases.
   ReleaseSigning.command,
   ReleasePublisher.command,
+  XCFramework.command,
   UpdateKey.command,
   UpdatePreview.command,
   UpdateRehearsal.command,

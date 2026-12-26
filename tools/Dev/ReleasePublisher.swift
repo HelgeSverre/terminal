@@ -19,6 +19,8 @@ enum ReleasePublisher {
   static let tapRepository = "HelgeSverre/homebrew-tap"
   static let tapCaskPath = "Casks/helge-terminal.rb"
   static let assetSuffixes = ["zip"]
+  static func appArchiveName(version: String) -> String { "HelgeTerminal-\(version)-universal.zip" }
+  static func sdkArchiveName(version: String) -> String { "HelgeTerminal-SDK-\(version).xcframework.zip" }
   static let localReleaseOutputs = ["Helge Terminal.app", "notary-app.json",
                                     "release-metadata.json", "release-manifest.json", "SHA256SUMS"]
   private static let integrityFiles = ["release-manifest.json", "SHA256SUMS"]
@@ -204,7 +206,7 @@ enum ReleasePublisher {
       let shortVersion = try field("CFBundleShortVersionString")
       guard shortVersion == metadata.version else { throw Failure("CFBundleShortVersionString differs from metadata") }
 
-      let zipPath = releaseDirectory + "/HelgeTerminal-\(metadata.version)-universal.zip"
+      let zipPath = releaseDirectory + "/" + appArchiveName(version: metadata.version)
       guard isRegularFile(zipPath, followingLinks: false), let archive = FileManager.default.contents(atPath: zipPath) else {
         throw Failure("missing release asset \((zipPath as NSString).lastPathComponent)")
       }
@@ -292,7 +294,7 @@ enum ReleasePublisher {
       if isTruthy(release["isDraft"]) {
         try runChecked(["gh", "release", "edit", metadata.tag, "--repo", terminalRepository, "--draft=false"])
       }
-      try updateTap(metadata, assets.first { $0.name.hasSuffix(".zip") })
+      try updateTap(metadata, assets.first { $0.name == appArchiveName(version: metadata.version) })
     }
 
     /// One versioned source for both the updater and the GitHub release body.
@@ -321,9 +323,10 @@ enum ReleasePublisher {
       return value
     }
 
-    /// The assets a release consists of: the ZIP, and the update feed when there is one. Anything in the directory that
-    /// is neither an asset nor a known by-product of the build is refused, so
-    /// a stray file cannot be published or hide a missing one.
+    /// The assets a release consists of: the app ZIP, plus optional SDK
+    /// XCFrameworks archive and update feed when produced. Anything in the
+    /// directory that is neither an asset nor a known by-product of the build
+    /// is refused, so a stray file cannot be published or hide a missing one.
     private func expectedAssets(_ metadata: Metadata, _ releaseDirectory: String) throws -> [Asset] {
       let required = assetSuffixes.map { "HelgeTerminal-\(metadata.version)-universal.\($0)" }
       var isDirectory: ObjCBool = false
@@ -331,8 +334,9 @@ enum ReleasePublisher {
             let actual = try? FileManager.default.contentsOfDirectory(atPath: releaseDirectory) else {
         throw Failure("missing release directory \(releaseDirectory)")
       }
-      // The update feed is an asset only when `appcast` produced it.
-      let names = required + (actual.contains("appcast.xml") ? ["appcast.xml"] : [])
+      // Optional assets are published only when the build job produced them.
+      let optional = [sdkArchiveName(version: metadata.version), "appcast.xml"].filter { actual.contains($0) }
+      let names = required + optional
       let unexpected = actual.filter { !names.contains($0) && !localReleaseOutputs.contains($0) }
       guard unexpected.isEmpty else {
         throw Failure("unexpected release output: " + unexpected.joined(separator: ", "))

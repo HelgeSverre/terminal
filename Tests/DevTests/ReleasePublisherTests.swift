@@ -301,6 +301,57 @@ import Testing
     #expect(throws: Failure.self) { _ = try ReleasePublisher.parseOptions(["--output"]) }
   }
 
+  @Test("release publisher: SDK XCFramework archive is included in manifest and release while tap keeps app ZIP")
+  func sdkArchiveIncludedWhileTapKeepsAppZip() throws {
+    try withFixture { fixture in
+      try FileManager.default.createDirectory(atPath: fixture.releaseDirectory, withIntermediateDirectories: true)
+      try fixture.write("app-zip-payload", to: fixture.zip)
+      let sdkPath = fixture.releaseDirectory + "/" + ReleasePublisher.sdkArchiveName(version: "1.2.3")
+      try fixture.write("sdk-xcframework-zip-payload", to: sdkPath)
+
+      try fixture.publishing.validate(output: fixture.metadata)
+      let assets = try fixture.publishing.manifest(metadata: fixture.metadata,
+                                                   releaseDirectory: fixture.releaseDirectory)
+      let expectedNames = ["HelgeTerminal-1.2.3-universal.zip", "HelgeTerminal-SDK-1.2.3.xcframework.zip"]
+      #expect(assets.map(\.name) == expectedNames, "got: \(assets.map(\.name))")
+
+      let sums = fixture.read(fixture.releaseDirectory + "/SHA256SUMS")
+      #expect(sums == assets.map(\.checksumLine).joined(separator: "\n") + "\n", "got: \(sums)")
+      let manifestText = fixture.read(fixture.releaseDirectory + "/release-manifest.json")
+      #expect(manifestText.contains("\"HelgeTerminal-SDK-1.2.3.xcframework.zip\""))
+
+      try fixture.publish()
+      let uploadedNames = fixture.gitHub.assets.compactMap { $0["name"] as? String }.sorted()
+      #expect(uploadedNames == [
+        "HelgeTerminal-1.2.3-universal.zip",
+        "HelgeTerminal-SDK-1.2.3.xcframework.zip",
+        "SHA256SUMS",
+        "release-manifest.json",
+      ], "got: \(uploadedNames)")
+
+      let appAsset = try ReleasePublisher.Asset(path: fixture.zip)
+      #expect(fixture.gitHub.caskText.contains("url \"https://github.com/HelgeSverre/terminal/releases/download/v1.2.3/HelgeTerminal-1.2.3-universal.zip\""),
+              "cask URL must point to the app ZIP, got: \(fixture.gitHub.caskText)")
+      #expect(fixture.gitHub.caskText.contains("sha256 \"\(appAsset.sha256)\""),
+              "cask SHA256 must match the app ZIP, got: \(fixture.gitHub.caskText)")
+      #expect(!fixture.gitHub.caskText.contains("xcframework.zip"),
+              "cask must never reference the SDK XCFramework archive")
+    }
+  }
+
+  @Test("release publisher: a mismatched SDK archive version is rejected as unexpected output")
+  func mismatchedSdkArchiveVersionIsRejected() throws {
+    try withFixture { fixture in
+      try fixture.prepareRelease()
+      let wrongSdkPath = fixture.releaseDirectory + "/" + ReleasePublisher.sdkArchiveName(version: "9.9.9")
+      try fixture.write("wrong-version-sdk", to: wrongSdkPath)
+      let message = try #require(throws: Failure.self) {
+        try fixture.publishing.manifest(metadata: fixture.metadata, releaseDirectory: fixture.releaseDirectory)
+      }.message
+      #expect(message == "unexpected release output: HelgeTerminal-SDK-9.9.9.xcframework.zip", "got: \(message)")
+    }
+  }
+
 }
 
 @Suite struct AppcastTests {
