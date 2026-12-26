@@ -22,26 +22,21 @@ its drawable/presentation lifecycle. Drawables and instance buffers are retained
 by submitted command buffers; shared glyph-atlas mutation currently drains GPU
 sampling before writes. That conservative implementation needs further profiling.
 
-## Swift terminal emulator and AppKit host
-
-The initial Rust implementation is preserved at `rust-before-swift-9190820`.
-Helge authorized replacing it once the Swift experiment reached 70% of matched
-Rust throughput, with 80% as a stretch goal. The final standard-workload pair
-reached 86.9–92.2%; the separate full-SQL stress case reached 67.9% and remains
-an optimization gap. Swift makes the executable smaller and removes the Rust
-toolchain from active development, while the measured full-app build is slightly
-slower. See [the cutover record](archive/swift-cutover.md) for exact measurements and limits.
+## Package architecture and AppKit host
 
 The package separates `TerminalEngine`, `TerminalHost`, `TerminalUI`, the
 optional `TerminalFonts` pack, and the app target (`TerminalApp`). The engine
-owns emulator/document state; the host owns session/PTY operations; UI owns
-native presentation; `TerminalFonts` carries the bundled monospace families and
-Nerd Font symbols; the app owns preferences and policy. `Package.swift` is
-unconditional (Swift tools 6.1): none of the exported consumer products depend
-on the app, developer tool, Sparkle updater, or test targets, so SwiftPM prunes
-them from consumer dependency graphs automatically. Internal test
-instrumentation is gated behind the opt-in `TestHooks` package trait (disabled
-by default), replacing the earlier `TERMINAL_DEVELOPMENT=1` manifest branching.
+owns emulator and document state, the host owns session and PTY operations, UI
+owns native presentation, `TerminalFonts` carries the bundled monospace families
+and Nerd Font symbols, and the app owns preferences and policy.
+
+`Package.swift` is unconditional (Swift tools 6.1): none of the exported
+consumer products depend on the app, developer tool, Sparkle updater, or test
+targets, so SwiftPM prunes them from consumer dependency graphs automatically.
+Internal test instrumentation is gated behind the opt-in `TestHooks` package
+trait (disabled by default), replacing the earlier `TERMINAL_DEVELOPMENT=1`
+manifest branching.
+
 Session queues retain exclusive mutation ownership; presentation
 uses direct immutable snapshots. The versioned C and JSON APIs remain for
 compatibility tests and headless tools, rather than the normal rendering path.
@@ -62,15 +57,14 @@ resource-recovery gates remain open.
 
 ## Unicode and resource identity
 
-Segmentation retains the pinned Unicode 18 behavior from the Rust
-implementation. Width does too, except where wcwidth differs and terminals
-follow it (ucs-detect measures against wcwidth): a regional indicator without a
-partner and an emoji modifier without a base take two cells, spacing marks
-other than viramas and Khmer subscripts take their cell, and VS15, SOFT HYPHEN
-and two Khmer signs follow wcwidth (`docs/spec.md` §7.1). Neutral inputs,
-provenance, licenses and Swift generators live under `tools/unicode`;
-regeneration requires no Cargo registry or Rust source. The official 853-case
-grapheme corpus and targeted width fixtures are mandatory.
+Segmentation uses pinned Unicode 18 tables. Width matches them as well,
+except where wcwidth differs and terminals follow it (ucs-detect measures
+against wcwidth): a regional indicator without a partner and an emoji modifier
+without a base take two cells, spacing marks other than viramas and Khmer
+subscripts take their cell, and VS15, SOFT HYPHEN and two Khmer signs follow
+wcwidth (`docs/spec.md` §7.1). Neutral inputs, provenance, licenses, and Swift
+generators live under `tools/unicode`. The official 853-case grapheme corpus
+and targeted width fixtures are mandatory.
 
 Rows retain stable identities and copy-on-write storage; scalar text lives in
 inline slots while multi-scalar text and links use sparse row payloads. Swift's

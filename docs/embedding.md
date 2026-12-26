@@ -3,19 +3,21 @@
 The repository is a Swift package. Besides the app, it builds four libraries
 that another Apple app can use to show a terminal: a view, the session behind
 it, the emulator behind that, and an optional font pack. [`Examples/Embedding`](../Examples/Embedding)
-holds two complete apps that do so, both written in the Swift 6 language
+holds three complete apps that do so, all written in the Swift 6 language
 mode:
 
 | Example | Shows |
 | --- | --- |
-| `EmbeddingExample` | A window with a login shell, an Edit menu and a find bar |
-| `ReplayExample` | A window with no process: a `TerminalTransport` plays a file of terminal output into it |
+| `EmbeddingExample` | An AppKit window with a login shell, an Edit menu, and a find bar |
+| `ReplayExample` | An AppKit window with no process: a `TerminalTransport` plays a file of terminal output into it |
+| `SwiftUIExample` | A SwiftUI window exercising `TerminalView` modifiers and `TerminalFontPack.register()` |
 
 ```shell
 cd Examples/Embedding
 swift build
 .build/debug/EmbeddingExample
 .build/debug/ReplayExample            # or with a file of recorded output
+.build/debug/SwiftUIExample
 ```
 
 The public interface follows the [compatibility policy](#compatibility-policy)
@@ -58,7 +60,7 @@ targets: [
 | `TerminalUI` | `TerminalCanvasView`, `TerminalRendering`, `ClipboardAccess`, `TerminalViewConfiguration`, `TerminalEditMenu`, `TerminalFindBar`, `TerminalResources`, `TerminalView`. Embeds the Metal shader source directly in code and falls back cleanly to system Menlo unless `TerminalFonts` (or a host font bundle) is registered. |
 | `TerminalHost` | `TerminalSession`, `LaunchSpec`, `SessionEnd`, `TerminalSessionConfiguration`, `TerminalShellIntegration`, `TerminalTransport`, `TerminalConnection`. Embeds shell integration hooks in code and re-exports `TerminalEngine` (`@_exported import TerminalEngine`), bringing `TerminalColorScheme`, `TerminalIdentity`, `TerminalSearchOptions`, `TerminalKey`, `TerminalKeyModifiers`, `TerminalNotificationRequest`, `TerminalCommandEvent`, and `TerminalOSCEvent` into scope without a separate import. |
 | `TerminalEngine` | `HeadlessTerminal`: the emulator alone, with no window and no process |
-| `TerminalFonts` | Optional bundled monospace families (Obel Mono, JetBrains Mono, Fira Code, Hack, IBM Plex Mono) and Symbols Nerd Font Mono (~7.4 MB). Call `register()` via `import func TerminalFonts.register` when importing alongside `TerminalUI`, or `TerminalFonts.register()` when importing `TerminalFonts` alone. |
+| `TerminalFonts` | Optional bundled monospace families (Obel Mono, JetBrains Mono, Fira Code, Hack, and IBM Plex Mono) and Symbols Nerd Font Mono (~7.4 MB). Call `TerminalFontPack.register()` at launch to opt in (top-level `register()` also remains available). |
 | `TerminalLauncher` | An optional helper executable that starts a session's child, as the app does |
 
 `Package.swift` is unconditional — no environment variables are required or
@@ -404,7 +406,7 @@ both `File` and multipart `MultipartFile`/`FilePart`/`FileEnd` transfers.
 file bytes through `session.onDownload`. The callback carries a sanitized
 basename and byte count. It never opens a save dialog or writes a file.
 
-Keep the request while showing a quiet Save/Dismiss control. After the user
+Keep the request while showing a quiet Save and Dismiss control. After the user
 chooses a destination, call `request.takeData { data in ... }` and save the
 returned bytes to that user-selected destination. Completion runs on the main
 actor and returns nil after cancellation, close, reset or a repeated take.
@@ -437,24 +439,23 @@ Without `TerminalFonts` registered, `TerminalUI` carries no bundled font files
 and defaults cleanly to system Menlo (preserving bold and italic faces). To
 ship the bundled monospace families (Obel Mono, JetBrains Mono, Fira Code, Hack,
 and IBM Plex Mono) plus Symbols Nerd Font Mono (~7.4 MB), add the optional
-`TerminalFonts` product and register it at launch:
+`TerminalFonts` product and call `TerminalFontPack.register()` at launch:
 
 ```swift
+import TerminalFonts
 import TerminalUI
-import func TerminalFonts.register
 
-register()
+TerminalFontPack.register()
 ```
 
-Because `TerminalUI` defines `public enum TerminalFonts`, importing both modules
-in the same file shadows the `TerminalFonts` module name. Use
-`import func TerminalFonts.register` there, or call `TerminalFonts.register()`
-in a file that imports only `TerminalFonts`.
+`TerminalFontPack` avoids the name collision with `TerminalUI.TerminalFonts`.
+The top-level `register()`, `bundle`, `defaultFamily`, `bundledFamilies`, and
+`installedFamilies()` symbols in `TerminalFonts` remain available for callers
+that import `TerminalFonts` alone (or use `import func TerminalFonts.register`).
 
-Once registered, `TerminalUI.TerminalFonts.bundledFamilies` (and top-level
-`bundledFamilies` in `TerminalFonts`) lists the five bundled families
-(`Obel Mono` default) and `installedFamilies()` lists installed fixed-pitch
-families excluding the bundled ones. A family without a
+Once registered, `TerminalFontPack.bundledFamilies` lists the five bundled
+families (`Obel Mono` default), and `TerminalFontPack.installedFamilies()` lists
+installed fixed-pitch families excluding the bundled ones. A family without a
 bold or italic face draws its regular one. Icons the family lacks come from the
 bundled symbols font when registered. Views with different families share one
 renderer.
@@ -662,10 +663,11 @@ Run `just embedding-check` for the local-path graph and both Swift 6 hosts
 (verifying Sparkle stays out of exported products and consumer graphs even when
 legacy environment variables are set). After pushing a candidate, run
 `just embedding-check --url https://github.com/HelgeSverre/terminal --revision <full-commit>`
-to build the same hosts through remote package resolution. `just ios-check`
-runs UIKit simulator tests, and `ConcurrencySanitizerTests` exercises concurrent
-transport, session control, resource/font lookup, and offscreen snapshot paths
-under Thread Sanitizer (`--sanitize=thread`).
+to build the same hosts through remote package resolution. `just ios-check` runs UIKit simulator tests, and `just docc-check` builds symbol
+graphs for all four library targets and validates every DocC catalog with
+`--warnings-as-errors`. `ConcurrencySanitizerTests` exercises concurrent
+transport, session control, resource and font lookup, and offscreen snapshot
+paths under Thread Sanitizer (`--sanitize=thread`).
 
 ## Remaining qualification
 
@@ -674,12 +676,6 @@ under Thread Sanitizer (`--sanitize=thread`).
 - **The iOS view needs device evidence.** Complete real IME, touch selection,
   external keyboard, link and VoiceOver workflows on supported devices.
 - **Stable release adoption.** No 1.0 tag is implied by this implementation.
-
-[The embedding roadmap](archive/embedding-roadmap.md) lists the defects in this
-interface, what SwiftTerm and libghostty offer instead, and the order of work.
-[SwiftTerm compared](archive/swiftterm-comparison.md) covers that library in detail,
-and a [throughput comparison](../reports/swiftterm-throughput-2026-11-14/README.md)
-measures both as embedded libraries.
 
 ## Layout of the package
 

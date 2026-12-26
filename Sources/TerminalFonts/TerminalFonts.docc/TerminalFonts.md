@@ -10,41 +10,41 @@ binaries. Add `TerminalFonts` (~7.4 MB) to bundle and activate five monospace
 families (`Obel Mono`, `JetBrains Mono`, `Fira Code`, `Hack`, and
 `IBM Plex Mono`) alongside Symbols Nerd Font Mono for icon fallback.
 
-When a file imports only `TerminalFonts`, call ``register()`` directly:
+Call ``TerminalFontPack/register()`` at launch:
 
 ```swift
 import TerminalFonts
-
-TerminalFonts.register()
-```
-
-When a file imports both `TerminalUI` and `TerminalFonts`, qualify the function
-import because `TerminalUI` declares a `TerminalFonts` enum that shadows this
-module name:
-
-```swift
 import TerminalUI
-import func TerminalFonts.register
 
-register()
+TerminalFontPack.register()
 ```
+
+``TerminalFontPack`` avoids colliding with `TerminalUI.TerminalFonts` when both
+modules are imported in the same file. Top-level ``register()``, ``bundle``,
+``defaultFamily``, ``bundledFamilies``, and ``installedFamilies()`` remain
+available for callers that import `TerminalFonts` alone or qualify
+`import func TerminalFonts.register`.
 
 ## Bundled Resources
 
 - **SwiftPM (script-built `.app` bundles):** copy
-  `Terminal_TerminalFonts.bundle` into `Contents/Resources/` (or copy `Fonts/`
-  into `Contents/Resources/Fonts/` and assign `TerminalResources.bundle = .main`).
+  `Terminal_TerminalFonts.bundle` into `Contents/Resources/`, or copy `Fonts/`
+  into `Contents/Resources/Fonts/` and assign `TerminalResources.bundle = .main`.
 - **Prebuilt XCFrameworks:** `TerminalFonts.xcframework` carries `Fonts/` inside
   its framework `Resources/` directory automatically.
 
 ## Topics
 
-### Registration & Bundle
+### Non-Colliding Entry Point
+
+- ``TerminalFontPack``
+
+### Top-Level Registration & Bundle
 
 - ``register()``
 - ``bundle``
 
-### Font Families
+### Top-Level Font Families
 
 - ``defaultFamily``
 - ``bundledFamilies``

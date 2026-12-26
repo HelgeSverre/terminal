@@ -474,6 +474,41 @@ ios-check device="iPhone 16":
 embedding-check *arguments: _dev
     target/native/dev embedding-check {{arguments}}
 
+# Build symbol graphs for the four library targets and validate all DocC catalogs.
+[group('test')]
+docc-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    shopt -s nullglob
+    sg_dir="$TERMINAL_PROJECT_ROOT/target/docc-check/symbolgraph"
+    graphs_dir="$TERMINAL_PROJECT_ROOT/target/docc-check/graphs"
+    out_dir="$TERMINAL_PROJECT_ROOT/target/docc-check/out"
+    rm -rf "$sg_dir" "$graphs_dir" "$out_dir"
+    mkdir -p "$sg_dir" "$graphs_dir" "$out_dir"
+    for module in TerminalEngine TerminalHost TerminalUI TerminalFonts; do
+      swift build --target "$module" --scratch-path target/swiftpm/docc --jobs 3 \
+        -Xswiftc -emit-symbol-graph \
+        -Xswiftc -emit-symbol-graph-dir -Xswiftc "$sg_dir" \
+        -Xswiftc -symbol-graph-minimum-access-level -Xswiftc public
+    done
+    for module in TerminalEngine TerminalHost TerminalUI TerminalFonts; do
+      mkdir -p "$graphs_dir/$module"
+      matches=("$sg_dir/$module.symbols.json" "$sg_dir/$module@"*.symbols.json)
+      if (( ${#matches[@]} == 0 )); then
+        echo "Missing symbol graph for $module in $sg_dir" >&2
+        exit 1
+      fi
+      cp "${matches[@]}" "$graphs_dir/$module/"
+      bundle_id="no.helgesverre.terminal.$(echo "$module" | tr '[:upper:]' '[:lower:]')"
+      xcrun docc convert "Sources/$module/$module.docc" \
+        --fallback-display-name "$module" \
+        --fallback-bundle-identifier "$bundle_id" \
+        --fallback-bundle-version "0.8.0" \
+        --additional-symbol-graph-dir "$graphs_dir/$module" \
+        --output-dir "$out_dir/$module.doccarchive" \
+        --warnings-as-errors
+    done
+
 # Fuzz the emulator for a number of seconds, with Address Sanitizer and
 # exclusivity checks. Heavy: one at a time, like the test suite.
 [group('test')]

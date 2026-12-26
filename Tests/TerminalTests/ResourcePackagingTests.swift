@@ -3,6 +3,9 @@ import CoreText
 import Foundation
 import Metal
 import Testing
+import TerminalFonts
+import let TerminalFonts.bundle
+import let TerminalFonts.bundledFamilies
 import func TerminalFonts.register
 @testable import TerminalHost
 @testable import TerminalUI
@@ -99,5 +102,23 @@ import func TerminalFonts.register
     ])
     #expect(family(TerminalFont.core(size: 14)) == "Obel Mono")
     #expect(family(TerminalFont.core(size: 14, family: "JetBrains Mono")) == "JetBrains Mono")
+  }
+
+  @Test func terminalFontPackAvoidsShadowingWithTerminalUI() {
+    let previousFont = TerminalResources.fontBundle
+    let previousExplicit = TerminalResources.explicitBundle
+    defer {
+      TerminalResources.setBundlesForTesting(fontBundle: previousFont, explicitBundle: previousExplicit)
+    }
+
+    TerminalResources.setBundlesForTesting(fontBundle: nil, explicitBundle: nil)
+    #expect(TerminalFontPack.bundle == bundle)
+    #expect(TerminalFontPack.defaultFamily == "Obel Mono")
+    #expect(TerminalFontPack.bundledFamilies == bundledFamilies)
+
+    TerminalFontPack.register()
+    #expect(TerminalUI.TerminalFonts.defaultFamily == "Obel Mono")
+    #expect(TerminalUI.TerminalFonts.bundledFamilies == TerminalFontPack.bundledFamilies)
+    #expect(family(TerminalFont.core(size: 14)) == "Obel Mono")
   }
 }

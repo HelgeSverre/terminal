@@ -19,10 +19,10 @@ When launching a child process, ``LaunchSpec`` searches for hooks in this order:
 2. `../Resources/ShellIntegration` relative to ``LaunchSpec/launcher``.
 3. ``TerminalShellIntegration/directory``.
 
-Shell hooks report working directory changes (OSC 7) and prompt/command
-boundaries (OSC 133). Bash login shells keep native login semantics because
-Bash offers no post-login hook for `--rcfile`; nonlogin Bash, interactive zsh,
-and fish load hooks automatically.
+Shell hooks report working directory changes (OSC 7) as well as prompt and
+command boundaries (OSC 133). Bash login shells keep native login semantics
+because Bash offers no post-login hook for `--rcfile`; nonlogin Bash,
+interactive zsh, and fish load hooks automatically.
 
 ## Command Boundaries (OSC 133)
 

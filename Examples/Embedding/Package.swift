@@ -1,8 +1,9 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
-// Two hosts built only from the package's public interface: a window with
-// a login shell, and a window that replays a recording through a transport. See docs/embedding.md.
+// Three hosts built only from the package's public interface: an AppKit window
+// with a login shell, an AppKit replay window using a transport, and a SwiftUI
+// window exercising TerminalView and TerminalFontPack. See docs/embedding.md.
 // Unused targets and Sparkle are pruned by SwiftPM from consumer dependency
 // graphs. Optional URL/revision exercise the same public hosts.
 let terminal: Package.Dependency = {
@@ -30,6 +31,15 @@ let package = Package(
       dependencies: [
         .product(name: "TerminalUI", package: "Terminal"),
         .product(name: "TerminalHost", package: "Terminal"),
+      ],
+      swiftSettings: [.swiftLanguageMode(.v6)]),
+    // A SwiftUI terminal exercising TerminalView modifiers and TerminalFontPack.
+    .executableTarget(
+      name: "SwiftUIExample",
+      dependencies: [
+        .product(name: "TerminalUI", package: "Terminal"),
+        .product(name: "TerminalHost", package: "Terminal"),
+        .product(name: "TerminalFonts", package: "Terminal"),
       ],
       swiftSettings: [.swiftLanguageMode(.v6)]),
   ])

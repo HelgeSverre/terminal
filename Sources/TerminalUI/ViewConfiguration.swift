@@ -8,8 +8,11 @@ public struct TerminalViewConfiguration: Equatable, Sendable {
   /// The font size, in points.
   public var fontSize: CGFloat
   /// An installed fixed-pitch font family, such as "Menlo" or "Monaco".
-  /// Nil, or a family the Mac does not have, gives the bundled Obel Mono.
-  /// Icons the family lacks still come from the bundled symbols font.
+  /// `nil`, or a family not found on the system, uses bundled Obel Mono when
+  /// `TerminalFonts` (or a font bundle registered with
+  /// `TerminalResources.registerFontBundle(_:)`) is active, and falls back
+  /// to system Menlo otherwise. When bundled fonts are registered, Symbols
+  /// Nerd Font Mono fills missing icon glyphs.
   public var fontFamily: String?
   /// Whether runs of punctuation are drawn joined when the font has
   /// ligatures for them: `->`, `!=`, `===`. Off unless set. Of the bundled

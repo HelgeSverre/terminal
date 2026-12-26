@@ -146,6 +146,8 @@ jobs:
       - *dev-tool-current
       - name: Check Swift 6 consumer embedding
         run: just embedding-check
+      - name: Check DocC documentation catalogs
+        run: just docc-check
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

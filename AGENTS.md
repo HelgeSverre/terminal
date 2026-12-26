@@ -115,15 +115,15 @@ its directory.
 
 The sources are five Swift targets, each importing the ones before it:
 `TerminalEngine` (emulator and text), `TerminalHost` (PTY session and
-transports), `TerminalUI` (AppKit/UIKit/SwiftUI view and Metal renderer),
-`TerminalFonts` (optional bundled monospace fonts and Nerd Font symbols), and
-`TerminalApp` in `Sources/Terminal` (windows, panes, settings, automation,
-smoke tests). Put new code in the lowest target that can hold it; the four
-library targets must not read preferences, the app delegate or `Bundle.main`.
-A declaration another target needs is `package`. `public` is the interface
-other apps embed, described in [docs/embedding.md](docs/embedding.md) and the
-four `.docc` catalogs: add to it on purpose, and keep `docs/embedding.md`, the
-DocC catalogs, and `Examples/Embedding` in sync.
+transports), `TerminalUI` (AppKit, UIKit, and SwiftUI views plus the Metal
+renderer), `TerminalFonts` (optional bundled monospace fonts and Nerd Font
+symbols), and `TerminalApp` in `Sources/Terminal` (windows, panes, settings,
+automation, and smoke tests). Put new code in the lowest target that can hold
+it; the four library targets must not read preferences, the app delegate, or
+`Bundle.main`. A declaration another target needs is `package`. `public` is the
+interface other apps embed, described in [docs/embedding.md](docs/embedding.md)
+and the four `.docc` catalogs: add to it on purpose, and keep
+`docs/embedding.md`, the DocC catalogs, and `Examples/Embedding` in sync.
 
 ## Tests
 

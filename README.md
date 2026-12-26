@@ -6,13 +6,15 @@
 ![Swift and Metal](https://img.shields.io/badge/Swift-Metal-222326)
 
 A macOS terminal with Swift emulation, AppKit windows, and Metal rendering.
-Split panes, run terminal applications, and display images (Kitty, Sixel, iTerm2) in a minimal
+Split panes, run terminal applications, and display images (Kitty, Sixel, and iTerm2) in a minimal
 window with bundled Obel Mono. Runs on Apple silicon and Intel Macs with macOS 14 or later.
 
 The emulator, session host, and Metal view are also published as Swift 6 libraries
 for macOS 14+ and iOS 17+ (`TerminalEngine`, `TerminalHost`, `TerminalUI`, and
-optional `TerminalFonts`). See [Embed in another app](#embed-in-another-app) and
-the [embedding guide](docs/embedding.md).
+optional `TerminalFonts`).
+
+See [Embed in another app](#embed-in-another-app) and
+[the embedding guide](docs/embedding.md).
 
 ![Terminal showing colored file listings and source changes](assets/screenshots/overview.png)
 
@@ -28,7 +30,7 @@ The package is listed on [tap.helgesver.re](https://tap.helgesver.re/).
 
 ## Embed in another app
 
-Add the package to a macOS 14+ (AppKit / SwiftUI) or iOS 17+ (UIKit / SwiftUI
+Add the package to a macOS 14+ (AppKit or SwiftUI) or iOS 17+ (UIKit or SwiftUI
 over a custom `TerminalTransport`) target. All four library targets compile in
 the Swift 6 language mode. SwiftPM prunes the app target, developer tools, tests,
 and Sparkle from consumer dependency graphs automatically.
@@ -52,21 +54,23 @@ targets: [
 
 | Product | Purpose |
 | --- | --- |
-| `TerminalUI` | `TerminalCanvasView` (AppKit / UIKit), `TerminalView` (SwiftUI), `TerminalRendering`, `ClipboardAccess`, `TerminalEditMenu`, `TerminalFindBar`. Embeds Metal shader source and defaults to system Menlo. |
-| `TerminalHost` | `TerminalSession`, `LaunchSpec` (macOS), `TerminalTransport` / `TerminalConnection`, shell integration scripts, OSC 133/custom OSC hooks, search, and downloads. Re-exports `TerminalEngine`. |
+| `TerminalUI` | `TerminalCanvasView` (AppKit and UIKit), `TerminalView` (SwiftUI), `TerminalRendering`, `ClipboardAccess`, `TerminalEditMenu`, and `TerminalFindBar`. Embeds Metal shader source and defaults to system Menlo. |
+| `TerminalHost` | `TerminalSession`, `LaunchSpec` (macOS), `TerminalTransport` and `TerminalConnection`, shell integration scripts, OSC 133 and custom OSC hooks, search, and downloads. Re-exports `TerminalEngine`. |
 | `TerminalEngine` | `HeadlessTerminal`: pure-Swift VT emulator, reflow, selection, search, and protocol encoding with no window or process dependencies. |
 | `TerminalFonts` | Optional font pack (`Obel Mono`, `JetBrains Mono`, `Fira Code`, `Hack`, `IBM Plex Mono`, and Symbols Nerd Font Mono). |
 | `TerminalLauncher` | Optional helper executable for launching child processes from a separate process. |
 
-When importing `TerminalFonts` alongside `TerminalUI` in the same file, write
-`import func TerminalFonts.register` and call `register()` at launch (because
-`TerminalUI` defines a `TerminalFonts` enum). Each [GitHub release](https://github.com/HelgeSverre/terminal/releases/latest)
+Call `TerminalFontPack.register()` at launch when opting into `TerminalFonts`
+(it avoids the `TerminalUI.TerminalFonts` name collision).
+
+Each [GitHub release](https://github.com/HelgeSverre/terminal/releases/latest)
 also attaches signed universal macOS XCFrameworks
 (`HelgeTerminal-SDK-<version>.xcframework.zip`).
 
-See [docs/embedding.md](docs/embedding.md) for API usage, concurrency rules,
-XCFramework integration, and SwiftUI/iOS details, and [`Examples/Embedding`](Examples/Embedding)
-for two complete Swift 6 host apps (`EmbeddingExample` and `ReplayExample`).
+See [the embedding guide](docs/embedding.md) for API usage, concurrency rules,
+XCFramework integration, and SwiftUI and iOS details, and
+[`Examples/Embedding`](Examples/Embedding) for three complete Swift 6 host apps
+(`EmbeddingExample`, `ReplayExample`, and `SwiftUIExample`).
 
 ## Build from source
 
@@ -165,14 +169,15 @@ flowchart LR
 | [Rendering](Sources/TerminalUI/Renderer.swift) | Drawable scheduling, glyph residency, and Metal commands |
 
 Panes share the renderer service and glyph budget. CoreText rasterizes glyphs;
-Metal draws cells and images. A small C launcher handles process setup. The
-emulator, the session, the view, and the optional font pack are separate
-package targets that another app can embed; see
+Metal draws cells and images. A small C launcher handles process setup.
+
+The emulator, session host, view, and optional font pack are separate package
+targets that another app can embed; see
 [Embed in another app](#embed-in-another-app) and
-[embedding](docs/embedding.md). Design
-rationale is recorded in [decisions](docs/decisions.md). The [runtime
-guide](docs/architecture.md) explains ownership and resize ordering; the
-[glossary](GLOSSARY.md) defines project terms.
+[the embedding guide](docs/embedding.md). Design rationale is recorded in
+[decisions](docs/decisions.md). The [runtime guide](docs/architecture.md)
+explains ownership and resize ordering; the [glossary](GLOSSARY.md) defines
+project terms.
 
 ## Development
 
@@ -212,7 +217,7 @@ CI runs three jobs side by side on every push to `main`, and all must pass:
 | --- | --- |
 | Headless tests | `just test`, then verifies the app bundle |
 | Release build | `just release-build` for arm64, ad-hoc signed; the release workflow builds the universal app |
-| Protocol conformance | `just esctest`, then the Swift 6 embedding check (`just embedding-check`) |
+| Protocol conformance | `just esctest`, `just embedding-check`, and `just docc-check` |
 
 The sanitizer fuzzer (`just fuzz SECONDS`) runs locally only.
 
@@ -233,7 +238,7 @@ The bundle identifier is `no.helgesverre.terminal`.
 | [Usage](docs/usage.md) | Shell editing, selection, settings, and shortcuts |
 | [Automation](docs/automation.md) | Accessibility and AppleScript commands |
 | [Architecture](docs/architecture.md) | Runtime ownership, presentation, and resize flow |
-| [Embedding](docs/embedding.md) | Embed the terminal via SwiftPM or XCFrameworks, SwiftUI/iOS, hooks, and `Examples/Embedding` |
+| [Embedding](docs/embedding.md) | Embed the terminal via SwiftPM or XCFrameworks, SwiftUI and iOS, hooks, and `Examples/Embedding` |
 | [Specification](docs/spec.md) | Behavioral requirements and state-machine invariants |
 | [Benchmarks](docs/benchmarks.md) | The latest measurements against Ghostty, Kitty, Alacritty, WezTerm, iTerm2 and Apple Terminal |
 | [Performance measurements](docs/benchmarking.md) | How each comparison is run, its limits, and the earlier reports |
@@ -246,7 +251,6 @@ The bundle identifier is `no.helgesverre.terminal`.
 | [Input and accessibility validation](docs/native-input-accessibility-validation.md) | Manual checks for input methods and VoiceOver |
 | [Clipboard protocol](docs/osc52-clipboard.md) | OSC 52 behavior and policy |
 | [Fonts](Sources/TerminalFonts/Resources/Fonts/README.md) | Font sources and licenses |
-| [Archive](docs/archive/README.md) | Historical Rust-to-Swift cutover ledgers, gap audits, and one-off research |
 
 ## License
 

@@ -36,6 +36,8 @@ Previous Command and Next Command in the terminal context menu navigate retained
 command boundaries. Embedding hosts can call `navigateCommand(older:)`, query
 `commandHistory(_:)`, observe push lifecycle events via
 `TerminalSession.onCommandEvent` (`TerminalCommandEvent`), or drain them
-headlessly with `HeadlessTerminal.takeCommandEvents()`. History retains at most
-512 records; navigation skips rows that scrollback eviction or reflow has
-removed. No shell command text is stored or automatically replayed.
+headlessly with `HeadlessTerminal.takeCommandEvents()`.
+
+History retains at most 512 records; navigation skips rows that scrollback
+eviction or reflow has removed. No shell command text is stored or
+automatically replayed.

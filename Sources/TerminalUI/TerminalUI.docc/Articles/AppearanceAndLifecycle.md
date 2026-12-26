@@ -15,19 +15,18 @@ Without `TerminalFonts` registered, ``TerminalCanvasView`` renders cleanly
 with system Menlo (including bold and italic faces). To opt into the five
 bundled monospace families (`Obel Mono`, `JetBrains Mono`, `Fira Code`, `Hack`,
 and `IBM Plex Mono`) plus Symbols Nerd Font Mono, add the `TerminalFonts`
-product and register it at launch:
+product and call `TerminalFontPack.register()` at launch:
 
 ```swift
+import TerminalFonts
 import TerminalUI
-import func TerminalFonts.register
 
-register()
+TerminalFontPack.register()
 ```
 
-> Note: Because `TerminalUI` declares ``TerminalFonts``, importing both modules
-> in the same file shadows the `TerminalFonts` module name. Use
-> `import func TerminalFonts.register` there, or call `TerminalFonts.register()`
-> from a file that imports only `TerminalFonts`.
+`TerminalFontPack` avoids the name collision with ``TerminalFonts`` when both
+modules are imported in the same file. Top-level `register()` from
+`TerminalFonts` remains available as well.
 
 Enable ``TerminalViewConfiguration/ligatures`` to join punctuation runs such
 as `->`, `=>`, `!=`, `===`, and `|>` when the active font provides them (among

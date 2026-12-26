@@ -8,11 +8,10 @@ policy enforcement, offscreen snapshots, and VoiceOver accessibility.
 
 Create one shared ``TerminalRendering`` instance per application and attach
 each `TerminalSession` (from `TerminalHost`) to a ``TerminalCanvasView``
-(AppKit / UIKit) or ``TerminalView`` (SwiftUI). Shaders compile from embedded
-package source by default; system Menlo is used until you register the optional
-`TerminalFonts` product (using `import func TerminalFonts.register` when
-importing alongside `TerminalUI`) or call
-``TerminalResources/registerFontBundle(_:)``.
+(AppKit or UIKit) or ``TerminalView`` (SwiftUI). Shaders compile from embedded
+package source by default. System Menlo is used until you call
+`TerminalFontPack.register()` from the optional `TerminalFonts` product or pass
+a bundle to ``TerminalResources/registerFontBundle(_:)``.
 
 ```swift
 import TerminalHost

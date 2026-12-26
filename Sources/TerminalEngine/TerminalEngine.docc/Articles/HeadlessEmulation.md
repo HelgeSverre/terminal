@@ -52,7 +52,7 @@ dimensions.
 
 Configure emulation defaults with:
 
-- ``HeadlessTerminal/setColors(_:)`` for OSC 4/10/11 color queries.
+- ``HeadlessTerminal/setColors(_:)`` for OSC 4, OSC 10, and OSC 11 color queries.
 - ``HeadlessTerminal/setGraphemeClustering(_:)`` for initial mode 2027 state.
 - ``HeadlessTerminal/setRectangleChecksums(_:)`` to enable DECRQCRA screen
   checksum queries (off by default; used by conformance suites).
