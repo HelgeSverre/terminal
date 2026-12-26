@@ -1,10 +1,15 @@
 # Shell integration
 
-The signed application carries these resources. Embedding hosts can copy this
-directory next to their launcher's `../Resources` directory or set
-`LaunchSpec.shellIntegrationDirectory` to its absolute path. Resource discovery
-never reads the embedding application's main bundle. Missing resources leave
-the shell's normal launch intact.
+Under SwiftPM, `TerminalHost` embeds all nine shell integration scripts in code
+and materializes them atomically on demand into a content-hashed directory under
+the system temporary directory (`TerminalShellIntegration.directory`). Manually
+linked XCFramework builds load `ShellIntegration/` from
+`TerminalHost.framework/Resources/`. When launching a child process,
+`LaunchSpec` checks `LaunchSpec.shellIntegrationDirectory`, then
+launcher-relative `../Resources/ShellIntegration`, and finally
+`TerminalShellIntegration.directory`. Resource discovery never reads the
+embedding application's main bundle. Missing resources leave the shell's normal
+launch intact.
 
 Ordinary interactive zsh launches, including `-l`, read the user's original
 startup files and install hooks without changing their files. Ordinary
@@ -28,7 +33,9 @@ text and existing shell hooks remain owned by the user. Shell output is
 untrusted: markers are navigation metadata and do not authorize execution.
 
 Previous Command and Next Command in the terminal context menu navigate retained
-command boundaries. Embedding hosts can call `navigateCommand(older:)` and query
-`commandHistory`. History retains at most 512 records; navigation skips rows
-that scrollback eviction or reflow has removed. No shell command text is stored
-or automatically replayed.
+command boundaries. Embedding hosts can call `navigateCommand(older:)`, query
+`commandHistory(_:)`, observe push lifecycle events via
+`TerminalSession.onCommandEvent` (`TerminalCommandEvent`), or drain them
+headlessly with `HeadlessTerminal.takeCommandEvents()`. History retains at most
+512 records; navigation skips rows that scrollback eviction or reflow has
+removed. No shell command text is stored or automatically replayed.

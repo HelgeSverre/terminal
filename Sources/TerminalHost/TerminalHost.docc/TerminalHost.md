@@ -33,6 +33,11 @@ session.onEnd = { end in
 
 ## Topics
 
+### Guides
+
+- <doc:CustomTransports>
+- <doc:SessionHooksAndShellIntegration>
+
 ### Sessions & Configuration
 
 - ``TerminalSession``

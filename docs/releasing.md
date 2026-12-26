@@ -1,7 +1,9 @@
 # Releases
 
 The [Release workflow](../.github/workflows/release.yml) tests, builds, signs,
-and notarizes the app. A version tag publishes the ZIP, checksums, and artifact manifest to GitHub Releases, then updates
+and notarizes the app and the universal macOS SDK XCFrameworks. A version tag
+publishes the app ZIP, `HelgeTerminal-SDK-<version>.xcframework.zip`, checksums,
+and artifact manifest to GitHub Releases, then updates
 `Casks/helge-terminal.rb` in [homebrew-tap](https://github.com/HelgeSverre/homebrew-tap).
 That cask update also refreshes [tap.helgesver.re](https://tap.helgesver.re/).
 
@@ -111,8 +113,8 @@ passwords, or private keys in Git, build artifacts, or caches.
 The signing job imports credentials into a temporary Keychain, deletes the
 import files, and stores the notarization profile in that Keychain. Cleanup
 restores the runner's search list and deletes the temporary Keychain even if
-the build fails. Only the app ZIP, checksums, and release metadata are
-uploaded as workflow artifacts.
+the build fails. Only the app ZIP, `HelgeTerminal-SDK-<version>.xcframework.zip`,
+checksums, and release metadata are uploaded as workflow artifacts.
 
 ## Updates
 

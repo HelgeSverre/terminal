@@ -24,6 +24,10 @@ if let screen = terminal.screen() {
 
 ## Topics
 
+### Guides
+
+- <doc:HeadlessEmulation>
+
 ### Headless Emulation
 
 - ``HeadlessTerminal``

@@ -109,7 +109,8 @@ prefix. Run only one local heavy job at a time.
 
 ## Support matrix
 
-The declared minimums are macOS 14 and iOS 17, Swift tools 6.0. The desktop app
+The declared minimums are macOS 14 and iOS 17, Swift tools 6.1 (all four
+library targets compile in the Swift 6 language mode). The desktop app
 uses AppKit/Metal and ships universal arm64/x86_64 releases. iOS embeds the
 libraries over a transport and launches no local PTY. These are product/build
 claims; the following rows require evidence at the candidate commit.

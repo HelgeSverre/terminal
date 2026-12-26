@@ -32,12 +32,17 @@ an optimization gap. Swift makes the executable smaller and removes the Rust
 toolchain from active development, while the measured full-app build is slightly
 slower. See [the cutover record](archive/swift-cutover.md) for exact measurements and limits.
 
-The package separates `TerminalEngine`, `TerminalHost`, `TerminalUI` and the
-app target. The engine owns emulator/document state; the host owns session/PTY
-operations; UI owns native presentation; the app owns preferences and policy.
-Consumer mode is the default, including local-path dependencies. Repository
-tooling opts into app/updater/tests with `TERMINAL_DEVELOPMENT=1`, independent of
-checkout directory names. Session queues retain exclusive mutation ownership; presentation
+The package separates `TerminalEngine`, `TerminalHost`, `TerminalUI`, the
+optional `TerminalFonts` pack, and the app target (`TerminalApp`). The engine
+owns emulator/document state; the host owns session/PTY operations; UI owns
+native presentation; `TerminalFonts` carries the bundled monospace families and
+Nerd Font symbols; the app owns preferences and policy. `Package.swift` is
+unconditional (Swift tools 6.1): none of the exported consumer products depend
+on the app, developer tool, Sparkle updater, or test targets, so SwiftPM prunes
+them from consumer dependency graphs automatically. Internal test
+instrumentation is gated behind the opt-in `TestHooks` package trait (disabled
+by default), replacing the earlier `TERMINAL_DEVELOPMENT=1` manifest branching.
+Session queues retain exclusive mutation ownership; presentation
 uses direct immutable snapshots. The versioned C and JSON APIs remain for
 compatibility tests and headless tools, rather than the normal rendering path.
 `Sources/TerminalEngine/Emulation` owns interpretation, document/history, protocol input, search,

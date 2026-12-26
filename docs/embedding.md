@@ -57,7 +57,7 @@ targets: [
 | `TerminalUI` | `TerminalCanvasView`, `TerminalRendering`, `ClipboardAccess`, `TerminalViewConfiguration`, `TerminalEditMenu`, `TerminalFindBar`, `TerminalResources`, `TerminalView`. Embeds the Metal shader source directly in code and falls back cleanly to system Menlo unless `TerminalFonts` (or a host font bundle) is registered. |
 | `TerminalHost` | `TerminalSession`, `LaunchSpec`, `SessionEnd`, `TerminalSessionConfiguration`, `TerminalShellIntegration`, `TerminalTransport`, `TerminalConnection`. Embeds shell integration hooks in code and re-exports `TerminalEngine` (`@_exported import TerminalEngine`), bringing `TerminalColorScheme`, `TerminalIdentity`, `TerminalSearchOptions`, `TerminalKey`, `TerminalKeyModifiers`, `TerminalNotificationRequest`, `TerminalCommandEvent`, and `TerminalOSCEvent` into scope without a separate import. |
 | `TerminalEngine` | `HeadlessTerminal`: the emulator alone, with no window and no process |
-| `TerminalFonts` | Optional bundled monospace families (Obel Mono, JetBrains Mono, Fira Code, Hack, IBM Plex Mono) and Symbols Nerd Font Mono (~7.4 MB). Call `TerminalFonts.register()` (or `import func TerminalFonts.register`) at launch to opt in. |
+| `TerminalFonts` | Optional bundled monospace families (Obel Mono, JetBrains Mono, Fira Code, Hack, IBM Plex Mono) and Symbols Nerd Font Mono (~7.4 MB). Call `register()` via `import func TerminalFonts.register` when importing alongside `TerminalUI`, or `TerminalFonts.register()` when importing `TerminalFonts` alone. |
 | `TerminalLauncher` | An optional helper executable that starts a session's child, as the app does |
 
 `Package.swift` is unconditional — no environment variables are required or
@@ -67,17 +67,36 @@ products depend on them, so SwiftPM prunes Sparkle and app targets from every
 consumer dependency graph automatically. Internal test instrumentation is gated
 behind the opt-in `TestHooks` package trait (disabled by default).
 
+### Choose the right products
+
+| Use case | Products to add |
+| --- | --- |
+| Tests, replay analyzers, server-side emulation, or custom renderer | `TerminalEngine` |
+| Local PTY or custom transport without Metal/AppKit/UIKit UI | `TerminalHost` (re-exports `TerminalEngine`) |
+| Embedded terminal view in AppKit, UIKit, or SwiftUI (system Menlo) | `TerminalUI` + `TerminalHost` |
+| Embedded terminal view with bundled monospace fonts and Nerd Font icons | `TerminalUI` + `TerminalHost` + `TerminalFonts` |
+| Separate child-process launcher helper inside a macOS app bundle | Add `TerminalLauncher` |
+
 ### Prebuilt XCFrameworks
 
-Each GitHub release also attaches a signed universal macOS SDK archive
+Each GitHub release attaches a signed universal macOS SDK archive
 (`HelgeTerminal-SDK-<version>.xcframework.zip`) containing module-stable
-`.xcframework` bundles (`TerminalEngine.xcframework`,
-`TerminalHost.xcframework`, `TerminalUI.xcframework`, and
-`TerminalFonts.xcframework`). `TerminalUI.xcframework` carries a precompiled
-`Terminal.metallib`, `TerminalHost.xcframework` carries `ShellIntegration/`,
-and `TerminalFonts.xcframework` carries `Fonts/`, avoiding consumer source
-rebuilds and first-launch runtime Metal shader compilation. To build one
-locally, run `just xcframework`.
+`.xcframework` bundles compiled with `-enable-library-evolution` and verified
+`.swiftinterface` files. Link only the slice your app needs, preserving the
+dependency order below:
+
+| XCFramework | Depends on | Bundled resources |
+| --- | --- | --- |
+| `TerminalEngine.xcframework` | — | — |
+| `TerminalHost.xcframework` | `TerminalEngine` | `ShellIntegration/` (9 shell hook scripts) |
+| `TerminalUI.xcframework` | `TerminalHost`, `TerminalEngine` | Precompiled `Terminal.metallib` |
+| `TerminalFonts.xcframework` | `TerminalUI` | `Fonts/` (~7.4 MB monospace families + Nerd Font symbols) |
+
+Because `TerminalUI.xcframework` ships a precompiled `Terminal.metallib`,
+`TerminalHost.xcframework` ships `ShellIntegration/`, and
+`TerminalFonts.xcframework` ships `Fonts/`, embedding apps avoid consumer source
+rebuilds and first-launch runtime Metal shader compilation. To build the SDK
+archive locally, run `just xcframework`.
 
 ## The emulator on its own
 
@@ -175,7 +194,7 @@ works without the helper.
 | Launch | Runs |
 | --- | --- |
 | `LaunchSpec.loginShell(cwd:)` | `$SHELL -l`, or `/bin/zsh -l` when `SHELL` is unset |
-| `LaunchSpec(executable:arguments:cwd:environment:)` | Any program. `arguments` includes the program name as its first element. |
+| `LaunchSpec(executable:arguments:cwd:launcher:shellIntegrationDirectory:environment:)` | Any program. `arguments` includes the program name as its first element. `launcher` and `shellIntegrationDirectory` default to `nil`; `environment` defaults to `[:]`. |
 
 The child inherits the host's environment with `TERM=xterm-256color`,
 `COLORTERM=truecolor` and `TERM_PROGRAM=HelgeTerminal` set, and with the
@@ -257,7 +276,9 @@ conform to `Equatable` and `Sendable`, so SwiftUI only calls
 | `.shouldHandleKeyEquivalent(_:)` | macOS | Sets `view.shouldHandleKeyEquivalent` |
 | `.findBar(_:)` | macOS | Attaches a `TerminalFindBar`, keeping the attachment across updates for the same bar instance |
 
-On iOS, `TerminalCanvasView` is a `UIView` implementing `UITextInput`. A tap
+On iOS, `TerminalCanvasView` is a `UIView` implementing `UITextInput`, initialized
+with `TerminalCanvasView(frame:session:rendering:configuration:)` (no `clipboard:`
+parameter). A tap
 brings up the keyboard or opens a link after owner validation. A long press
 selects a word; dragging extends the selection and releasing offers Copy,
 Paste, Select All, Find and link actions. A one-finger drag scrolls history.
@@ -312,6 +333,7 @@ channel.connection?.end()                 // or end(error:)
 | Rule | Detail |
 | --- | --- |
 | Threads | The transport's methods run on one private serial queue, one at a time. `receive` and `end` may be called from any thread. |
+| Defaults | `resize(columns:rows:pixelWidth:pixelHeight:)` and `close()` have default no-op implementations. |
 | Order | Bytes are shown in the order `receive` got them. Everything received before `end` is shown before the session reports its end. |
 | Flow control | `receive` returns at once and keeps the bytes until the terminal takes them. `bufferedByteCount` says how many wait; a source that can outrun the terminal, such as a file, pauses while it is large. |
 | End | `end()` gives `onEnd` with `exitedCleanly` true; `end(error:)` gives it false and the error in `transportError`. `exitCode` and `processIdentifier` are nil. |
@@ -346,7 +368,7 @@ All callbacks run on the main thread.
 | `session.scroll(_:)` | Move the view over the history by lines; positive is toward older output |
 | `session.navigateCommand(older:)`, `session.commandHistory(_:)`, `session.onCommandEvent` | Scroll to retained OSC 133 command boundaries (at most 512 records), read them, or observe push `TerminalCommandEvent` lifecycle updates (`.promptStarted`, `.promptInputReady`, `.commandStarted`, `.commandFinished`). `HeadlessTerminal.takeCommandEvents()` exposes the same stream headlessly. |
 | `session.setObservedOSCCodes(_:)`, `session.onOSCEvent` | Opt-in bounded custom OSC observation (`TerminalOSCEvent(code:payload:)`, 8 KiB payload cap, 256-event queue cap), including unrecognized codes and ConEmu `OSC 9;4` progress payloads even when desktop notifications are disabled. Clipboard codes `52` and `5522` are excluded so built-in clipboard gating cannot be bypassed. `HeadlessTerminal.observeOSC(codes:)` and `takeOSCEvents()` expose the same API headlessly. |
-| `session.resize(columns:rows:cellWidth:cellHeight:)`, `session.onResize`, `connection.requestResize(columns:rows:)`, `session.onTransportResizeRequest` | Resize a headless or view-backed session directly (or pass `initialColumns:` / `initialRows:` to `TerminalSession.init`), observe committed `(columns, rows)` changes on `@MainActor`, and forward transport-initiated resize hints from playback or remote sessions. |
+| `session.resize(columns:rows:cellWidth:cellHeight:)`, `session.onResize`, `connection.requestResize(columns:rows:)`, `session.onTransportResizeRequest` | Resize a headless or view-backed session directly (`cellWidth` defaults to `8`, `cellHeight` to `16`; dimensions outside `1...4096` are ignored), or pass `initialColumns:` / `initialRows:` to `TerminalSession.init` (both must be in `1...4096` and at most `1_048_576` cells total). Observe committed `(columns, rows)` changes on `@MainActor`, and forward transport-initiated resize hints from playback or remote sessions (out-of-range values and calls after close are ignored). |
 | `session.onOutput`, `session.onInput` | Lock-protected raw byte stream taps (`@Sendable (Data, UInt64) -> Void`) delivered off `@MainActor` with monotonic `uptimeNanoseconds` timestamps. `onInput` is `nil` (off) by default so keystrokes are never passively captured unless explicitly enabled. |
 | `view.visibleText` | The text on screen, one line per row |
 | `view.hasSelection`, `view.selectedText(_:)`, `view.clearSelection()` | Whether text is selected, the selected text as Copy would give it, and removing the selection |
@@ -423,9 +445,15 @@ import func TerminalFonts.register
 register()
 ```
 
-Once registered, `TerminalFonts.bundledFamilies` lists the five bundled
-families (`Obel Mono` default) and `TerminalFonts.installedFamilies()` lists
-installed fixed-pitch families excluding the bundled ones. A family without a
+Because `TerminalUI` defines `public enum TerminalFonts`, importing both modules
+in the same file shadows the `TerminalFonts` module name. Use
+`import func TerminalFonts.register` there, or call `TerminalFonts.register()`
+in a file that imports only `TerminalFonts`.
+
+Once registered, `TerminalUI.TerminalFonts.bundledFamilies` (and top-level
+`bundledFamilies` in `TerminalFonts`) lists the five bundled families
+(`Obel Mono` default) and `installedFamilies()` lists installed fixed-pitch
+families excluding the bundled ones. A family without a
 bold or italic face draws its regular one. Icons the family lacks come from the
 bundled symbols font when registered. Views with different families share one
 renderer.

@@ -100,24 +100,30 @@ that runs on this Mac's macOS 15. Locally `TOOLCHAINS` in `~/.zshenv` selects
 Swift; check it with `xcrun swift --version`. CI installs it through
 `.github/actions/swift-toolchain`. Change both together.
 
-`Package.swift` defaults to the embedding libraries and launcher. The `just`
-recipes set `TERMINAL_DEVELOPMENT=1` to include the app, developer tooling and
-test suites; set it explicitly when invoking SwiftPM for app development.
+`Package.swift` is unconditional (Swift tools 6.1) and declares the embedding
+libraries, launcher, app, developer tool, and test suites together. Exported
+consumer products do not depend on `TerminalApp`, `dev`, `Sparkle`, or test
+targets, so SwiftPM prunes them from consumer graphs automatically. Internal
+test instrumentation is gated behind the opt-in `TestHooks` package trait
+(disabled by default); do not reintroduce `TERMINAL_DEVELOPMENT` or
+`TERMINAL_TEST_HOOKS` environment branching in `Package.swift`.
 `just build` runs `swift build` through
 `dev bundle`, which then adds what a package cannot make: the icon, the
 Metal library, the terminfo database, the bundle layout and the signature.
 A new source file needs no registration; each target takes every file under
 its directory.
 
-The sources are four Swift targets, each importing the ones before it:
-`TerminalEngine` (emulator and text), `TerminalHost` (PTY session),
-`TerminalUI` (AppKit view and Metal renderer) and `TerminalApp` in
-`Sources/Terminal` (windows, panes, settings, automation, smoke tests). Put
-new code in the lowest target that can hold it; the three library targets
-must not read preferences, the app delegate or `Bundle.main`. A declaration
-another target needs is `package`. `public` is the interface other apps
-embed, described in [docs/embedding.md](docs/embedding.md): add to it on
-purpose, and keep `Examples/Embedding` building.
+The sources are five Swift targets, each importing the ones before it:
+`TerminalEngine` (emulator and text), `TerminalHost` (PTY session and
+transports), `TerminalUI` (AppKit/UIKit/SwiftUI view and Metal renderer),
+`TerminalFonts` (optional bundled monospace fonts and Nerd Font symbols), and
+`TerminalApp` in `Sources/Terminal` (windows, panes, settings, automation,
+smoke tests). Put new code in the lowest target that can hold it; the four
+library targets must not read preferences, the app delegate or `Bundle.main`.
+A declaration another target needs is `package`. `public` is the interface
+other apps embed, described in [docs/embedding.md](docs/embedding.md) and the
+four `.docc` catalogs: add to it on purpose, and keep `docs/embedding.md`, the
+DocC catalogs, and `Examples/Embedding` in sync.
 
 ## Tests
 

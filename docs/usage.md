@@ -173,7 +173,7 @@ supplies missing icon glyphs for every font. "Join ligatures" draws `->`,
 Fira Code among the bundled ones). "Join emoji sequences" is on by default;
 turn it off if zsh overwrites its prompt while you edit a line holding an
 emoji with a skin tone, a flag or a joined emoji. Sources and licenses are in the
-[font directory](../Sources/TerminalUI/Resources/Fonts/README.md).
+[font directory](../Sources/TerminalFonts/Resources/Fonts/README.md).
 
 The font-size number field accepts 8–40 pt. Use its stepper or press Up/Down to
 adjust the value. Settings also controls scrollback, following output on input,

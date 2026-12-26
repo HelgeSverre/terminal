@@ -7,10 +7,12 @@ policy enforcement, offscreen snapshots, and VoiceOver accessibility.
 ## Overview
 
 Create one shared ``TerminalRendering`` instance per application and attach
-each ``TerminalSession`` to a ``TerminalCanvasView`` (AppKit / UIKit) or
-``TerminalView`` (SwiftUI). Shaders compile from embedded package source by
-default; system Menlo is used until you register bundled monospace families
-with `TerminalFonts.register()` or ``TerminalResources/registerFontBundle(_:)``.
+each `TerminalSession` (from `TerminalHost`) to a ``TerminalCanvasView``
+(AppKit / UIKit) or ``TerminalView`` (SwiftUI). Shaders compile from embedded
+package source by default; system Menlo is used until you register the optional
+`TerminalFonts` product (using `import func TerminalFonts.register` when
+importing alongside `TerminalUI`) or call
+``TerminalResources/registerFontBundle(_:)``.
 
 ```swift
 import TerminalHost
@@ -27,6 +29,12 @@ let view = TerminalCanvasView(
 ```
 
 ## Topics
+
+### Guides
+
+- <doc:GettingStarted>
+- <doc:AppearanceAndLifecycle>
+- <doc:MenusClipboardAndResources>
 
 ### Views & SwiftUI
 
