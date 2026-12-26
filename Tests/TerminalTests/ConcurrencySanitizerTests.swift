@@ -205,8 +205,12 @@ import AppKit
       #expect(totalResolved == 6 * 40)
     }
   }
+}
 
-  #if os(macOS)
+#if os(macOS)
+/// Shared-heap Metal concurrency check, deferred to the paravirtual GPU probe
+/// gate alongside the other offscreen Metal suites.
+@Suite(.serialized) struct ConcurrencySnapshotMetalTests {
   /// Exercises offscreen `TerminalCanvasView.takeSnapshotImage()` concurrently
   /// while a transport streams output, resizes the session, and finally
   /// detaches the view.
@@ -264,5 +268,5 @@ import AppKit
     view.detach()
     await burstTask.value
   }
-  #endif
 }
+#endif

@@ -72,9 +72,10 @@ import Testing
       let options = try String(contentsOfFile: directory + "/arguments", encoding: .utf8).split(separator: "\n").map(String.init)
       #expect(options == ["--skip-build", "--filter", "GlyphResidency", "--filter", "PresentationMetalTests",
                           "--filter", "GraphicsRenderedGapTests", "--filter", "RendererOffscreenSnapshotTests",
-                          "--filter", "CanvasSnapshotAndPasteTests"])
+                          "--filter", "CanvasSnapshotAndPasteTests", "--filter", "ConcurrencySnapshotMetalTests"])
       for suite in ["GlyphResidency", "PresentationMetalTests", "GraphicsRenderedGapTests",
-                    "RendererOffscreenSnapshotTests", "CanvasSnapshotAndPasteTests"] {
+                    "RendererOffscreenSnapshotTests", "CanvasSnapshotAndPasteTests",
+                    "ConcurrencySnapshotMetalTests"] {
         #expect(TestPipeline.applicationTestOptions.contains(suite), "the app lane must defer \(suite) to the probe gate")
       }
       #expect(!TestPipeline.applicationTestOptions.contains("PresentationTests"), "CPU geometry remains in the app gate")
@@ -130,7 +131,8 @@ import Testing
         #expect(receipt["status"]?.text == "skipped", "invalid skip report")
         #expect(receipt["suites"]?.elements?.compactMap(\.text) == [
           "GlyphResidency", "PresentationMetalTests", "GraphicsRenderedGapTests",
-          "RendererOffscreenSnapshotTests", "CanvasSnapshotAndPasteTests"
+          "RendererOffscreenSnapshotTests", "CanvasSnapshotAndPasteTests",
+          "ConcurrencySnapshotMetalTests"
         ])
       }
     }

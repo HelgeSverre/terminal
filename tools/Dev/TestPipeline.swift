@@ -45,7 +45,8 @@ enum TestPipeline {
   // running these suites. Keep CPU geometry in the ordinary application gate.
   static let applicationTestOptions = ["DevTests", "GlyphRasterWorkerTests", "GlyphResidency",
     "PresentationMetalTests", "GraphicsRenderedGapTests",
-    "RendererOffscreenSnapshotTests", "CanvasSnapshotAndPasteTests"].flatMap { ["--skip", $0] }
+    "RendererOffscreenSnapshotTests", "CanvasSnapshotAndPasteTests",
+    "ConcurrencySnapshotMetalTests"].flatMap { ["--skip", $0] }
 
   /// A lane is serial, including tests that mutate their process globals.
   /// Every started lane is joined before an error escapes; failed lanes do not
