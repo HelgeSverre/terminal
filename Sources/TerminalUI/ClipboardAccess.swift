@@ -9,7 +9,7 @@ package enum ClipboardAccessDecision {
 }
 
 /// The user's answer to a program that asks to read the clipboard.
-package enum ClipboardReadAnswer {
+public enum ClipboardReadAnswer: Sendable {
   case deny, allowOnce, alwaysAllow
 }
 
@@ -34,7 +34,7 @@ public final class ClipboardAccess {
     }
   }
   package static let maximumPending = 4
-  private let pasteboard: NSPasteboard
+  public let pasteboard: NSPasteboard
   private let decide: DecisionHandler
   /// The app's rule: one refusal silences that session's later requests.
   /// A host that decides each write is asked every time.
@@ -46,22 +46,33 @@ public final class ClipboardAccess {
   /// reads the clipboard once, unasked, within `pastePasswordLifetime`.
   private var pastePasswords: [UUID: (password: String, expires: TimeInterval)] = [:]
   package static let pastePasswordLifetime: TimeInterval = 30
+  /// Shared clipboard access writing to the general pasteboard.
+  @MainActor public static let general = ClipboardAccess(writingTo: .general)
   /// Asks whether a program may read the clipboard: the types it wants,
-  /// the pane's window, and the answer on the main thread.
-  package typealias ReadDecision = @MainActor ([String], NSWindow?, @escaping (ClipboardReadAnswer) -> Void) -> Void
+  /// the terminal's window, and the answer on the main thread.
+  public typealias ReadDecision = @MainActor ([String], NSWindow?, @escaping (ClipboardReadAnswer) -> Void) -> Void
   private let decideRead: ReadDecision
   /// Whether programs read the clipboard without asking: the user chose
   /// Always Allow. The host keeps the choice and sets it at launch.
-  package var allowsReads = false
+  public var allowsReads = false
   /// Called when the user chooses Always Allow, for the host to remember.
-  package var onAlwaysAllowReads: (@MainActor () -> Void)?
+  public var onAlwaysAllowReads: (@MainActor () -> Void)?
   /// Every accepted writer receives a monotonically newer permit. This is the
   /// single ordering point for OSC 52 decisions and explicit user copies.
   private var latestWritePermit: UInt64 = 0
 
   /// Clipboard access that lets programs write `pasteboard` without asking.
   public convenience init(writingTo pasteboard: NSPasteboard) {
-    self.init(pasteboard: pasteboard, decide: ClipboardAccess.allow)
+    self.init(
+      pasteboard: pasteboard, denialSilencesSession: true,
+      decide: ClipboardAccess.allow, decideRead: ClipboardAccess.askToRead)
+  }
+  /// Clipboard access that lets programs write `pasteboard` without asking
+  /// and asks `decideRead` when a program asks to read it.
+  public convenience init(writingTo pasteboard: NSPasteboard, decidingReads decideRead: @escaping ReadDecision) {
+    self.init(
+      pasteboard: pasteboard, denialSilencesSession: true,
+      decide: ClipboardAccess.allow, decideRead: decideRead)
   }
   /// Clipboard access that asks the host about each write a program makes
   /// with OSC 52. `decide` gets the text and answers through its second
@@ -71,10 +82,22 @@ public final class ClipboardAccess {
   public convenience init(
     writingTo pasteboard: NSPasteboard, deciding decide: @escaping (String, @escaping (Bool) -> Void) -> Void
   ) {
-    self.init(pasteboard: pasteboard, denialSilencesSession: false) { request, _, completion in
+    self.init(pasteboard: pasteboard, denialSilencesSession: false, decide: { request, _, completion in
       decide(String(decoding: request.data, as: UTF8.self)) { completion($0 ? .allow : .deny) }
       return nil
-    }
+    }, decideRead: ClipboardAccess.askToRead)
+  }
+  /// Clipboard access that asks the host about each OSC 52 write through
+  /// `decide` and each clipboard read through `decideRead`.
+  public convenience init(
+    writingTo pasteboard: NSPasteboard,
+    deciding decide: @escaping (String, @escaping (Bool) -> Void) -> Void,
+    decidingReads decideRead: @escaping ReadDecision
+  ) {
+    self.init(pasteboard: pasteboard, denialSilencesSession: false, decide: { request, _, completion in
+      decide(String(decoding: request.data, as: UTF8.self)) { completion($0 ? .allow : .deny) }
+      return nil
+    }, decideRead: decideRead)
   }
   package init(
     pasteboard: NSPasteboard = .general, denialSilencesSession: Bool = true,
@@ -151,12 +174,12 @@ public final class ClipboardAccess {
     return result
   }
 
-  /// The default read decision: a sheet on the pane's window, Deny first.
-  @MainActor package static func askToRead(
+  /// The default read decision: a sheet on the terminal's window, Deny first.
+  @MainActor public static func askToRead(
     types: [String], window: NSWindow?, answer: @escaping (ClipboardReadAnswer) -> Void
   ) {
     let alert = NSAlert()
-    alert.messageText = "Let the program in this pane read the clipboard?"
+    alert.messageText = "Let the program in this terminal read the clipboard?"
     alert.informativeText = "It asks for \(types.joined(separator: ", ")). It will see what you copied."
     alert.addButton(withTitle: "Deny")
     alert.addButton(withTitle: "Allow Once")
