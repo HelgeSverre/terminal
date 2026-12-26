@@ -87,4 +87,6 @@ package enum RenderingDiagnostics {
   nonisolated(unsafe) package static var drawsWhenOccluded = false
   /// Where to write the time of the first presented frame, as "frame <ns>".
   nonisolated(unsafe) package static var firstFrameFile: String?
+  /// Where to write what every frame cost; see `FrameLog`.
+  nonisolated(unsafe) package static var frameLogFile: String?
 }

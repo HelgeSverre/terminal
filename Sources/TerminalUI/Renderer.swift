@@ -31,6 +31,8 @@ package struct RenderRequest {
   /// Pixels below the viewport's rows that the rows following it may fill.
   var viewportOverscanPixels = 0
   var preedit: PreeditPresentation? = nil
+  /// Zero unless `FrameLog` is on.
+  var requested = FrameLog.requestTime
 }
 private struct Quad {
   var rect: SIMD4<Float>
@@ -56,6 +58,7 @@ private struct SurfaceImageKey: Hashable {
 public final class TerminalRendering: @unchecked Sendable {
   final class SurfaceLease: @unchecked Sendable {
     fileprivate let id = UUID()
+    fileprivate let number = FrameLog.nextSurface()
     private let completionLock = NSLock()
     private var completedSnapshotRevision: UInt64 = 0
     fileprivate func recordCompletedRevision(_ revision: UInt64) {
@@ -324,7 +327,10 @@ public final class TerminalRendering: @unchecked Sendable {
     for demand in demands {
       executor.async { [weak self, lease = demand.lease, weak layer = demand.layer] in
         guard let self, let layer else { return }
-        if let drawable = layer.nextDrawable() {
+        let began = FrameLog.requestTime
+        let next = layer.nextDrawable()
+        FrameLog.wait(lease.number, from: began, to: FrameLog.requestTime, failed: next == nil)
+        if let drawable = next {
           let now = CACurrentMediaTime()
           self.accept(drawable: drawable, target: now, presentationTarget: now, surface: lease)
         } else {
@@ -400,7 +406,10 @@ public final class TerminalRendering: @unchecked Sendable {
       // A result can arrive while this surface's fallback frame is in flight.
       // Bump the demand generation even when latest is already nonnil, so that
       // completion cannot clear the replacement request as if it were old.
-      if surface.latest == nil { surface.latest = previous }
+      if surface.latest == nil {
+        surface.latest = previous
+        surface.latest?.requested = FrameLog.requestTime
+      }
       surface.generation &+= 1
       surfaces[id] = surface
     }
@@ -469,6 +478,7 @@ public final class TerminalRendering: @unchecked Sendable {
   private func completed(
     surface lease: SurfaceLease, generation: UInt64, revision: UInt64, command: MTLCommandBuffer
   ) {
+    FrameLog.gpuFinished(lease.number, milliseconds: (command.gpuEndTime - command.gpuStartTime) * 1000)
     RendererMetrics.completed(
       gpuMs: (command.gpuEndTime - command.gpuStartTime) * 1000, error: command.error != nil)
     surfacesLock.lock()
@@ -1110,6 +1120,7 @@ public final class TerminalRendering: @unchecked Sendable {
     // This does not synchronize layer geometry with drawable presentation.
     guard matchesRequest else {
       RendererMetrics.recordStaleFrameDrop()
+      FrameLog.dropped(surface.number, requested: (request.width, request.height), drawable: (drawableWidth, drawableHeight))
       return .staleDrawable
     }
     let clipWidth = min(drawableWidth - request.inset, snap.cols * request.cellWidth)
@@ -1234,7 +1245,10 @@ public final class TerminalRendering: @unchecked Sendable {
     RendererMetrics.recordPresentation(
       requestWidth: request.width, requestHeight: request.height,
       drawableWidth: drawableWidth, drawableHeight: drawableHeight)
-    if let drawable { command.present(drawable) }
+    if let drawable {
+      FrameLog.follow(drawable, surface: surface.number, requested: request.requested)
+      command.present(drawable)
+    }
     #if os(macOS)
     if completion != nil, texture.storageMode == .managed, let blit = command.makeBlitCommandEncoder() {
       blit.synchronize(resource: texture)
@@ -1260,6 +1274,8 @@ public final class TerminalRendering: @unchecked Sendable {
     command.commit()
     submissions += 1
     RendererMetrics.record(preparationMs: preparationMs)
+    FrameLog.drew(surface.number, preparationMs: preparationMs, atlasBytes: glyphResidency.diagnostics().residentBytes,
+      images: snap.images.count)
     return .submitted
   }
 

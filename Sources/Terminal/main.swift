@@ -71,6 +71,9 @@ do {
   if let index = arguments.firstIndex(of: "--first-frame-file"), index + 1 < arguments.count {
     RenderingDiagnostics.firstFrameFile = arguments[index + 1]
   }
+  if let index = arguments.firstIndex(of: "--frame-log"), index + 1 < arguments.count {
+    RenderingDiagnostics.frameLogFile = arguments[index + 1]
+  }
 }
 #endif
 let application = NSApplication.shared

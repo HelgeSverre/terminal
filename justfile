@@ -338,6 +338,11 @@ unicode-width *args: _dev
 @stress-cat-motion app file output: _dev
     target/native/dev cat-stress "$1" "$2" "$3" motion
 
+# Flood the app with random text, scaled text or images and time every frame.
+[group('bench')]
+@stress-render output workload="scaled" *args: diagnostic-build _dev
+    target/native/dev render-stress dist/Terminal.app "$@"
+
 [group('bench')]
 @profile-app app output workload="all": _dev
     target/native/dev profile-terminal "$1" "$2" "$3"

@@ -48,6 +48,12 @@ package final class RendererMetrics: @unchecked Sendable {
       "capacity_waiting": value.capacityWaiting, "quiescent": value.quiescent]
     lock.unlock()
   }
+  /// Cells drawn without their glyph since the start, in every pane.
+  static func missingGlyphs() -> (loading: UInt64, outlined: UInt64) {
+    lock.lock()
+    defer { lock.unlock() }
+    return (inFlightGlyphs, substituteGlyphFallbacks)
+  }
   static func record(preparationMs: Double) {
     lock.lock()
     count += 1

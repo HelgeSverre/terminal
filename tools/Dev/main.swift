@@ -27,6 +27,7 @@ let commands = [
   TerminalFileSmoke.command,
   TerminfoSmoke.command,
   CatStress.command,
+  RenderStress.command,
   TUIStress.command,
   RenderingProof.command,
   Gallery.command,

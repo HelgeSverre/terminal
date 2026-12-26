@@ -524,6 +524,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     return true
   }
   @MainActor private func startDiagnostics() {
+    if let window = windows.first {
+      RenderStress.start(window: window, arguments: Array(CommandLine.arguments.prefix { $0 != "--execute" }))
+    }
     if let index = CommandLine.arguments.firstIndex(of: "--self-test"),
       CommandLine.arguments.count > index + 1, let window = windows.first
     {

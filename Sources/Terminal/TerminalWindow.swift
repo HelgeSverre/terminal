@@ -342,13 +342,14 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
   }
   @objc func splitVertical(_ sender: Any?) { split(vertical: true) }
   @objc func splitHorizontal(_ sender: Any?) { split(vertical: false) }
-  private func split(vertical: Bool) {
+  /// The new pane runs `launch`, or what the focused pane would start.
+  func split(vertical: Bool, launch: LaunchSpec? = nil) {
     endPaneZoom()
     guard let current = focusedPane,
       let currentPresentation = panePresentation(for: current), let parent = currentPresentation.superview
     else { return }
     let split = enclose(currentPresentation, in: parent, vertical: vertical)
-    let pane = makePane(launch: current.session.siblingLaunch)
+    let pane = makePane(launch: launch ?? current.session.siblingLaunch)
     guard let presentation = panePresentation(for: pane) else { return }
     presentation.frame = split.bounds
     presentation.autoresizingMask = [.width, .height]
