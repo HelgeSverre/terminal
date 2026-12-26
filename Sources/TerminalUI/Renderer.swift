@@ -91,6 +91,7 @@ public final class TerminalRendering: @unchecked Sendable {
     var targetTimestamp: CFTimeInterval = 0
     var targetPresentationTimestamp: CFTimeInterval = 0
     var failure = RendererFailureGate()
+    var presentation = SurfacePresentationGate()
   }
   private struct DrawableDemand: @unchecked Sendable {
     let lease: SurfaceLease
@@ -119,6 +120,7 @@ public final class TerminalRendering: @unchecked Sendable {
   private var readySet: Set<UUID> = []
   private var drainScheduled = false
   private var gpuBusy = false
+  private var nextPresentedFrameID: UInt64 = 0
   let glyphResidency: GlyphResidency
   var metrics = SIMD2<Int>(0, 0)
   var fontSize: CGFloat = 0
@@ -307,8 +309,21 @@ public final class TerminalRendering: @unchecked Sendable {
     requestDrawables(demands)
     if demands.isEmpty { scheduleDrain() }
   }
+  func surfaceBecameVisible(_ lease: SurfaceLease) {
+    var demands: [DrawableDemand] = []
+    surfacesLock.lock()
+    if var surface = surfaces[lease.id] {
+      surface.presentation.becameVisible()
+      surfaces[lease.id] = surface
+      demands = armEligibleSurfacesLocked()
+    }
+    surfacesLock.unlock()
+    requestDrawables(demands)
+    if demands.isEmpty { scheduleDrain() }
+  }
   private func armSurfaceLocked(_ surface: SurfaceState) -> DrawableDemand? {
     guard !surface.failure.blocked, !surface.awaitingDrawable, surface.pendingDrawable == nil, !surface.rendering,
+      surface.presentation.canAcquireDrawable,
       surface.latest != nil
     else {
       return nil
@@ -322,8 +337,10 @@ public final class TerminalRendering: @unchecked Sendable {
     Array(surfaces.values).compactMap { armSurfaceLocked($0) }
   }
   // Acquires drawables directly from CAMetalLayer on the serial render queue.
-  // Because `gpuBusy` keeps at most one frame in flight and `maximumDrawableCount`
-  // is 3, `nextDrawable()` returns immediately without blocking the main thread.
+  // Each surface admits at most 3 unpresented frames (tracked via
+  // `addPresentedHandler`), matching `maximumDrawableCount`, so a flooding or
+  // non-displaying surface stops calling `nextDrawable()` instead of stalling
+  // the shared render queue for other panes.
   private func requestDrawables(_ demands: [DrawableDemand]) {
     for demand in demands {
       executor.async { [weak self, lease = demand.lease, weak layer = demand.layer] in
@@ -476,8 +493,19 @@ public final class TerminalRendering: @unchecked Sendable {
     requestDrawables(demands)
     submit(submission)
   }
+  private func presented(surface lease: SurfaceLease, frameID: UInt64) {
+    var demands: [DrawableDemand] = []
+    surfacesLock.lock()
+    if var surface = surfaces[lease.id], surface.presentation.presented(frameID) {
+      surfaces[lease.id] = surface
+      demands = armEligibleSurfacesLocked()
+    }
+    surfacesLock.unlock()
+    requestDrawables(demands)
+  }
   private func completed(
-    surface lease: SurfaceLease, generation: UInt64, revision: UInt64, command: MTLCommandBuffer
+    surface lease: SurfaceLease, generation: UInt64, revision: UInt64, presentedFrameID: UInt64?,
+    command: MTLCommandBuffer
   ) {
     FrameLog.gpuFinished(lease.number, milliseconds: (command.gpuEndTime - command.gpuStartTime) * 1000)
     RendererMetrics.completed(
@@ -493,6 +521,7 @@ public final class TerminalRendering: @unchecked Sendable {
           surface.pendingDrawable = nil
         }
       } else {
+        if let presentedFrameID { surface.presentation.failed(presentedFrameID) }
         surface.failure.failed(submittedGeneration: generation, currentGeneration: surface.generation)
       }
       surfaces[lease.id] = surface
@@ -1256,9 +1285,24 @@ public final class TerminalRendering: @unchecked Sendable {
     RendererMetrics.recordPresentation(
       requestWidth: request.width, requestHeight: request.height,
       drawableWidth: drawableWidth, drawableHeight: drawableHeight)
+    let presentedFrameID: UInt64?
     if let drawable {
+      surfacesLock.lock()
+      nextPresentedFrameID &+= 1
+      let frameID = nextPresentedFrameID
+      if var state = surfaces[surface.id] {
+        state.presentation.submitted(frameID)
+        surfaces[surface.id] = state
+      }
+      surfacesLock.unlock()
+      presentedFrameID = frameID
+      drawable.addPresentedHandler { [weak self, surface] _ in
+        self?.presented(surface: surface, frameID: frameID)
+      }
       FrameLog.follow(drawable, surface: surface.number, requested: request.requested)
       command.present(drawable)
+    } else {
+      presentedFrameID = nil
     }
     #if os(macOS)
     if completion != nil, texture.storageMode == .managed, let blit = command.makeBlitCommandEncoder() {
@@ -1284,7 +1328,8 @@ public final class TerminalRendering: @unchecked Sendable {
         RendererMetrics.completeGlyphFrame(revision: completedRevision)
         self.glyphResidency.completedSubmission()
         self.completed(
-          surface: surface, generation: generation, revision: completedRevision, command: command)
+          surface: surface, generation: generation, revision: completedRevision,
+          presentedFrameID: presentedFrameID, command: command)
         completion?(command.error == nil)
       }
     }

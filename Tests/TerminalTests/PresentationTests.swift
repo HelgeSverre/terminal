@@ -172,6 +172,32 @@ import TerminalInterop
     #expect(gate.blocked)
   }
 
+  @Test static func surfacePresentationGateAdmitsThreeAndRecoversOnVisibility() {
+    var gate = SurfacePresentationGate()
+    #expect(gate.canAcquireDrawable)
+    gate.submitted(1)
+    gate.submitted(2)
+    #expect(gate.canAcquireDrawable, "two unpresented frames still leave the third drawable")
+    gate.submitted(3)
+    #expect(!gate.canAcquireDrawable, "three unpresented frames pause drawable acquisition")
+    let freedFirst = gate.presented(1)
+    #expect(freedFirst)
+    #expect(gate.canAcquireDrawable, "displaying one frame frees a slot")
+    gate.submitted(4)
+    #expect(!gate.canAcquireDrawable)
+    // If macOS stops displaying frames, becoming visible resets the gate, and
+    // stale presented callbacks from before the reset cannot underflow newer frames.
+    gate.becameVisible()
+    #expect(gate.canAcquireDrawable)
+    gate.submitted(5)
+    let ignoredStale = gate.presented(2)
+    #expect(!ignoredStale, "stale presentation after visibility reset is ignored")
+    #expect(gate.unpresented == [5])
+    let freedFailed = gate.failed(5)
+    #expect(freedFailed)
+    #expect(gate.unpresented.isEmpty)
+  }
+
   @Test static func overscanPreservesViewportAndActionProofs() throws {
     let core = try #require(helge_terminal_create(8, 2))
     defer { helge_terminal_destroy(core) }

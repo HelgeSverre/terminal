@@ -318,6 +318,13 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
       redraw()
     }
   }
+  private func handleVisibilityChange() {
+    if let surface, !isHiddenOrHasHiddenAncestor, window?.isMiniaturized != true,
+      window?.occlusionState.contains(.visible) == true {
+      rendering?.surfaceBecameVisible(surface)
+    }
+    redraw()
+  }
   public override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     visibilityObservers.forEach { NotificationCenter.default.removeObserver($0) }
@@ -326,7 +333,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
       for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification,
         NSWindow.didDeminiaturizeNotification] {
         visibilityObservers.append(NotificationCenter.default.addObserver(forName: name, object: window,
-          queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.redraw() } })
+          queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.handleVisibilityChange() } })
       }
     }
     window?.acceptsMouseMovedEvents = true
@@ -467,7 +474,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   /// A pane hidden during the cursor's off phase would otherwise keep that frame.
   public override func viewDidUnhide() {
     super.viewDidUnhide()
-    redraw()
+    handleVisibilityChange()
   }
   func redraw() {
     let selected = snapshot.map {
