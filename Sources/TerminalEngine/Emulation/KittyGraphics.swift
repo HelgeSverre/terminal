@@ -388,9 +388,9 @@ final class KittyGraphicsStore {
     var fields: [Character: String] = [:]
     if columns > 0 { fields["c"] = String(columns) }
     if rows > 0 { fields["r"] = String(rows) }
-    guard (try? makeRoom(replacing: image.id, size: image.totalBytes)) != nil,
+    guard (try? makeRoom(replacing: image.id, size: image.totalBytes, context: context)) != nil,
       let (placement, _) = try? layout(fields, image: image, context: context, serial: generation + 1),
-      placements.count < Self.maximumPlacements
+      (try? makeRoomForPlacement(context: context)) != nil
     else { return nil }
     serial = generation + UInt64(max(1, animation.count))
     images[image.id] = image; bytes += image.totalBytes
@@ -480,7 +480,7 @@ final class KittyGraphicsStore {
       }
       if action == "a" || action == "c" {
         var fields = incoming
-        let result = target(&fields).flatMap { id in action == "a" ? control(id, incoming) : compose(id, incoming) }
+        let result = target(&fields).flatMap { id in action == "a" ? control(id, incoming) : compose(id, incoming, context: context) }
         return outcome(fields: fields, result: result)
       }
       guard ["t", "T", "q", "f"].contains(action) else { return outcome(fields: incoming, result: .failure(.unsupported)) }
@@ -581,7 +581,7 @@ final class KittyGraphicsStore {
       if upload.fields["a"] == "q" { return .success(nil) }
       if upload.fields["a"] == "f" {
         var fields = upload.fields
-        let result = target(&fields).flatMap { addFrame($0, fields: upload.fields, decoded: decoded) }
+        let result = target(&fields).flatMap { addFrame($0, fields: upload.fields, decoded: decoded, context: context) }
         if let id = fields["i"].flatMap(UInt32.init) { resolvedID = id }
         return result
       }
@@ -597,7 +597,7 @@ final class KittyGraphicsStore {
         height: decoded.height, rgba: decoded.rgba, indexed: decoded.indexed, indexedAlpha: decoded.indexedAlpha, number: numbered)
       resolvedID = UInt32(id)
       if upload.fields["a"] == "T" { _ = try layout(upload.fields, image: image, context: context, serial: generation) }
-      try makeRoom(replacing: UInt32(id), size: image.totalBytes)
+      try makeRoom(replacing: UInt32(id), size: image.totalBytes, context: context)
       serial = generation
       if let old = images[UInt32(id)] { bytes -= old.totalBytes }
       images[UInt32(id)] = image; bytes += image.totalBytes
@@ -676,7 +676,9 @@ final class KittyGraphicsStore {
       let nextSerial = serial + 1
       let (placement, advance) = try layout(values, image: image, context: context, serial: nextSerial)
       if placement.id != 0 { placements.removeAll { $0.image == placement.image && $0.id == placement.id } }
-      guard placements.count < Self.maximumPlacements else { throw KittyGraphicsError.noSpace }
+      try makeRoomForPlacement(
+        context: context,
+        protectingParent: placement.isRelative ? (placement.parentImage, placement.parentID) : nil)
       serial = nextSerial; placements.append(placement); pruneOrphans(); return .success(advance)
     } catch let error as KittyGraphicsError { return .failure(error) }
       catch { return .failure(.invalid) }
@@ -768,13 +770,71 @@ final class KittyGraphicsStore {
     images[image.id] = image
     return .success(nil)
   }
-  func makeRoom(replacing id: UInt32, size: Int) throws {
+  private func protectedPlacementSerials(
+    context: KittyGraphicsContext,
+    protecting imageID: UInt32 = 0,
+    protectingParent: (image: UInt32, id: UInt32)? = nil
+  ) -> Set<UInt64> {
+    guard !context.alternate, !context.rowPositions.isEmpty else {
+      return Set(placements.map(\.serial))
+    }
+    var protected = Set<UInt64>()
+    for placement in placements {
+      let isProtectedParent = protectingParent.map { placement.image == $0.image && placement.id == $0.id } ?? false
+      let isHistoryOnly: Bool
+      if placement.image == imageID || isProtectedParent || placement.alternate || placement.virtual {
+        isHistoryOnly = false
+      } else if let anchor = origin(
+        of: placement, positions: context.rowPositions, virtualOrigins: context.virtualOrigins, alternate: false)
+      {
+        isHistoryOnly = anchor.row + placement.cells[1] <= 0
+      } else {
+        isHistoryOnly = false
+      }
+      if !isHistoryOnly {
+        protected.insert(placement.serial)
+        var current = placement
+        var depth = 0
+        while current.isRelative, depth < Self.maximumRelativeDepth, let parent = parent(of: current) {
+          protected.insert(parent.serial)
+          current = parent
+          depth += 1
+        }
+      }
+    }
+    return protected
+  }
+  private func makeRoomForPlacement(
+    context: KittyGraphicsContext,
+    protectingParent: (image: UInt32, id: UInt32)? = nil
+  ) throws {
+    while placements.count >= Self.maximumPlacements {
+      let protected = protectedPlacementSerials(context: context, protectingParent: protectingParent)
+      guard let victim = placements.filter({ !protected.contains($0.serial) }).min(by: { $0.serial < $1.serial }) else {
+        throw KittyGraphicsError.noSpace
+      }
+      placements.removeAll { $0.serial == victim.serial }
+      pruneOrphans()
+    }
+  }
+  func makeRoom(replacing id: UInt32, size: Int, context: KittyGraphicsContext) throws {
     let replaced = images[id]?.totalBytes ?? 0
     while bytes - replaced + size > Self.maximumStorageBytes || (images[id] == nil && images.count >= Self.maximumImages) {
-      guard let victim = images.values.filter({ candidate in
+      if let victim = images.values.filter({ candidate in
         candidate.id != id && !placements.contains(where: { $0.image == candidate.id })
+      }).min(by: { $0.generation < $1.generation }) {
+        bytes -= victim.totalBytes; images.removeValue(forKey: victim.id)
+        continue
+      }
+      let protected = protectedPlacementSerials(context: context, protecting: id)
+      guard let victim = images.values.filter({ candidate in
+        candidate.id != id && placements.allSatisfy { $0.image != candidate.id || !protected.contains($0.serial) }
       }).min(by: { $0.generation < $1.generation }) else { throw KittyGraphicsError.noSpace }
-      bytes -= victim.totalBytes; images.removeValue(forKey: victim.id)
+      placements.removeAll { $0.image == victim.id }
+      pruneOrphans()
+      if let removed = images.removeValue(forKey: victim.id) {
+        bytes -= removed.totalBytes
+      }
     }
   }
   private func outcome(fields: [Character: String], result: Result<(Int, Int)?, KittyGraphicsError>) -> KittyGraphicsOutcome {

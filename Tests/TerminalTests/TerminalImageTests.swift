@@ -217,4 +217,46 @@ import UniformTypeIdentifiers
     terminal.feed("\(esc)[c")
     #expect(String(decoding: terminal.takeReplies(), as: UTF8.self) == "\(esc)[?62;4;22;52c")
   }
+
+  @Test func historyImagesAreEvictedAfterSixtyFourWhileVisibleImagesStay() throws {
+    // 1x1 RGBA red pixel in base64: [255, 0, 0, 255] -> /wAA/w==
+    let pixelB64 = Data([255, 0, 0, 255]).base64EncodedString()
+    let kitty = try #require(HeadlessTerminal(columns: 40, rows: 5))
+    for i in 1...80 {
+      kitty.feed("\(esc)_Ga=T,f=32,s=1,v=1,i=\(i),q=1;\(pixelB64)\(esc)\\\r\n")
+    }
+    let kittyScreen = try #require(kitty.screen())
+    #expect(kittyScreen.images.count >= 4, "recent Kitty images remain on screen after >64 scroll into history")
+
+    // Sixel behaves the same: printing 80 images with history keeps the latest on screen.
+    let sixel = try #require(HeadlessTerminal(columns: 40, rows: 5))
+    for _ in 1...80 {
+      sixel.feed("\(esc)P7;1q#0;2;100;0;0#0@\(esc)\\\r\n")
+    }
+    let sixelScreen = try #require(sixel.screen())
+    #expect(sixelScreen.images.count >= 2, "recent Sixel images remain on screen after >64 scroll into history")
+
+    // On-screen images are never evicted: 64 on screen fills the budget, 65th fails with ENOSPC.
+    let onScreen = try #require(HeadlessTerminal(columns: 80, rows: 10))
+    for i in 1...64 {
+      let row = (i - 1) / 8 + 1
+      let col = (i - 1) % 8 + 1
+      onScreen.feed("\(esc)[\(row);\(col)H\(esc)_Ga=T,f=32,s=1,v=1,i=\(i),C=1,q=1;\(pixelB64)\(esc)\\")
+    }
+    #expect(try #require(onScreen.screen()).images.count == 64)
+    _ = onScreen.takeReplies()
+    onScreen.feed("\(esc)[10;1H\(esc)_Ga=T,f=32,s=1,v=1,i=65,C=1,q=0;\(pixelB64)\(esc)\\")
+    let reply = String(decoding: onScreen.takeReplies(), as: UTF8.self)
+    #expect(reply.contains("ENOSPC"), "65th on-screen image must fail with ENOSPC, got: \(reply)")
+    #expect(try #require(onScreen.screen()).images.count == 64)
+
+    // Placement cap (256) also evicts history-only placements rather than stopping new ones.
+    let placements = try #require(HeadlessTerminal(columns: 40, rows: 5))
+    placements.feed("\(esc)_Ga=t,f=32,s=1,v=1,i=1,q=1;\(pixelB64)\(esc)\\")
+    for _ in 1...270 {
+      placements.feed("\(esc)_Ga=p,i=1,q=1;\(esc)\\\r\n")
+    }
+    let placedScreen = try #require(placements.screen())
+    #expect(placedScreen.images.count >= 4, "recent placements remain on screen after >256 scroll into history")
+  }
 }

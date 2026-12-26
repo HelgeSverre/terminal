@@ -77,7 +77,8 @@ extension KittyGraphicsStore {
   func addFrame(
     _ id: UInt32,
     fields: [Character: String],
-    decoded: (width: Int, height: Int, rgba: Data, indexed: Data?, indexedAlpha: Bool)
+    decoded: (width: Int, height: Int, rgba: Data, indexed: Data?, indexedAlpha: Bool),
+    context: KittyGraphicsContext
   ) -> Result<(Int, Int)?, KittyGraphicsError> {
     guard var image = images[id] else { return .failure(.notFound) }
     guard let edit = try? number(fields, "r", default: 0), let base = try? number(fields, "c", default: 0),
@@ -136,7 +137,7 @@ extension KittyGraphicsStore {
       let oldFrameBytes = image.frameBytes(ofFrame: edit - 1)
       let delta = newFrameBytes - oldFrameBytes
       if delta > 0 {
-        do { try makeRoom(replacing: id, size: image.totalBytes + delta) } catch { return .failure(.noSpace) }
+        do { try makeRoom(replacing: id, size: image.totalBytes + delta, context: context) } catch { return .failure(.noSpace) }
       }
       serial += 1
       if edit == 1 {
@@ -157,7 +158,7 @@ extension KittyGraphicsStore {
     } else {
       guard image.frameCount < Self.maximumFrames else { return .failure(.noSpace) }
       // Room for one more frame; the image itself is never evicted for it.
-      do { try makeRoom(replacing: id, size: image.totalBytes + newFrameBytes) } catch { return .failure(.noSpace) }
+      do { try makeRoom(replacing: id, size: image.totalBytes + newFrameBytes, context: context) } catch { return .failure(.noSpace) }
       serial += 1
       image.frames.append(Frame(
         rgba: canvas,
@@ -201,7 +202,7 @@ extension KittyGraphicsStore {
 
   /// `a=c`: copies a `w` by `h` rectangle at `X`,`Y` of frame `r` to `x`,`y`
   /// of frame `c`, blended unless `C=1`.
-  func compose(_ id: UInt32, _ fields: [Character: String]) -> Result<(Int, Int)?, KittyGraphicsError> {
+  func compose(_ id: UInt32, _ fields: [Character: String], context: KittyGraphicsContext) -> Result<(Int, Int)?, KittyGraphicsError> {
     guard var image = images[id] else { return .failure(.notFound) }
     guard let from = try? number(fields, "r", default: 1), let to = try? number(fields, "c", default: 1),
       let x = try? number(fields, "X", default: 0), let y = try? number(fields, "Y", default: 0),
@@ -250,7 +251,7 @@ extension KittyGraphicsStore {
     let newFrameBytes = canvas.count + (resultIndexed?.count ?? 0)
     let delta = newFrameBytes - oldFrameBytes
     if delta > 0 {
-      do { try makeRoom(replacing: id, size: image.totalBytes + delta) } catch { return .failure(.noSpace) }
+      do { try makeRoom(replacing: id, size: image.totalBytes + delta, context: context) } catch { return .failure(.noSpace) }
     }
     serial += 1
     if to == 1 {

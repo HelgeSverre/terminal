@@ -153,7 +153,7 @@ extension TerminalEmulator {
     let outcome = graphics.consume(payload, context: KittyGraphicsContext(
       alternate: usingAlternate, row: s.rows[s.cursorRow].id, column: s.cursorColumn,
       cellWidth: cellPixelWidth, cellHeight: cellPixelHeight, screenRows: s.rows.map(\.id),
-      rowPositions: graphics.hasRelativePlacements ? graphicsRowPositions(offset: 0) : [:],
+      rowPositions: graphics.hasPlacements ? graphicsRowPositions(offset: 0) : [:],
       virtualOrigins: virtualParentOrigins(offset: 0)), now: clock)
     applyGraphicsOutcome(outcome)
   }
@@ -181,7 +181,9 @@ extension TerminalEmulator {
       let s = screen
       _ = graphics.show(width: width, height: height, rgba: rgba, columns: 0, rows: 0,
         context: KittyGraphicsContext(alternate: usingAlternate, row: s.rows[0].id, column: 0,
-          cellWidth: cellPixelWidth, cellHeight: cellPixelHeight, screenRows: s.rows.map(\.id)))
+          cellWidth: cellPixelWidth, cellHeight: cellPixelHeight, screenRows: s.rows.map(\.id),
+          rowPositions: graphics.hasPlacements ? graphicsRowPositions(offset: 0) : [:],
+          virtualOrigins: virtualParentOrigins(offset: 0)))
       changed()
     } else {
       showPicture(width: width, height: height, rgba: rgba, columns: 0, rows: 0, below: !sixelCursorRight)
@@ -195,7 +197,9 @@ extension TerminalEmulator {
       width: width, height: height, rgba: rgba, columns: wanted, rows: wantedRows,
       context: KittyGraphicsContext(
         alternate: usingAlternate, row: s.rows[s.cursorRow].id, column: s.cursorColumn,
-        cellWidth: cellPixelWidth, cellHeight: cellPixelHeight, screenRows: s.rows.map(\.id)), animation: frames, stretch: stretch)
+        cellWidth: cellPixelWidth, cellHeight: cellPixelHeight, screenRows: s.rows.map(\.id),
+        rowPositions: graphics.hasPlacements ? graphicsRowPositions(offset: 0) : [:],
+        virtualOrigins: virtualParentOrigins(offset: 0)), animation: frames, stretch: stretch)
     else { return }
     resetClusterBoundary()
     for _ in 0..<(below ? cells.rows : cells.rows - 1) { index(reverse: false) }
