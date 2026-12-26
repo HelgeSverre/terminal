@@ -49,8 +49,8 @@ targets: [
 
 | Product | Contents |
 | --- | --- |
-| `TerminalUI` | `TerminalCanvasView`, `TerminalRendering`, `ClipboardAccess`, `TerminalViewConfiguration`, `TerminalEditMenu`. Carries the fonts and the shader source as package resources. |
-| `TerminalHost` | `TerminalSession`, `LaunchSpec`, `SessionEnd`, `TerminalSessionConfiguration` |
+| `TerminalUI` | `TerminalCanvasView`, `TerminalRendering`, `ClipboardAccess`, `TerminalViewConfiguration`, `TerminalEditMenu`, `TerminalFindBar`, `TerminalResources`, `TerminalView`. Carries the fonts and the shader source as package resources. |
+| `TerminalHost` | `TerminalSession`, `LaunchSpec`, `SessionEnd`, `TerminalSessionConfiguration`, `TerminalShellIntegration`. Re-exports `TerminalEngine` (`@_exported import TerminalEngine`), so importing `TerminalHost` brings `TerminalColorScheme`, `TerminalIdentity`, `TerminalSearchOptions`, `TerminalKey`, `TerminalKeyModifiers` and `TerminalNotificationRequest` into scope without a separate import. |
 | `TerminalEngine` | `HeadlessTerminal`: the emulator alone, with no window and no process |
 | `TerminalLauncher` | An optional helper executable that starts a session's child, as the app does |
 
@@ -174,18 +174,30 @@ variables for the child and replaces any of these, so a host sets its own
 explicit `LaunchSpec.shellIntegrationDirectory`, then helper-relative
 `../Resources/ShellIntegration`, then the package resource directory. Hooks load
 the user's configuration and report prompts and working directories. Unsupported
-shells start normally. A manually linked host must copy
-`Sources/TerminalHost/Resources/ShellIntegration` into its resource bundle or
-pass an explicit directory; SwiftPM handles the resource bundle automatically.
+shells start normally. See [shell integration](shell-integration.md) for the
+shell hooks, OSC 7 and OSC 133 markers, and navigation limits. SwiftPM handles
+the resource bundle automatically. Script-bundled `.app` builds assembled
+outside Xcode must copy `Terminal_TerminalHost.bundle` into
+`Contents/Resources/` (alongside `Terminal_TerminalUI.bundle`), or pass an
+explicit `LaunchSpec.shellIntegrationDirectory`.
 
 ### Lifetime
 
 A session serves one view; creating a second view on it stops the program
-with a message. `close()` ends the session: the child is sent `SIGHUP`, and
-`SIGKILL` two seconds later if it is still there. Releasing the last
-reference to a session does the same, so a host that drops a view and its
-session does not leave a shell running. After `close()` the session does not
-call `onEnd`.
+with a message. Call `view.detach()` to release a view's session and rendering
+surface explicitly before attaching a replacement view or tearing out a tab.
+`detach()` is idempotent and prevents late deallocation of the old view from
+detaching a newer view on the same session; reparenting the same view into a
+new `NSWindow` refreshes its visibility and rendering. Attaching a new view to
+an already-live idle session requests a snapshot immediately.
+
+`close()` ends the session: the child is sent `SIGHUP`, and `SIGKILL` two
+seconds later if it is still there. Releasing the last reference to a session
+does the same, so a host that drops a view and its session does not leave a
+shell running. After `close()` the session does not call `onEnd`. At app
+shutdown, `TerminalSession.whenNoChildrenRemain(_:)` calls a `@Sendable`
+handler off the main thread once every started child has been reaped, and
+`TerminalSession.waitForChildrenToExit()` awaits the same condition.
 
 ### SwiftUI and iOS
 
@@ -203,6 +215,24 @@ struct ContentView: View {
   }
 }
 ```
+
+On macOS, `TerminalView(session:rendering:)` uses `ClipboardAccess.general`.
+Pass `clipboard:` to supply a custom policy or `clipboard: nil` to disable Copy
+and OSC 52. `TerminalViewConfiguration` and `TerminalSessionConfiguration`
+conform to `Equatable` and `Sendable`, so SwiftUI only calls
+`view.apply(_:)` when the configuration value changes.
+
+| Modifier | Platform | Meaning |
+| --- | --- | --- |
+| `.onTerminalTitle(_:)` | macOS, iOS | Sets `view.onTitle` |
+| `.onOpenLink(_:)` | macOS, iOS | Sets `view.onOpenLink` |
+| `.onContextMenu(_:)` | macOS | Sets `view.onContextMenu` |
+| `.onActivated(_:)` | macOS | Sets `view.onActivated` |
+| `.onFocused(_:)` | macOS | Sets `view.onFocused` |
+| `.onHoverLink(_:)` | macOS | Sets `view.onHoverLink` |
+| `.showsLinkTargetPreview(_:)` | macOS | Sets `view.showsLinkTargetPreview` |
+| `.shouldHandleKeyEquivalent(_:)` | macOS | Sets `view.shouldHandleKeyEquivalent` |
+| `.findBar(_:)` | macOS | Attaches a `TerminalFindBar`, keeping the attachment across updates for the same bar instance |
 
 On iOS, `TerminalCanvasView` is a `UIView` implementing `UITextInput`. A tap
 brings up the keyboard or opens a link after owner validation. A long press
@@ -272,35 +302,49 @@ All callbacks run on the main thread.
 | --- | --- |
 | `view.onTitle` | The program set the window title |
 | `view.onActivated` | The view is becoming the window's first responder |
-| `view.onFocused` | The view has become first responder, one main-queue turn later |
+| `view.onFocused` | The view has become first responder, one main-queue turn later. `TerminalCanvasView` also updates focus state and DECSET 1004 focus reporting automatically when its `NSWindow` becomes or resigns key. |
 | `view.onOpenLink` | The user opened a link with Command-click. Return true when the host has dealt with it; otherwise the view opens it with the workspace. |
-| `view.onContextMenu` | The context menu, holding Copy and Paste, before it is shown; the host changes its items |
+| `view.onHoverLink` | The link target under the pointer changed while hovering with Command held, or became `nil` when hover cleared |
+| `view.showsLinkTargetPreview` | Whether the view shows its built-in preview while Command-hovering a link (`true` by default) |
+| `view.onContextMenu` | The context menu, holding Copy, Paste, a separator, Previous Command, and Next Command, before it is shown; the host changes its items |
+| `view.shouldHandleKeyEquivalent` | Decides whether `performKeyEquivalent(with:)` sends a key event to the terminal instead of letting menus handle it; defaults to `TerminalEditMenu.isTextOnlyKey(_:)` |
 | `session.onBell` | The program rang the bell. The terminal makes no sound of its own. |
+| `session.onNotification`, `session.setNotificationsAvailable(_:)` | Desktop notification requests from OSC 9, OSC 777 `notify`, and OSC 99, and whether the terminal advertises and emits them (off by default). `TerminalNotificationRequest` (`Equatable`, `Sendable`) carries `identifier`, `title`, `body`, `occasion` (`.always`, `.unfocused`, `.invisible`), `urgency` (`.low`, `.normal`, `.critical`), `focusesOnActivation`, `reportsActivation`, `closes`, and `activationReport` (`Data` to write back for `a=report`). |
 | `session.onDownload` | A completed OSC 1337 file is available as a `TerminalDownloadRequest`; the host chooses whether to offer Save or dismiss it. |
 | `session.onStatus` | A line of text about the session's life, for a log |
 | `session.onLaunchFailure` | The child could not be started. `SessionLaunchFailure` says why: `.invalidArguments`, `.spawn(errno:)`, or `.stage(_:errno:)` with the launcher's failing step, such as `.execute` for a missing program or `.workingDirectory` for a missing directory. |
-| `session.onEnd` | The child has exited and its last output is on screen. `SessionEnd` carries `exitedCleanly`, `exitCode` or `terminatingSignal`, and `seconds`, the run time in seconds. |
+| `session.onEnd` | The child has exited and its last output is on screen. `SessionEnd` carries `exitedCleanly`, `exitCode` or `terminatingSignal`, `seconds` (the run time in seconds), and `closesPane` (true for a login shell that exited cleanly or ran for at least a second). |
 | `session.processIdentifier` | The child's process ID, once it has started |
-| `session.workingDirectory` | The directory the child last reported with OSC 7 |
+| `session.workingDirectory`, `session.onWorkingDirectory` | The directory the child last reported with OSC 7 (as a local file `URL?`), and a callback invoked when it changes |
 | `session.rawInput(_:)` | Send bytes to the child as if typed |
 | `session.send(_:modifiers:)` | Press a `TerminalKey` (arrows, Home, End, Page Up and Down, Insert, Delete, Backspace, Tab, Enter, Escape, F1 to F12, or a character key) with Shift, Option, Control or Command, encoded for the program's current modes |
 | `session.send(text:)` | Type text, as the keyboard would |
 | `session.paste(_:)` | Send text as a paste, bracketed when the program asked for that; at most 1 MiB |
 | `session.scroll(_:)` | Move the view over the history by lines; positive is toward older output |
+| `session.navigateCommand(older:)`, `session.commandHistory(_:)` | Scroll to retained OSC 133 command boundaries (at most 512 records) and read them |
 | `view.visibleText` | The text on screen, one line per row |
 | `view.hasSelection`, `view.selectedText(_:)`, `view.clearSelection()` | Whether text is selected, the selected text as Copy would give it, and removing the selection |
 | `session.search(_:options:completion:)` | Search the screen and history. `TerminalSearchOptions(caseSensitive:wholeWord:regularExpression:)` defaults all options to false. A hit selects the newest match and reports its one-based position and retained count; bounds and regex semantics are documented in [search](search.md). |
 | `session.searchNavigate(older:completion:)`, `session.searchClear()` | Step to the next match; remove the search |
 | `view.gridSize` | The columns and rows the view holds |
+| `view.configuration`, `view.fontSize` | The view's current `TerminalViewConfiguration` (read-only) and live font size in points (updated by zoom actions without mutating `configuration.fontSize`) |
+| `view.takeSnapshotImage(_:)`, `view.takeSnapshotImage()`, `view.takeSnapshot(_:)`, `view.takeSnapshot()` | Render the current screen offscreen to a `CGImage?`, or to an `NSImage?` (macOS) / `UIImage?` (iOS), with either a `@MainActor` completion handler or `async`. Needs no Screen Recording permission and leaves `layer.framebufferOnly = true`. |
+| `view.detach()` | Explicitly release the view's rendering surface, observers, and session binding (idempotent) |
 | `session.clearDisplay()` | Clear the display, as the app's Clear Screen command does |
 | `session.close()` | End the session and its child |
+| `TerminalSession.whenNoChildrenRemain(_:)`, `TerminalSession.waitForChildrenToExit()` | Observe or await exit of every child started by any session |
 | `view.apply(_:)` | Change the configuration of a running view |
 
-`TerminalViewConfiguration` holds the font size in points, the font family,
-whether Option sends Escape, the inset between the view's edge and the text
-(`contentInset`, 8 points unless set), and a `TerminalSessionConfiguration`: the history limit in rows
-(at most 50,000), whether typing scrolls back to the newest output, and the
-colors.
+`TerminalViewConfiguration` conforms to `Equatable` and `Sendable`. Its
+initializer takes `fontSize: CGFloat = 14`, `fontFamily: String? = nil`,
+`ligatures: Bool = false`, `cursorStyle: UInt8? = nil` (`1`–`6` in DECSCUSR
+order, or `nil` to follow the program), `contentInset: CGFloat = 8`,
+`optionSendsEscape: Bool = false`, `leftOptionSendsEscape: Bool? = nil`,
+`rightOptionSendsEscape: Bool? = nil`, and
+`session: TerminalSessionConfiguration = TerminalSessionConfiguration()`.
+`TerminalSessionConfiguration` also conforms to `Equatable` and `Sendable` and
+holds the history limit in rows (at most 50,000), whether typing scrolls back to
+the newest output, `colors`, `identity`, and `graphemeClustering`.
 
 ### Received files
 
@@ -359,7 +403,11 @@ digits are never joined.
 
 `TerminalColorScheme` names the text color, the background, the sixteen ANSI
 colors, the cursor and the selection, each as `0xRRGGBB`. Unnamed ones keep
-Helge Terminal's values.
+Helge Terminal's values. Two presets are built in: `TerminalColorScheme.standard`
+(with `standardANSI`) and `TerminalColorScheme.light` (with `lightANSI`). The
+view sets its backing layer background (macOS) or view background (iOS) to
+`configuration.session.colors.background` on init and on `apply(_:)`, so no
+flashing frame appears before the first render.
 
 ```swift
 var configuration = TerminalViewConfiguration()
@@ -377,16 +425,29 @@ from the scheme's text, background and cursor.
 
 ## Menus
 
-Copy, Paste, Select All, Cancel Paste and Clear Screen are ordinary responder
-actions on the view (`copy(_:)`, `paste(_:)`, `selectAll(_:)`,
-`cancelPaste(_:)`, `clearScreen(_:)`), and so are Find, Find Next and Find
-Previous. `TerminalEditMenu.make()` returns an Edit menu wired to them:
+Copy, Paste, Select All, Cancel Paste, Clear Screen, Previous Command, Next
+Command, Find, Find Next, Find Previous, Increase Font, Decrease Font, and Reset
+Font are ordinary `@objc public` responder actions on the view (`copy(_:)`,
+`paste(_:)`, `selectAll(_:)`, `cancelPaste(_:)`, `clearScreen(_:)`,
+`previousCommand(_:)`, `nextCommand(_:)`, `find(_:)`, `findNext(_:)`,
+`findPrevious(_:)`, `increaseFont(_:)`, `decreaseFont(_:)`, `resetFont(_:)`).
+`resetFont(_:)` restores `configuration.fontSize`. `paste(_:)` reads from
+`clipboard?.pasteboard ?? .general` (or announces MIME types with a one-time
+read password when the program enabled mode 5522).
+
+`TerminalEditMenu.make()` returns an Edit menu wired to the editing and Find
+actions:
 
 ```swift
 let edit = NSMenuItem()
 edit.submenu = TerminalEditMenu.make()
 NSApp.mainMenu?.addItem(edit)
 ```
+
+`TerminalEditMenu.isTextOnlyKey(_:)` matches the menu's text-only shortcuts
+(⌘Z, ⇧⌘Z, ⌘X), which `TerminalCanvasView.performKeyEquivalent(with:)` sends to
+the terminal by default unless `view.shouldHandleKeyEquivalent` overrides that
+choice.
 
 The Find actions open a `TerminalFindBar`, which the host creates, places
 over the top edge of the terminal view and attaches. It stays hidden until
@@ -401,20 +462,58 @@ container.addSubview(findBar)          // above the terminal view, in a flipped 
 view.attach(findBar: findBar)
 ```
 
-Programs may write the clipboard with OSC 52 through the `ClipboardAccess`
-the view was given; a view created with `clipboard: nil` refuses those writes
-and copies nothing. `ClipboardAccess(writingTo:)` allows every write, as the
-app does. A host that wants a say gives a decision instead:
+`y: 0` places the bar at the top edge only inside a flipped superview (`isFlipped == true`).
+In a non-flipped superview, use `y: container.bounds.height - TerminalFindBar.height`
+and `autoresizingMask = [.width, .minYMargin]`.
+
+Hosts can inspect find state on the view (`isFindVisible`, `hasFindMatches`,
+`canFindNext`, `canFindPrevious`) or on the bar (`query`, `hasMatches`,
+`matchCount`, `currentMatchIndex`), and close the bar programmatically with
+`view.dismissFind()` or `findBar.dismiss()`.
+
+Programs access the clipboard with OSC 52 and OSC 5522 through the
+`ClipboardAccess` the view was given; a view created with `clipboard: nil`
+refuses writes and reads and copies nothing. `ClipboardAccess.general` is a
+shared `@MainActor` instance backed by `.general`; `pasteboard` is publicly
+readable.
+
+`ClipboardAccess(writingTo:)` allows every OSC 52 write without asking, as the
+app does, and asks the user before OSC 5522 reads. The default read decision,
+`ClipboardAccess.askToRead(types:window:answer:)`, presents an `NSAlert` sheet
+on the terminal's window asking "Let the program in this terminal read the
+clipboard?" with Deny, Allow Once, and Always Allow buttons.
+`ClipboardReadAnswer` is `.deny`, `.allowOnce`, or `.alwaysAllow` (`Sendable`),
+and `ReadDecision` is
+`@MainActor ([String], NSWindow?, @escaping (ClipboardReadAnswer) -> Void) -> Void`.
+Set `allowsReads` from saved preferences at launch and handle
+`onAlwaysAllowReads` to persist when the user chooses Always Allow.
+
+To customize write decisions, read decisions, or both:
 
 ```swift
-let clipboard = ClipboardAccess(writingTo: .general) { text, decide in
+// Custom OSC 52 write decision (keeps the default read prompt):
+let writeOnly = ClipboardAccess(writingTo: .general) { text, decide in
   decide(text.utf8.count < 10_000)     // at once, or later after asking the user
 }
+
+// Custom OSC 5522 read decision (allows every write):
+let readOnly = ClipboardAccess(writingTo: .general, decidingReads: { types, window, answer in
+  answer(.deny)
+})
+
+// Custom decisions for both writes and reads:
+let custom = ClipboardAccess(
+  writingTo: .general,
+  deciding: { text, decide in decide(text.utf8.count < 10_000) },
+  decidingReads: { types, window, answer in answer(.allowOnce) })
 ```
 
-It is asked about each write, on the main thread; Copy from the menu is the
-user's own act and is not asked about. [Clipboard protocol](osc52-clipboard.md)
-describes the rest of the policy.
+Write decisions run on the main thread for each write; Copy from the menu is
+the user's own act and is not asked about. Read decisions run on the main thread
+for data reads unless `allowsReads` is true or the request carries a valid
+one-time password from the session's latest mode 5522 paste event. Listing MIME
+types needs no prompt. [Clipboard protocol](osc52-clipboard.md) describes the
+rest of the policy.
 
 ## Accessibility identifiers
 
@@ -428,11 +527,17 @@ and `.close` beneath it. A host may replace them with
 ## Resources
 
 `TerminalUI` carries its fonts (7.4 MB: the five bundled families and
-Symbols Nerd Font Mono) and the Metal shader
-source as package resources, so an embedding app adds nothing to its bundle
-for them. The shader source is compiled when `TerminalRendering` is created; its initializer throws
-`TerminalRendering.RendererError` (`.noDevice`, `.noShaders`, `.noMemory`).
-The fonts keep their own licenses; see the
+Symbols Nerd Font Mono) and the Metal shader source as package resources.
+`TerminalHost` carries `ShellIntegration` as a package resource. SwiftPM copies
+both automatically into SwiftPM builds and Xcode app builds. Script-bundled
+`.app` builds assembled outside Xcode must copy `Terminal_TerminalUI.bundle`
+and `Terminal_TerminalHost.bundle` into `Contents/Resources/`, or set
+`TerminalResources.bundle` (before creating the first font, view or renderer)
+and `LaunchSpec.shellIntegrationDirectory` explicitly.
+
+The shader source is compiled when `TerminalRendering` is created; its
+initializer throws `TerminalRendering.RendererError` (`.noDevice`, `.noShaders`,
+`.noMemory`). The fonts keep their own licenses; see the
 [font directory](../Sources/TerminalUI/Resources/Fonts/README.md).
 
 ## Compatibility policy
