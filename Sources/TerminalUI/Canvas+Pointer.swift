@@ -5,6 +5,7 @@ import TerminalEngine
 import TerminalHost
 
 extension TerminalCanvasView {
+  /// Rebuilds the view's tracking area for pointer motion, hover links, and cursor updates.
   public override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
@@ -15,15 +16,18 @@ extension TerminalCanvasView {
     addTrackingArea(area)
     tracking = area
   }
+  /// Updates Command-hover link previews and reports mouse motion when mode 1003 is active.
   public override func mouseMoved(with event: NSEvent) {
     updateLinkHover(locationInWindow: event.locationInWindow, modifiers: event.modifierFlags)
     if !event.modifierFlags.contains(.command), snapshot?.modes.mouse == 1003 {
       _ = reportMouse(event, button: 35, release: false)
     }
   }
+  /// Updates Command-hover link state when the pointer enters the view.
   public override func mouseEntered(with event: NSEvent) {
     updateLinkHover(locationInWindow: event.locationInWindow, modifiers: event.modifierFlags)
   }
+  /// Clears active link hover and preview when the pointer exits the view.
   public override func mouseExited(with event: NSEvent) {
     if hoveredLink != nil {
       setHoveredLink(nil)
@@ -39,12 +43,14 @@ extension TerminalCanvasView {
     guard let hit = root.hitTest(point) else { return false }
     return hit === self || hit.isDescendant(of: self)
   }
+  /// Applies the active OSC 22 cursor or pointing-hand cursor over hovered links.
   public override func cursorUpdate(with event: NSEvent) {
     guard ownsPointer(locationInWindow: event.locationInWindow) else { return }
     // Cursor invalidation must not turn into a synthetic pointer/key transition.
     // Mouse, modifier and snapshot events maintain the current hover target.
     (hoveredLink == nil ? textPointer : NSCursor.pointingHand).set()
   }
+  /// Registers the default terminal text cursor over the view bounds.
   public override func resetCursorRects() { addCursorRect(bounds, cursor: textPointer) }
 
   /// The pointer over the text: the shape the program set with OSC 22, or
@@ -196,6 +202,7 @@ extension TerminalCanvasView {
     let boundary = max(0, min(value.cols, geometry.column(at: point.x * scale)))
     return value.selectionHit(row: row, boundary: boundary)
   }
+  /// Handles left-click focus, Command-click link activation, mouse reporting, and selection start.
   public override func mouseDown(with event: NSEvent) {
     compositionMousePress = false
     localLinkPress = false
@@ -229,6 +236,7 @@ extension TerminalCanvasView {
       ? .rectangular : event.clickCount >= 3 ? .line : event.clickCount == 2 ? .word : .character
     dragging = requestSelection(.begin(hit, granularity: granularity))
   }
+  /// Extends active text selection or reports mouse drag events to the terminal program.
   public override func mouseDragged(with event: NSEvent) {
     if compositionMousePress { _ = inputContext?.handleEvent(event); return }
     if localLinkPress || activatingPress { return }
@@ -236,6 +244,7 @@ extension TerminalCanvasView {
       if let hit = selectionHit(event) { requestSelection(.extend(hit)) }
     } else { _ = reportMouse(event, button: 32, release: false) }
   }
+  /// Commits an active selection drag or reports left-button release to the terminal program.
   public override func mouseUp(with event: NSEvent) {
     if compositionMousePress {
       compositionMousePress = false
@@ -260,7 +269,9 @@ extension TerminalCanvasView {
     onContextMenu?(menu)
     return menu
   }
+  /// Scrolls the viewport to the previous retained OSC 133 command boundary.
   @objc public func previousCommand(_ sender: Any?) { session.navigateCommand(older: true) }
+  /// Scrolls the viewport to the next retained OSC 133 command boundary or live output.
   @objc public func nextCommand(_ sender: Any?) { session.navigateCommand(older: false) }
   /// Hands a validated link to the host, or opens it. Returns whether the
   /// view opened it itself.
@@ -269,23 +280,29 @@ extension TerminalCanvasView {
     NSWorkspace.shared.open(target)
     return true
   }
+  /// Reports right-click to mouse-tracking programs or displays the terminal context menu.
   public override func rightMouseDown(with event: NSEvent) {
     if !reportMouse(event, button: 2, release: false) {
       NSMenu.popUpContextMenu(contextMenu(), with: event, for: self)
     }
   }
+  /// Reports right mouse button release when terminal mouse reporting is enabled.
   public override func rightMouseUp(with event: NSEvent) {
     _ = reportMouse(event, button: 2, release: true)
   }
+  /// Reports right mouse drag motion when terminal mouse reporting is enabled.
   public override func rightMouseDragged(with event: NSEvent) {
     _ = reportMouse(event, button: 34, release: false)
   }
+  /// Reports middle mouse button press when terminal mouse reporting is enabled.
   public override func otherMouseDown(with event: NSEvent) {
     if event.buttonNumber == 2 { _ = reportMouse(event, button: 1, release: false) }
   }
+  /// Reports middle mouse button release when terminal mouse reporting is enabled.
   public override func otherMouseUp(with event: NSEvent) {
     if event.buttonNumber == 2 { _ = reportMouse(event, button: 1, release: true) }
   }
+  /// Reports middle mouse drag motion when terminal mouse reporting is enabled.
   public override func otherMouseDragged(with event: NSEvent) {
     if event.buttonNumber == 2 { _ = reportMouse(event, button: 33, release: false) }
   }
@@ -310,6 +327,7 @@ extension TerminalCanvasView {
       column: x, row: y, pixelX: pixels.x, pixelY: pixels.y, encoding: encoding, x10: value.modes.mouse == 9))
     return true
   }
+  /// Scrolls terminal history smoothly or forwards wheel ticks when mouse reporting is active.
   public override func scrollWheel(with event: NSEvent) {
     guard let value = snapshot else { return }
     if event.hasPreciseScrollingDeltas, !value.alternate, value.rows.count < 4096,

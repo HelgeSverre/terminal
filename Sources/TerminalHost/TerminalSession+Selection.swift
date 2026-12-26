@@ -5,6 +5,7 @@ extension TerminalSession {
   typealias SelectionCompletion = @MainActor (Result<String?, TerminalSelectionFailure>) -> Void
   package typealias LinkCompletion = @MainActor (Result<URL, TerminalSelectionFailure>) -> Void
 
+  // Unchecked Sendable: mutable `result` and `delivering` are guarded by `lock`.
   final class SelectionDelivery: @unchecked Sendable {
     let completion: SelectionCompletion
     let cost: Int
@@ -31,6 +32,7 @@ extension TerminalSession {
     }
   }
 
+  // Unchecked Sendable: mutable `result` and `delivering` are guarded by `lock`.
   final class LinkDelivery: @unchecked Sendable {
     let completion: LinkCompletion
     let cost: Int

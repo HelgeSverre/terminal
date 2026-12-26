@@ -448,6 +448,7 @@ extension TerminalText {
   // derived once (about 2 ms) from the pinned tables into a permanent raw
   // buffer so hot-path lookups avoid Swift Array bounds checks.
   private static let tabulatedScalars = 0x4_0000
+  // Read-only buffer allocated and populated once at first access; never mutated thereafter.
   nonisolated(unsafe) private static let scalarClassesBase: UnsafePointer<UInt8> = {
     let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: tabulatedScalars)
     for raw in 0..<UInt32(tabulatedScalars) {

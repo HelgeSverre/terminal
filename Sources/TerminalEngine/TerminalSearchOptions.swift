@@ -2,6 +2,7 @@ import Foundation
 
 /// Search of terminal scalars, without locale-dependent normalization.
 public struct TerminalSearchOptions: Equatable, Sendable {
+  /// Whether matching distinguishes uppercase and lowercase Unicode scalars.
   public var caseSensitive: Bool
   /// A word consists of Unicode letters, numbers, marks and underscore.
   public var wholeWord: Bool
@@ -9,6 +10,7 @@ public struct TerminalSearchOptions: Equatable, Sendable {
   /// `docs/search.md`. Unsupported syntax is rejected, never treated literally.
   public var regularExpression: Bool
 
+  /// Creates search options; all flags default to `false`.
   public init(caseSensitive: Bool = false, wholeWord: Bool = false, regularExpression: Bool = false) {
     self.caseSensitive = caseSensitive
     self.wholeWord = wholeWord

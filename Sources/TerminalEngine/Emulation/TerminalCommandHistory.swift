@@ -3,20 +3,29 @@ import Foundation
 /// Shell-reported command boundaries. Output is untrusted: these describe
 /// protocol markers, not verified process execution or commands to rerun.
 public struct TerminalCommandRecord: Equatable, Sendable {
+  /// Stable identity of the row where the prompt began (`OSC 133 ; A`).
   public var promptRowID: UInt64
+  /// Stable identity of the row where command execution started (`OSC 133 ; C`), if known.
   public var commandRowID: UInt64?
+  /// Stable identity of the row where the command finished (`OSC 133 ; D`), if completed.
   public var endRowID: UInt64?
+  /// Exit status reported by `OSC 133 ; D ; status` in `0...255`, if supplied.
   public var exitStatus: Int?
   /// The OSC 7 URI reported when the prompt began.
   public let directory: String?
+  /// Whether `OSC 133 ; D` has been received for this command.
   public var completed: Bool
 }
 
 /// A shell-reported command lifecycle marker from OSC 133.
 public enum TerminalCommandEvent: Equatable, Sendable {
+  /// The shell started drawing a new prompt (`OSC 133 ; A`).
   case promptStarted(rowID: UInt64, directory: String?)
+  /// The shell finished drawing the prompt and is ready for user input (`OSC 133 ; B`).
   case promptInputReady(rowID: UInt64)
+  /// Command output began (`OSC 133 ; C`).
   case commandStarted(TerminalCommandRecord)
+  /// Command execution finished (`OSC 133 ; D`).
   case commandFinished(TerminalCommandRecord)
 }
 

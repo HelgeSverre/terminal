@@ -28,6 +28,8 @@ struct GlyphLease {
   fileprivate let allocationGeneration: UInt64?
 }
 
+// Unchecked Sendable: all mutable atlas/page/reservation/upload state is
+// confined exclusively to `owner` (`TerminalRendering.executor`).
 final class GlyphResidency: @unchecked Sendable {
   struct LegacyTexture {
     let id: UUID
@@ -35,7 +37,7 @@ final class GlyphResidency: @unchecked Sendable {
     let texture: MTLTexture
     let capacity: Int
   }
-  struct Diagnostics {
+  struct Diagnostics: Sendable {
     let residentBytes: Int
     let retiredBytes: Int
     let reservations: Int

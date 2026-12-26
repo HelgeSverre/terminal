@@ -10,8 +10,9 @@ public final class HeadlessTerminal {
   public struct Screen: Sendable {
     /// One string per row, top to bottom, without trailing spaces.
     public let rows: [String]
-    /// The cursor's row and column, counted from zero.
+    /// The cursor's zero-based row within the viewport.
     public let cursorRow: Int
+    /// The cursor's zero-based column within the viewport.
     public let cursorColumn: Int
     /// The title the program set, or an empty string.
     public let title: String
@@ -29,9 +30,9 @@ public final class HeadlessTerminal {
     public let images: [Image]
     /// Rows that have scrolled off the top and are kept.
     public let historyRows: Int
-    /// Visible search decorations. `activeSearchHighlights` is the current
-    /// navigation stop; `searchHighlights` contains every visible match.
+    /// Every visible search match highlight in the current viewport.
     public let searchHighlights: [SearchSegment]
+    /// Visible highlights belonging to the currently active search match.
     public let activeSearchHighlights: [SearchSegment]
     /// The engine-owned selection, including the revision used by copy.
     public let selection: Selection
@@ -48,13 +49,17 @@ public final class HeadlessTerminal {
   /// A picture placed on the grid. `row` may be negative when its top has
   /// scrolled off. Its pixels come from `pixels(of:)`.
   public struct Image: Equatable, Sendable {
+    /// Zero-based viewport row where the image starts (negative if partially scrolled off).
     public let row: Int
+    /// Zero-based viewport column where the image starts.
     public let column: Int
-    /// The cells it covers.
+    /// Number of grid columns covered by the image.
     public let columns: Int
+    /// Number of grid rows covered by the image.
     public let rows: Int
-    /// The size of the picture itself, in pixels.
+    /// Intrinsic image width in pixels.
     public let pixelWidth: Int
+    /// Intrinsic image height in pixels.
     public let pixelHeight: Int
     fileprivate let id: UInt32
     fileprivate let generation: UInt64
@@ -65,15 +70,21 @@ public final class HeadlessTerminal {
     /// The character, which may be several code points; empty for a blank
     /// cell and for the second cell of a wide character.
     public let text: String
+    /// Whether this cell is the trailing half of a wide character.
     public let isContinuation: Bool
-    /// The colors the cell is drawn in, as 0xRRGGBB, after the palette,
-    /// reverse video and faint are applied.
+    /// Resolved foreground color (`0xRRGGBB`) with palette, reverse video, and faint applied.
     public let foreground: UInt32
+    /// Resolved background color (`0xRRGGBB`) with palette and reverse video applied.
     public let background: UInt32
+    /// Whether the cell is rendered bold.
     public let bold: Bool
+    /// Whether the cell is rendered italic.
     public let italic: Bool
+    /// Whether the cell has any underline decoration.
     public let underlined: Bool
+    /// Whether the cell has strikethrough decoration.
     public let struckThrough: Bool
+    /// Whether the cell's text is concealed (SGR 8).
     public let concealed: Bool
     /// The target of an OSC 8 hyperlink.
     public let link: String?
@@ -85,7 +96,9 @@ public final class HeadlessTerminal {
   var selectionPending = false
   var searchToken: TerminalSearchToken?
   var searchResult: SearchResult = .cancelled
+  /// Current grid width in columns.
   public private(set) var columns: Int
+  /// Current grid height in rows.
   public private(set) var rows: Int
 
   /// Fails for a grid outside 1 to 4,096 columns and rows, or of more than
@@ -117,6 +130,7 @@ public final class HeadlessTerminal {
       }
     }
   }
+  /// Interprets UTF-8 text as terminal output bytes.
   public func feed(_ text: String) { feed(Data(text.utf8)) }
 
   /// Takes completed OSC 1337 file downloads as data, in wire order. This
@@ -138,8 +152,6 @@ public final class HeadlessTerminal {
   /// oldest are dropped.
   public func takeOSCEvents() -> [TerminalOSCEvent] { core.takeOSCEvents() }
 
-  /// Changes the grid and reflows the text. Returns false for a size the
-  /// terminal does not accept; the old size then stands.
   /// Sets the colors the terminal starts from and reports to programs
   /// that ask (OSC 4, 10 and 11).
   public func setColors(_ colors: TerminalColorScheme) {
@@ -153,6 +165,8 @@ public final class HeadlessTerminal {
   /// character, so a program can read the screen back; conformance suites
   /// such as esctest read it this way.
   public func setRectangleChecksums(_ enabled: Bool) { core.answersRectangleChecksums = enabled }
+  /// Changes the grid dimensions and reflows the document. Returns `false` if
+  /// the requested dimensions are rejected, leaving the previous size intact.
   @discardableResult public func resize(columns: Int, rows: Int) -> Bool {
     cancelPendingSelection()
     guard columns > 0, rows > 0, columns <= 4096, rows <= 4096,

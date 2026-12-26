@@ -264,7 +264,7 @@ package struct ImagePlacementSnapshot: Decodable, Equatable {
   package var stretch: Bool? = nil
   package var key: ImageKey { ImageKey(id: image, generation: generation) }
 }
-package final class ImagePixels: @unchecked Sendable {
+package final class ImagePixels: Sendable {
   package let data: Data
   package init(_ data: Data) { self.data = data }
 }

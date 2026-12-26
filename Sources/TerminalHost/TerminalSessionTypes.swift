@@ -16,7 +16,8 @@ package enum LiveChildren {
 }
 
 /// How a session's child ended, for deciding what becomes of its pane.
-public struct SessionEnd {
+public struct SessionEnd: Sendable {
+  /// Whether the child exited with status zero or the transport ended without error.
   public let exitedCleanly: Bool
   /// From the start of the session, not of the child: a shell started ahead
   /// of the app is adopted later.
@@ -50,7 +51,16 @@ public struct SessionEnd {
 public enum SessionLaunchFailure: Error, Equatable, Sendable {
   /// What the launcher was doing when it failed.
   public enum Stage: Int32, Sendable {
-    case statusDescriptor = 1, controllingTerminal, workingDirectory, signals, execute
+    /// Setting up the status pipe descriptor between host and launcher.
+    case statusDescriptor = 1
+    /// Attaching the new PTY as the child's controlling terminal.
+    case controllingTerminal
+    /// Changing into the requested working directory (`cwd`).
+    case workingDirectory
+    /// Resetting inherited signal handlers for the child process.
+    case signals
+    /// Executing the target program (`execve`).
+    case execute
   }
   /// The emulator could not be created.
   case engineUnavailable
@@ -65,9 +75,13 @@ public enum SessionLaunchFailure: Error, Equatable, Sendable {
   case handshake
 }
 
-public struct LaunchSpec: Equatable {
+/// Describes the child process to launch on a new PTY for a `TerminalSession`.
+public struct LaunchSpec: Equatable, Sendable {
+  /// Absolute path to the executable to run.
   public let executable: String
+  /// Argument vector (`argv`), including the program name as its first element.
   public let arguments: [String]
+  /// Initial working directory for the child process.
   public let cwd: String
   /// The path of the `TerminalLauncher` helper, or nil to start the program
   /// with no helper.
@@ -82,6 +96,7 @@ public struct LaunchSpec: Equatable {
   /// describe another terminal removed. `TERM_PROGRAM` is `HelgeTerminal`
   /// unless named here.
   public var environment: [String: String] = [:]
+  /// Creates a launch specification for a child process on a PTY.
   public init(executable: String, arguments: [String], cwd: String, launcher: String? = nil,
               environment: [String: String] = [:], shellIntegrationDirectory: String? = nil) {
     self.executable = executable

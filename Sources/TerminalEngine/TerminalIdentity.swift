@@ -1,7 +1,9 @@
 /// The implementation name and optional host-supplied version reported by
 /// XTVERSION. Libraries never infer a version from the embedding app's bundle.
 public struct TerminalIdentity: Equatable, Sendable {
+  /// Printable ASCII name reported in XTVERSION replies.
   public let name: String
+  /// Optional printable ASCII version token appended after `name`.
   public let version: String?
 
   /// Names and versions are bounded printable ASCII tokens, so a host cannot

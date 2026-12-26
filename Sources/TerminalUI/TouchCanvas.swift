@@ -9,16 +9,22 @@ import UIKit
 /// iOS starts no processes, so its session runs over a `TerminalTransport`
 /// (an SSH channel, say). Tap the view to bring up the keyboard.
 public final class TerminalCanvasView: UIView, UITextInput {
+  /// The terminal session displayed and controlled by this view.
   public let session: TerminalSession
   let rendering: TerminalRendering?
+  // Owned by `MainActor` during view lifetime; nonisolated(unsafe) solely for `deinit` detach.
   nonisolated(unsafe) private var surface: TerminalRendering.SurfaceLease?
+  /// The view's active configuration; update via `apply(_:)`.
   public private(set) var configuration: TerminalViewConfiguration
   private var detached = false
   var snapshot: TerminalSnapshot?
   var cellWidth = 1, cellHeight = 1
   let composition = TouchComposition()
+  /// Input delegate notified by UIKit when local composition text or selection changes.
   public weak var inputDelegate: UITextInputDelegate?
+  /// Style attributes applied by UIKit to active marked preedit text.
   public var markedTextStyle: [NSAttributedString.Key: Any]?
+  /// Tokenizer operating over the local IME composition buffer.
   public lazy var tokenizer: UITextInputTokenizer = UITextInputStringTokenizer(textInput: self)
   var heldKeys: [UIKeyboardHIDUsage: TerminalKeyEvent] = [:]
   var interpretingKey: UIKey?
@@ -26,6 +32,7 @@ public final class TerminalCanvasView: UIView, UITextInput {
   var findController: TouchFindController?
   var clipboardRevision: UInt64 = 0
   private var scrollRemainder: CGFloat = 0
+  // Owned by `MainActor` during view lifetime; nonisolated(unsafe) solely for `deinit` cancellation.
   nonisolated(unsafe) private let blinkWake = BlinkWake()
   private var accessibilityDirty = true
   private var cachedAccessibilityElements: [UIAccessibilityElement]?
@@ -34,6 +41,7 @@ public final class TerminalCanvasView: UIView, UITextInput {
   /// Return true when the host opened the validated link.
   public var onOpenLink: ((URL) -> Bool)?
 
+  /// Backs the view with a `CAMetalLayer` for Metal rendering.
   public override class var layerClass: AnyClass { CAMetalLayer.self }
 
   /// Without `rendering` the view draws nothing.
@@ -74,6 +82,7 @@ public final class TerminalCanvasView: UIView, UITextInput {
     NotificationCenter.default.addObserver(self, selector: #selector(suspendInput), name: UIApplication.willResignActiveNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(resumeDrawing), name: UIApplication.didBecomeActiveNotification, object: nil)
   }
+  /// Interface Builder initialization is not supported.
   public required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
   /// Releases the view's rendering surface, observers, blink timer, and
   /// session binding so a replacement view can attach safely. Idempotent.
@@ -154,10 +163,12 @@ public final class TerminalCanvasView: UIView, UITextInput {
       return line
     }.joined(separator: "\n")
   }
+  /// Recomputes grid geometry and drawable dimensions after layout changes.
   public override func layoutSubviews() {
     super.layoutSubviews()
     updateGeometry()
   }
+  /// Refreshes grid metrics and rendering when the view joins or leaves a window.
   public override func didMoveToWindow() {
     super.didMoveToWindow()
     guard !detached else { return }
@@ -220,12 +231,15 @@ public final class TerminalCanvasView: UIView, UITextInput {
 
   // MARK: Keyboard
 
+  /// Returns `true` so tapping the terminal brings up the software or hardware keyboard.
   public override var canBecomeFirstResponder: Bool { true }
+  /// Redraws the focused cursor when the view becomes first responder.
   public override func becomeFirstResponder() -> Bool {
     let accepted = super.becomeFirstResponder()
     redraw()
     return accepted
   }
+  /// Cancels active IME composition and releases tracked hardware keys on focus loss.
   public override func resignFirstResponder() -> Bool {
     let accepted = super.resignFirstResponder()
     if accepted {
@@ -241,7 +255,9 @@ public final class TerminalCanvasView: UIView, UITextInput {
     scheduleBlink(nil)
   }
   @objc private func resumeDrawing() { redraw() }
+  /// Always reports text presence so Backspace reaches the terminal even on an empty composition buffer.
   public var hasText: Bool { true }
+  /// Sends committed text or a hardware-key-backed character to the terminal session.
   public func insertText(_ text: String) {
     let wasComposing = !composition.text.isEmpty
     cancelComposition()
@@ -250,15 +266,22 @@ public final class TerminalCanvasView: UIView, UITextInput {
       if session.input(event) { heldKeys[key.keyCode] = event }
     } else if text == "\n" { session.send(.enter) } else { session.send(text: text) }
   }
+  /// Deletes backward within active IME composition or sends Backspace to the terminal.
   public func deleteBackward() {
     if !composition.text.isEmpty { changeComposition { composition.deleteBackward() } }
     else { session.send(.backspace) }
   }
+  /// Disables autocorrection for terminal input.
   public var autocorrectionType: UITextAutocorrectionType { get { .no } set {} }
+  /// Disables autocapitalization for terminal input.
   public var autocapitalizationType: UITextAutocapitalizationType { get { .none } set {} }
+  /// Disables smart quotes for terminal input.
   public var smartQuotesType: UITextSmartQuotesType { get { .no } set {} }
+  /// Disables smart dashes for terminal input.
   public var smartDashesType: UITextSmartDashesType { get { .no } set {} }
+  /// Disables spell checking for terminal input.
   public var spellCheckingType: UITextSpellCheckingType { get { .no } set {} }
+  /// Uses the default system keyboard layout.
   public var keyboardType: UIKeyboardType { get { .default } set {} }
 
   /// A hardware keyboard's keys that type no text, and Control or Option
@@ -277,6 +300,7 @@ public final class TerminalCanvasView: UIView, UITextInput {
       }
     }
   }
+  /// Reports hardware key releases for tracked keys.
   public override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
     for press in presses {
       if let key = press.key, let held = heldKeys.removeValue(forKey: key.keyCode) {
@@ -287,8 +311,10 @@ public final class TerminalCanvasView: UIView, UITextInput {
       } else { super.pressesEnded([press], with: event) }
     }
   }
+  /// Releases tracked hardware keys when press handling is cancelled by the system.
   public override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) { pressesEnded(presses, with: event) }
 
+  /// VoiceOver elements projecting non-empty viewport rows and actionable links.
   public override var accessibilityElements: [Any]? {
     get {
       if accessibilityDirty || cachedAccessibilityElements == nil {

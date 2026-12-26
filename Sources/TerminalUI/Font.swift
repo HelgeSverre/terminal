@@ -23,6 +23,8 @@ package enum TerminalFont {
   }
 
   private static let lock = NSLock()
+  // Guarded exclusively by `lock`; holds lazy font descriptors, featured-family
+  // registration state, and symbol coverage caches.
   nonisolated(unsafe) private static var cache = FontCache()
 
   private static func currentRoot() -> URL? {

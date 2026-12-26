@@ -1,12 +1,30 @@
 import Foundation
+import os
 import TerminalInterop
 
 #if SNAPSHOT_ABI_DIAGNOSTICS
 // Test-build counters distinguish the direct value path from both C oracles.
 // No counter or per-cell instrumentation is compiled into the application.
 enum SnapshotABIDiagnostics {
-  nonisolated(unsafe) static var borrowedStringAllocations = 0
-  nonisolated(unsafe) static var jsonPublications = 0
+  private struct Counters: Sendable {
+    var borrowedStringAllocations = 0
+    var jsonPublications = 0
+  }
+  private static let state = OSAllocatedUnfairLock(initialState: Counters())
+  static var borrowedStringAllocations: Int {
+    get { state.withLock { $0.borrowedStringAllocations } }
+    set { state.withLock { $0.borrowedStringAllocations = newValue } }
+  }
+  static var jsonPublications: Int {
+    get { state.withLock { $0.jsonPublications } }
+    set { state.withLock { $0.jsonPublications = newValue } }
+  }
+  static func recordBorrowedStringAllocation() {
+    state.withLock { $0.borrowedStringAllocations += 1 }
+  }
+  static func recordJSONPublication() {
+    state.withLock { $0.jsonPublications += 1 }
+  }
 }
 #endif
 
@@ -19,7 +37,7 @@ private final class BorrowedSnapshotCells {
   deinit { text.forEach { $0.deallocate() }; links.forEach { $0.deallocate() } }
   func copy(_ string: String, into target: inout [UnsafeMutablePointer<UInt8>]) -> UnsafePointer<UInt8>? {
     #if SNAPSHOT_ABI_DIAGNOSTICS
-    SnapshotABIDiagnostics.borrowedStringAllocations += 1
+    SnapshotABIDiagnostics.recordBorrowedStringAllocation()
     #endif
     let bytes = Array(string.utf8)
     // A non-nil zero-length link means OSC 8 explicitly supplied an empty
@@ -354,7 +372,7 @@ extension TerminalEmulator {
     metadataObject["link_ids"] = snapshotLinkIDs(selected.rows)
     metadataObject["row_identities"] = selected.rows.map { ["id": $0.id, "revision": $0.revision] }
     #if SNAPSHOT_ABI_DIAGNOSTICS
-    SnapshotABIDiagnostics.jsonPublications += 1
+    SnapshotABIDiagnostics.recordJSONPublication()
     #endif
     guard let metadata = try? JSONSerialization.data(withJSONObject: metadataObject) else { return false }
     let borrowed = BorrowedSnapshotCells()
@@ -393,7 +411,7 @@ extension TerminalEmulator {
   }
   func snapshotJSON(scroll: Int?) -> Data {
     #if SNAPSHOT_ABI_DIAGNOSTICS
-    SnapshotABIDiagnostics.jsonPublications += 1
+    SnapshotABIDiagnostics.recordJSONPublication()
     #endif
     let source: [TerminalRow]; let offset: Int
     let selected = selectSnapshot(scroll: scroll)

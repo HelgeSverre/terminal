@@ -30,6 +30,7 @@ package enum TerminalResizeProgress {
 
 // Reservations include packed slot/dictionary capacities, retained input,
 // conservative payload ownership and builder containers. They are not RSS.
+// Unchecked Sendable: mutable `reserved` is guarded exclusively by `lock`.
 final class ReflowReservationLedger: @unchecked Sendable {
   static let shared = ReflowReservationLedger()
   static let operationLimit: UInt64 = 96 * 1024 * 1024
@@ -82,6 +83,7 @@ final class DocumentReflowTransaction {
   private static let retirement = DispatchQueue(label: "terminal.reflow.retirement", qos: .utility)
   private var state: State?
   private var earlyStatus: Step?
+  // Unchecked Sendable: mutable `finished` is guarded exclusively by `lock`.
   private final class RetirementFence: @unchecked Sendable {
     private let lock = NSLock()
     private var finished = false
@@ -89,6 +91,8 @@ final class DocumentReflowTransaction {
     func finish() { lock.lock(); finished = true; lock.unlock() }
   }
   private var retirementFence: RetirementFence?
+  // Unchecked Sendable: mutable `rows`, `history`, and `lease` are moved
+  // exclusively to `DocumentReflowTransaction.retirement` for off-owner release.
   private final class RetiredHistory: @unchecked Sendable {
     var rows: [TerminalRow] = []
     var history: TerminalHistory?
@@ -277,6 +281,8 @@ final class DocumentReflowTransaction {
     }
   }
 
+  // Unchecked Sendable: mutable reflow transaction state is confined to the
+  // owning `TerminalEmulator` thread until ownership moves to `retirement` for release.
   private final class State: @unchecked Sendable {
     var source: TerminalDocument
     let geometry: TerminalResizeGeometry

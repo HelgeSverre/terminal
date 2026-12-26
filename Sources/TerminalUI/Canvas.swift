@@ -4,11 +4,15 @@ import QuartzCore
 import TerminalEngine
 import TerminalHost
 
+/// The AppKit terminal view backed by Metal rendering, keyboard/IME input,
+/// pointer selection, find bar integration, and VoiceOver accessibility.
 public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient {
   package let automationID: String
+  /// The terminal session displayed and controlled by this view.
   public let session: TerminalSession
   let rendering: TerminalRendering?
   let clipboard: ClipboardAccess?
+  /// The view's active configuration; update via `apply(_:)`.
   public private(set) var configuration: TerminalViewConfiguration
   /// What the program is told about this view's fonts (OSC 7771, APC 25a1).
   private var glyphCoverage: GlyphCoverage?
@@ -32,6 +36,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   var accessibleHistory: AccessibleHistory?
   var hoveredLink: VisibleLinkProjection.Occurrence?
   var linkTargetPreview: LinkTargetPreview?
+  // Owned by `MainActor` during view lifetime; nonisolated(unsafe) solely for `deinit` cleanup.
   nonisolated(unsafe) private var linkModifierMonitor: Any?
   var localLinkPress = false
   var selectionNotice: NSTextField?
@@ -74,10 +79,12 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   var cellHeight = 19
   var scrollAccumulator = ScrollAccumulator()
   var viewportPresentation = ViewportPresentation()
+  // Owned by `MainActor` during view lifetime; nonisolated(unsafe) solely for `deinit` cancellation.
   nonisolated(unsafe) private let blinkWake = BlinkWake()
   /// When the cursor last moved; its blink phase restarts there.
   var cursorBlinkEpoch: TimeInterval = 0
   private var blinkingText: (revision: UInt64, value: Bool)?
+  // Owned by `MainActor` during view lifetime; nonisolated(unsafe) solely for `deinit` cleanup.
   nonisolated(unsafe) private var visibilityObservers: [NSObjectProtocol] = []
   var presentationOffsetPixels: CGFloat {
     guard snapshot?.presentationOverscan != nil else { return 0 }
@@ -106,7 +113,9 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   private var findGeneration = 0
   private var findPending = false
   package var onStatus: ((String) -> Void)?
+  /// Called whenever the program updates the terminal title (OSC 0 / OSC 2).
   public var onTitle: ((String) -> Void)?
+  /// Called synchronously when this view is becoming the window's first responder.
   public var onActivated: (() -> Void)?
   /// Called when the user opens a link (Command-click). Return true when
   /// the host has dealt with it; otherwise, and when unset, the view opens
@@ -135,6 +144,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   private var detached = false
   package var onObservedSnapshot: ((TerminalSnapshot) -> Void)?
   package func refresh() { redraw() }
+  /// Computes the view size in points required to fit `columns` by `rows` cells plus insets.
   public func contentSize(columns: Int, rows: Int) -> NSSize {
     updateMetrics()
     return NSSize(
@@ -161,6 +171,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     ]
   }
 
+  /// Returns `true` so the terminal accepts keyboard focus.
   public override var acceptsFirstResponder: Bool { true }
   /// Accept the click that activates an unfocused window so it focuses the
   /// pane under the pointer instead of restoring the previously focused pane.
@@ -169,10 +180,15 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     if let event, event.type == .leftMouseDown { activatingClick = event.eventNumber }
     return true
   }
+  /// Uses layer-backed Metal rendering rather than `draw(_:)`.
   public override var wantsUpdateLayer: Bool { true }
+  /// Marks the terminal surface opaque for compositor efficiency.
   public override var isOpaque: Bool { true }
+  /// Requests a Metal redraw whenever AppKit updates the backing layer.
   public override func updateLayer() { redraw() }
+  /// Uses a top-left coordinate origin matching terminal row order.
   public override var isFlipped: Bool { true }
+  /// Supplies a `CAMetalLayer` backing layer for Metal rendering.
   public override func makeBackingLayer() -> CALayer { CAMetalLayer() }
   /// Without `rendering` the view draws nothing; without `clipboard` it
   /// refuses clipboard writes and copies nothing.
@@ -249,6 +265,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
       clipboard?.cancel(sessionID: sessionID)
     }
   }
+  /// Interface Builder initialization is not supported.
   public required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
 
   /// Lets the program ask which code points this view's fonts draw.
@@ -328,6 +345,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     }
     accessibilityChanged(value: true)
   }
+  /// Applies an updated view and session configuration to this live terminal view.
   public func apply(_ configuration: TerminalViewConfiguration) {
     let fontSizeChanged = configuration.fontSize != self.configuration.fontSize
     self.configuration = configuration
@@ -367,6 +385,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     }
     redraw()
   }
+  /// Updates window visibility/key observers, geometry, and focus reporting when moving between windows.
   public override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     guard !detached else { return }
@@ -391,14 +410,17 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
       updateFocus()
     }
   }
+  /// Recomputes pixel geometry when display scale or color space changes.
   public override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
     updateGeometry()
   }
+  /// Recomputes grid geometry and notifies the session when the view resizes.
   public override func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
     updateGeometry()
   }
+  /// Activates the view, notifies `onActivated`/`onFocused`, and updates focus reporting.
   public override func becomeFirstResponder() -> Bool {
     // The window owns title publication.  Notify it synchronously so changing
     // panes immediately restores this pane's cached title, even if a later
@@ -411,6 +433,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     }
     return true
   }
+  /// Releases tracked keys, cancels active IME composition, and emits focus-out if enabled.
   public override func resignFirstResponder() -> Bool {
     releaseOwnedKeys()
     if focused {
@@ -608,6 +631,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   ) -> Bool {
     session.input(text, key: key, modifiers: mods, event: event)
   }
+  /// Whether the terminal currently has a non-empty text selection.
   public var hasSelection: Bool { snapshot.map { $0.selection.phase != .none } ?? false }
   /// The selected text, as Copy would put it on the pasteboard. Gives nil
   /// when nothing is selected or the selection changed before it was read.
@@ -620,6 +644,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   }
   /// Removes the selection.
   public func clearSelection() { _ = session.selection(.clear) }
+  /// Copies the current selection to the configured pasteboard.
   @objc public func copy(_ sender: Any?) {
     guard let value = snapshot, value.selection.phase != .none, let clipboard else { return }
     clipboard.copy(from: session, selectionRevision: value.selection.revision)
@@ -650,6 +675,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     }
     if let text = (clipboard?.pasteboard ?? .general).string(forType: .string) { send(text, key: 1) }
   }
+  /// Selects all currently visible rows in the terminal viewport.
   public override func selectAll(_ sender: Any?) {
     guard let value = snapshot,
       let start = value.selectionHit(row: 0, boundary: 0),
@@ -666,22 +692,30 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
       let end = value.selectionHit(row: toRow, boundary: toColumn) else { return false }
     return requestSelection(.range(start: start, end: end, mode: .linear))
   }
+  /// Live font size in points, reflecting zoom actions without mutating `configuration.fontSize`.
   public var fontSize: CGFloat { fontPoints }
+  /// Increases the live font size by 1 point (up to 40 pt) and remeasures the grid.
   @objc public func increaseFont(_ sender: Any?) {
     fontPoints = min(40, fontPoints + 1)
     updateGeometry()
   }
+  /// Decreases the live font size by 1 point (down to 8 pt) and remeasures the grid.
   @objc public func decreaseFont(_ sender: Any?) {
     fontPoints = max(8, fontPoints - 1)
     updateGeometry()
   }
+  /// Restores the live font size to `configuration.fontSize` and remeasures the grid.
   @objc public func resetFont(_ sender: Any?) {
     fontPoints = configuration.fontSize
     updateGeometry()
   }
+  /// Whether an attached `TerminalFindBar` is currently visible.
   public var isFindVisible: Bool { findBar.map { !$0.isHidden } ?? false }
+  /// Whether the attached find bar currently has search matches.
   public var hasFindMatches: Bool { findBar?.hasMatches ?? false }
+  /// Whether stepping to the next (older) search match is currently available.
   public var canFindNext: Bool { isFindVisible && hasFindMatches }
+  /// Whether stepping to the previous (newer) search match is currently available.
   public var canFindPrevious: Bool { isFindVisible && hasFindMatches }
   /// Gives the view a find bar, which the Find actions then open. The host
   /// owns the bar's place in the layout: add it as a sibling over the top
@@ -702,7 +736,9 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     // Closing cleared the decorations; an earlier query is searched again.
     if reopening { runFind(findBar.query) }
   }
+  /// Advances the attached find bar to the next older search match.
   @objc public func findNext(_ sender: Any?) { stepFind(older: true) }
+  /// Moves the attached find bar to the previous newer search match.
   @objc public func findPrevious(_ sender: Any?) { stepFind(older: false) }
   private func runFind(_ query: String) {
     findGeneration += 1
@@ -753,6 +789,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
       }
     }
   }
+  /// Hides the attached find bar, clears search highlights, and restores keyboard focus if needed.
   public func dismissFind() {
     findGeneration += 1
     findPending = false
@@ -765,7 +802,9 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
       window?.makeFirstResponder(self)
     }
   }
+  /// Accepts dragged file URLs and text strings with copy semantics.
   public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
+  /// Pastes shell-escaped dragged file paths or plain dragged text into the session.
   public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     if let urls = sender.draggingPasteboard.readObjects(
       forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty

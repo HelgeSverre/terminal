@@ -4,6 +4,8 @@ import Foundation
 /// The Event queue and terminal mutation remain confined to that owner.
 /// All semantic queue submissions must use submit, including submissions made
 /// from the owner itself. Owner callbacks never run under the admission lock.
+/// Unchecked Sendable: mutable queue/credit/statistics state is guarded by
+/// `lock`; PTY reads are serialized by `readLock`; delivery runs on `owner`.
 final class PTYReadBroker: @unchecked Sendable {
   // Every delivery that finds the owner idle wakes it, and a wake costs the
   // reader about 20 microseconds in which the child's output waits. A flood
@@ -15,6 +17,8 @@ final class PTYReadBroker: @unchecked Sendable {
   // Credit for two slabs: the reader fills one while the owner parses the
   // other. With credit for one, the reader waits for the parser.
   static let readQuantum = 2 * slabSize
+  // Unchecked Sendable: mutable `data`, `sealed`, and `reserved` are guarded
+  // by `PTYReadBroker.lock` while queued and owned by `owner` once dequeued.
   private final class Batch: @unchecked Sendable {
     var data = Data()
     var sealed = false

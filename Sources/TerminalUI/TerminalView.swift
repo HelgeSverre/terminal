@@ -24,8 +24,10 @@ public struct TerminalView {
     case shared
     case explicit(ClipboardAccess?)
   }
+  /// Tracks find bar attachment across SwiftUI updates.
   public final class Coordinator {
     weak var attachedFindBar: TerminalFindBar?
+    /// Creates a SwiftUI coordinator for `TerminalView`.
     public init() {}
   }
   private let clipboardChoice: ClipboardChoice
@@ -47,6 +49,7 @@ public struct TerminalView {
     self.session = session; self.rendering = rendering; self.clipboardChoice = .explicit(clipboard); self.configuration = configuration
   }
   #else
+  /// Creates a SwiftUI terminal view displaying `session` with `rendering`.
   public init(session: TerminalSession, rendering: TerminalRendering?,
               configuration: TerminalViewConfiguration = TerminalViewConfiguration()) {
     self.session = session; self.rendering = rendering; self.configuration = configuration
@@ -205,13 +208,18 @@ public struct TerminalView {
 
 #if os(macOS)
 extension TerminalView: NSViewRepresentable {
+  /// Creates the coordinator that tracks find bar attachment across updates.
   public func makeCoordinator() -> Coordinator { Coordinator() }
+  /// Creates the underlying `TerminalCanvasView` for AppKit.
   public func makeNSView(context: Context) -> TerminalCanvasView { make(coordinator: context.coordinator) }
+  /// Applies updated modifiers and configuration to the underlying `TerminalCanvasView`.
   public func updateNSView(_ view: TerminalCanvasView, context: Context) { update(view, coordinator: context.coordinator) }
 }
 #else
 extension TerminalView: UIViewRepresentable {
+  /// Creates the underlying `TerminalCanvasView` for UIKit.
   public func makeUIView(context: Context) -> TerminalCanvasView { make() }
+  /// Applies updated modifiers and configuration to the underlying `TerminalCanvasView`.
   public func updateUIView(_ view: TerminalCanvasView, context: Context) { update(view) }
 }
 #endif

@@ -1,7 +1,15 @@
 import Foundation
+import os
 import TerminalEngine
 
-/// The children every session has started and not yet reaped, including those
+/// A live terminal session bridging a `TerminalEmulator` to either a local PTY
+/// child process or a custom `TerminalTransport`.
+///
+/// Unchecked Sendable: mutable emulator, PTY, transport, and write state is
+/// confined to `queue` (scheduled through `readBroker`); cross-thread admission,
+/// snapshot publication, event generations, and stream/immediate taps are
+/// guarded by `admission`, `publication`, `eventLock`, and `streamTapLock`;
+/// view attachment and `@MainActor` callbacks are owned by `MainActor`.
 public final class TerminalSession: @unchecked Sendable {
   struct StreamStatistics {
     var outputEvents = 0, pumpSchedules = 0, pumpTurns = 0, feedCalls = 0, queueHighWater = 0, publishCalls = 0
@@ -104,6 +112,7 @@ public final class TerminalSession: @unchecked Sendable {
   private let streamTapLock = NSLock()
   private var storedOnOutput: (@Sendable (Data, UInt64) -> Void)?
   private var storedOnInput: (@Sendable (Data, UInt64) -> Void)?
+  private var storedOnSnapshotImmediate: (@Sendable (TerminalSnapshot) -> Bool)?
   var master: Int32 = -1
   var pid: Int32 = -1
   var reaped = false
@@ -169,7 +178,10 @@ public final class TerminalSession: @unchecked Sendable {
   /// published, allowing the renderer to start encoding without waiting for a
   /// main-thread run-loop hop. Returns `true` when the frame was submitted
   /// directly to the renderer.
-  package var onSnapshotImmediate: (@Sendable (TerminalSnapshot) -> Bool)?
+  package var onSnapshotImmediate: (@Sendable (TerminalSnapshot) -> Bool)? {
+    get { streamTapLock.lock(); defer { streamTapLock.unlock() }; return storedOnSnapshotImmediate }
+    set { streamTapLock.lock(); storedOnSnapshotImmediate = newValue; streamTapLock.unlock() }
+  }
   /// A line of text about the session's life, for a log or a status bar.
   /// Launch failures also arrive, typed, on `onLaunchFailure`.
   public var onStatus: (@MainActor (String) -> Void)?
@@ -372,11 +384,11 @@ public final class TerminalSession: @unchecked Sendable {
     }
     kill(pid, SIGHUP)
     abandonedQueue.async {
-      abandoned.insert(pid)
+      _ = abandoned.withLock { $0.insert(pid) }
       reapAbandonedChild(pid, attempt: 0, counted: counted, adoptedStart: adoptedStart)
     }
     abandonedQueue.asyncAfter(deadline: .now() + .seconds(2)) {
-      if abandoned.contains(pid), present() { kill(pid, SIGKILL) }
+      if abandoned.withLock({ $0.contains(pid) }), present() { kill(pid, SIGKILL) }
     }
   }
   /// On `abandonedQueue`. Asks again every 50 ms until the child can be
@@ -395,12 +407,11 @@ public final class TerminalSession: @unchecked Sendable {
       return
     }
     if result != 0, counted { LiveChildren.ended() }
-    abandoned.remove(pid)
+    _ = abandoned.withLock { $0.remove(pid) }
   }
   private static let abandonedQueue = DispatchQueue(label: "no.helgesverre.terminal.abandoned-children")
-  /// Children whose sessions are gone, until they are reaped. Read and
-  /// written on `abandonedQueue` only.
-  nonisolated(unsafe) private static var abandoned: Set<Int32> = []
+  /// Children whose sessions are gone, until they are reaped.
+  private static let abandoned = OSAllocatedUnfairLock<Set<Int32>>(initialState: [])
   static var now: UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
   private var writeBytes: Int { writes.reduce(0) { $0 + $1.remaining } }
   func report(_ text: String) {
@@ -1299,6 +1310,8 @@ public final class TerminalSession: @unchecked Sendable {
       DispatchQueue.main.async { completion(stats) }
     }
   }
+  /// Applies updated session configuration (scrollback limit, colors, identity,
+  /// scroll-on-input, and grapheme clustering) to the running emulator.
   public func configure(_ value: TerminalSessionConfiguration) {
     readBroker.submit { [self] in
       guard !closed else { return }
@@ -1365,6 +1378,7 @@ public final class TerminalSession: @unchecked Sendable {
       enqueue(.commandHistory(completion))
     }
   }
+  /// Clears the visible screen and scrollback buffer without resetting terminal modes.
   public func clearDisplay() {
     readBroker.submit { [self] in
       guard !closed else { return }
@@ -1408,6 +1422,8 @@ public final class TerminalSession: @unchecked Sendable {
       completion(cancelled ? nil : page)
     }
   }
+  /// Ends the session, cancels pending callbacks, and signals any local child
+  /// process (`SIGHUP`, followed by `SIGKILL` after two seconds if still alive).
   public func close() {
     closeInteractions()
     _ = advanceEventGeneration()

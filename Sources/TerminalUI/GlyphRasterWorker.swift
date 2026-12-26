@@ -40,6 +40,8 @@ struct GlyphRasterResult {
 // One bounded worker keeps CoreText/CG allocations out of the render owner.
 // Results are immutable and the caller decides whether the recipe is still
 // current before admitting it to GPU residency.
+// Unchecked Sendable: mutable `pending` and `queuedBytes` are guarded by `lock`;
+// raster execution is serialized on `queue`.
 final class GlyphRasterWorker: @unchecked Sendable {
   private let queue: OperationQueue = {
     let queue = OperationQueue()

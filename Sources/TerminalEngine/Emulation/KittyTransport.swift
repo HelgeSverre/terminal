@@ -10,6 +10,7 @@ enum KittyTransport {
   /// Admission is process-wide: even an uninterruptible filesystem can hold
   /// at most two workers and their bounded payloads. Timeout releases the
   /// terminal owner, not the descriptor still used by the worker.
+  /// Unchecked Sendable: mutable `result` and `callback` are guarded by `lock`.
   final class Read: @unchecked Sendable {
     private static let slots = DispatchSemaphore(value: 2)
     private let lock = NSLock()

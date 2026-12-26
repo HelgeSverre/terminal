@@ -4,6 +4,7 @@ import TerminalHost
 import UIKit
 
 extension TerminalCanvasView {
+  /// Hardware keyboard shortcuts for Copy, Paste, Select All, and Find on iOS.
   public override var keyCommands: [UIKeyCommand]? {
     [UIKeyCommand(input: "c", modifierFlags: .command, action: #selector(copy(_:))),
      UIKeyCommand(input: "v", modifierFlags: .command, action: #selector(paste(_:))),
@@ -45,7 +46,9 @@ extension TerminalCanvasView {
     default: break
     }
   }
+  /// Whether the terminal currently has a non-empty text selection.
   public var hasSelection: Bool { snapshot.map { $0.selection.phase != .none } ?? false }
+  /// Reads the current selection asynchronously on the main actor, or `nil` if unavailable.
   public func selectedText(_ completion: @escaping @MainActor (String?) -> Void) {
     guard let snapshot, hasSelection else { completion(nil); return }
     let admitted = session.selection(.copy(expectedSelectionRevision: snapshot.selection.revision)) { result in
@@ -53,7 +56,9 @@ extension TerminalCanvasView {
     }
     if !admitted { completion(nil) }
   }
+  /// Clears the active text selection.
   public func clearSelection() { _ = session.selection(.clear) }
+  /// Copies the current selection to the general pasteboard.
   public override func copy(_ sender: Any?) {
     clipboardRevision &+= 1
     let revision = clipboardRevision, changeCount = UIPasteboard.general.changeCount
@@ -63,14 +68,17 @@ extension TerminalCanvasView {
       UIPasteboard.general.string = text
     }
   }
+  /// Pastes text from the general pasteboard into the terminal session.
   public override func paste(_ sender: Any?) {
     if let text = UIPasteboard.general.string { _ = session.paste(text) }
   }
+  /// Selects all currently visible rows in the terminal viewport.
   public override func selectAll(_ sender: Any?) {
     guard let snapshot, let first = snapshot.selectionHit(row: 0, boundary: 0),
           let last = snapshot.selectionHit(row: snapshot.rows.count - 1, boundary: snapshot.cols) else { return }
     _ = session.selection(.range(start: first, end: last, mode: .linear))
   }
+  /// Reports which standard responder editing actions are currently available.
   public override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
     if action == #selector(findFromKeyboard) { return true }
     if action == #selector(copy(_:)) { return hasSelection }
@@ -99,6 +107,7 @@ extension TerminalCanvasView {
     }
     findController?.field.becomeFirstResponder()
   }
+  /// Dismisses the inline iOS search bar, clears search highlights, and restores keyboard focus.
   public func hideFind() {
     session.searchClear()
     findController?.removeFromSuperview()
@@ -108,6 +117,7 @@ extension TerminalCanvasView {
 }
 
 extension TerminalCanvasView: @MainActor UIEditMenuInteractionDelegate {
+  /// Builds the iOS selection edit menu with Copy, Paste, Select All, Find, and optional link actions.
   public func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
                                   suggestedActions: [UIMenuElement]) -> UIMenu? {
     var actions: [UIMenuElement] = [
@@ -123,6 +133,7 @@ extension TerminalCanvasView: @MainActor UIEditMenuInteractionDelegate {
     }
     return UIMenu(children: actions)
   }
+  /// Removes the transient edit menu interaction once dismissed.
   public func editMenuInteraction(_ interaction: UIEditMenuInteraction, willDismissMenuFor configuration: UIEditMenuConfiguration,
                                   animator: UIEditMenuInteractionAnimating) { removeInteraction(interaction) }
 }

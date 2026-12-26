@@ -3,12 +3,19 @@ import TerminalEngine
 
 /// How a search of the screen and its history ended.
 public enum HistorySearchOutcome: Equatable, Sendable {
-  /// `found`: the newest match is selected and scrolled into view.
-  /// `missing`: nothing matches. `changed`: output kept arriving while the
-  /// search ran; ask again. `cancelled`: a newer search or a close replaced
-  /// it. `invalidQuery`: empty, longer than 4096 UTF-8 bytes, or unsupported regex syntax.
-  /// `resourceLimit`: a row, cell, proof set or regex match exceeds a bound.
-  case found, missing, changed, cancelled, invalidQuery, resourceLimit
+  /// The newest match is selected and scrolled into view.
+  case found
+  /// Nothing in the screen or scrollback matched the query.
+  case missing
+  /// Output kept arriving while the search ran; run the search again.
+  case changed
+  /// A newer search, reset, or session close replaced this search.
+  case cancelled
+  /// The query was empty, longer than 4096 UTF-8 bytes, or used unsupported regex syntax.
+  case invalidQuery
+  /// A row, cell, proof set, or regex match exceeded a search bound.
+  case resourceLimit
+  /// Human-readable status summary describing this outcome.
   public var message: String {
     switch self {
     case .found: return "Match found"
@@ -24,19 +31,27 @@ public enum HistorySearchOutcome: Equatable, Sendable {
 /// One-based position counted from the newest match. `capped` reports that
 /// matches older than the retention bound are not included in `total`.
 public struct HistorySearchPosition: Equatable, Sendable {
+  /// One-based index of the active match, counted from the newest hit.
   public let index: Int
+  /// Total number of retained matches.
   public let total: Int
+  /// Whether older matches were dropped at the retention limit.
   public let capped: Bool
 }
 
 extension TerminalSession {
+  /// Main-actor completion callback reporting a search outcome and optional match position.
   public typealias SearchCompletion = @MainActor (HistorySearchOutcome, HistorySearchPosition?) -> Void
 
   // This module owns worker scheduling, latest-query replacement, bounded work,
   // retries, lifetime and source validation. Canvas only submits a query and
   // receives an outcome; it never reconstructs history positions or epochs.
+  // Unchecked Sendable: mutable `generation`, `request`, `job`, `working`, and
+  // `scheduled` are confined to `session.queue` (the terminal owner queue).
   final class HistorySearch: @unchecked Sendable {
     private static let worker = DispatchQueue(label: "no.helgesverre.terminal.search", qos: .userInitiated)
+    // Unchecked Sendable: immutable `token` and `generation` transferred
+    // sequentially between `session.queue` and `HistorySearch.worker`.
     private final class Job: @unchecked Sendable {
       let token: TerminalSearchToken
       let generation: UInt64

@@ -54,6 +54,7 @@ final class TerminalSelection {
   }
   private static let retirement = DispatchQueue(label: "terminal.selection.retirement", qos: .utility)
   #if DEBUG
+  // Unchecked Sendable: mutable `depth` is guarded exclusively by `lock`.
   private final class RetirementPauseState: @unchecked Sendable {
     private let lock = NSLock()
     private var depth = 0
@@ -81,6 +82,8 @@ final class TerminalSelection {
   #endif
   private let proofSlots = ProofSlots()
   private let copyBufferCredit = DispatchSemaphore(value: 1)
+  // Unchecked Sendable: mutable selection state is confined to the owning
+  // `TerminalEmulator` thread until transferred to `retirement` for release.
   private final class State: @unchecked Sendable {
     var proofSlot: ProofSlot?
     let generation: UInt64
@@ -110,6 +113,8 @@ final class TerminalSelection {
       proofSlot = nil
     }
   }
+  // Unchecked Sendable: mutable in-progress selection state is confined to the
+  // owning `TerminalEmulator` thread until transferred to `retirement` for release.
   private final class Pending: @unchecked Sendable {
     enum Work { case capture, copy }
     let work: Work
@@ -516,6 +521,8 @@ final class TerminalSelection {
 // bounded string. The owner captures that string in small turns; linguistic
 // work runs off-owner and returns only two cell boundaries. No document or
 // row storage crosses this worker seam.
+// Unchecked Sendable: mutable capture state is confined to the owning
+// `TerminalEmulator` thread until ownership moves to `retirement` for release.
 private final class TerminalWordCapture: @unchecked Sendable {
   struct Boundary { let row: Int; let column: Int }
   private struct Cell { let offset: Int; let length: Int; let row: Int; let column: Int; let width: Int }
@@ -603,6 +610,7 @@ private final class TerminalWordCapture: @unchecked Sendable {
   static func drainJobsForTesting() -> Bool { WordJob.drainForTesting() }
   static func withJobsPausedForTesting(_ body: () -> Void) { WordJob.withPausedForTesting(body) }
   #endif
+  // Unchecked Sendable: mutable `cancelled` and `value` are guarded by `lock`.
   private final class WordJob: @unchecked Sendable {
     #if DEBUG
     static func drainForTesting() -> Bool {

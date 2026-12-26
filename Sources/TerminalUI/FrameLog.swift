@@ -1,4 +1,5 @@
 import Foundation
+import os
 import QuartzCore
 
 /// One line per drawable wait, drawn frame, finished GPU command and frame
@@ -17,16 +18,21 @@ enum FrameLog {
   /// When a request was made; not read unless the log is on.
   static var requestTime: CFTimeInterval { enabled ? CACurrentMediaTime() : 0 }
 
-  private static let lock = NSLock()
-  nonisolated(unsafe) private static var surfaces = 0
-  nonisolated(unsafe) private static var lines: [String] = []
-  nonisolated(unsafe) private static var timer: DispatchSourceTimer?
+  // Unchecked Sendable: mutable `surfaces`, `lines`, and `timer` are guarded
+  // exclusively by `FrameLog.state`.
+  private struct State: @unchecked Sendable {
+    var surfaces = 0
+    var lines: [String] = []
+    var timer: DispatchSourceTimer?
+  }
+  private static let state = OSAllocatedUnfairLock(initialState: State())
 
   static func nextSurface() -> Int {
-    lock.lock()
-    defer { lock.unlock() }
-    surfaces += 1
-    return surfaces - 1
+    state.withLock { current in
+      let id = current.surfaces
+      current.surfaces += 1
+      return id
+    }
   }
 
   static func wait(_ surface: Int, from start: Double, to end: Double, failed: Bool) {
@@ -57,22 +63,26 @@ enum FrameLog {
   private static func add(_ line: @autoclosure () -> String) {
     guard let path = RenderingDiagnostics.frameLogFile else { return }
     let line = line()
-    lock.lock()
-    defer { lock.unlock() }
-    lines.append(line)
-    guard timer == nil else { return }
-    FileManager.default.createFile(atPath: path, contents: nil)
-    let source = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-    source.schedule(deadline: .now() + 1, repeating: 1)
-    source.setEventHandler { flush(to: path) }
-    source.resume()
-    timer = source
+    let startedTimer = state.withLock { current -> DispatchSourceTimer? in
+      current.lines.append(line)
+      guard current.timer == nil else { return nil }
+      let source = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+      source.schedule(deadline: .now() + 1, repeating: 1)
+      source.setEventHandler { flush(to: path) }
+      current.timer = source
+      return source
+    }
+    if let startedTimer {
+      FileManager.default.createFile(atPath: path, contents: nil)
+      startedTimer.resume()
+    }
   }
   private static func flush(to path: String) {
-    lock.lock()
-    let batch = lines
-    lines = []
-    lock.unlock()
+    let batch = state.withLock { current -> [String] in
+      let pending = current.lines
+      current.lines = []
+      return pending
+    }
     guard !batch.isEmpty, let file = FileHandle(forWritingAtPath: path) else { return }
     defer { try? file.close() }
     _ = try? file.seekToEnd()

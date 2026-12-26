@@ -7,9 +7,12 @@ public struct TerminalOSCEvent: Equatable, Sendable {
   /// oversized sequences from exhausting host memory.
   public static let maximumPayloadBytes = 8192
 
+  /// The non-negative numeric OSC parameter code (excluding clipboard codes 52 and 5522).
   public let code: Int
+  /// The sanitized payload following the OSC code, bounded to `maximumPayloadBytes`.
   public let payload: String
 
+  /// Creates an observed OSC event value.
   public init(code: Int, payload: String) {
     self.code = code
     self.payload = payload

@@ -4,9 +4,14 @@ import TerminalEngine
 /// A completed file offered by terminal output. The payload remains bounded
 /// inside the engine until the application explicitly takes or dismisses it.
 /// Present a save destination only after the user chooses to save this offer.
+///
+/// Unchecked Sendable: mutable `state` is guarded exclusively by `lock`.
 public final class TerminalDownloadRequest: @unchecked Sendable {
+  /// Unique identifier for this pending download offer.
   public let id = UUID()
+  /// Sanitized basename suggested by the sender, without path components.
   public let suggestedFilename: String
+  /// Decoded payload size in bytes.
   public let byteCount: Int
   private enum State: Equatable { case pending, requested, finished, cancelled }
   private let lock = NSLock()
@@ -21,6 +26,7 @@ public final class TerminalDownloadRequest: @unchecked Sendable {
     self.generation = generation
     self.live = live; self.resolve = resolve
   }
+  /// Whether this download offer can still be taken before cancellation, reset, or session close.
   public var isAvailable: Bool {
     lock.lock(); let pending = state == .pending; lock.unlock()
     return pending && (generation?.isLive ?? true) && live()

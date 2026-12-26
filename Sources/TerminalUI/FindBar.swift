@@ -17,6 +17,7 @@ enum FindBarResult: Equatable {
 /// A host creates one, places it and hands it to
 /// `TerminalCanvasView.attach(findBar:)`.
 public final class TerminalFindBar: NSView, NSTextFieldDelegate {
+  /// Fixed bar height in points.
   public static let height: CGFloat = 30
 
   private final class QueryField: NSTextField {
@@ -72,20 +73,25 @@ public final class TerminalFindBar: NSView, NSTextFieldDelegate {
   var onStep: ((_ older: Bool) -> Void)?
   var onClose: (() -> Void)?
 
+  /// The current text entered in the search query field.
   public var query: String { field.stringValue }
+  /// Whether the active search found at least one match.
   public var hasMatches: Bool {
     if case .matches = result { return true }
     return false
   }
+  /// Total number of retained matches for the current search, or `0` when none.
   public var matchCount: Int {
     if case .matches(_, let total, _) = result { return total }
     return 0
   }
+  /// One-based index of the currently highlighted match, or `nil` when none.
   public var currentMatchIndex: Int? {
     if case .matches(let index, _, _) = result { return index }
     return nil
   }
 
+  /// Creates a hidden find bar ready to be placed and attached to a `TerminalCanvasView`.
   public override init(frame frameRect: NSRect = .zero) {
     super.init(frame: frameRect)
     isHidden = true
@@ -138,7 +144,9 @@ public final class TerminalFindBar: NSView, NSTextFieldDelegate {
     apply(.idle)
   }
 
+  /// Interface Builder initialization is not supported.
   public required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
+  /// Uses a top-left coordinate origin so subviews align cleanly from the top edge.
   public override var isFlipped: Bool { true }
 
   private func configure(_ button: NSButton, symbol: String, label: String, hint: String,
@@ -238,6 +246,7 @@ public final class TerminalFindBar: NSView, NSTextFieldDelegate {
     needsDisplay = true
   }
 
+  /// Positions the query field, match counter, option toggles, and navigation buttons.
   public override func layout() {
     super.layout()
     let side: CGFloat = 22
@@ -262,6 +271,7 @@ public final class TerminalFindBar: NSView, NSTextFieldDelegate {
       width: max(0, fieldEnd - fieldX), height: fieldHeight)
   }
 
+  /// Draws the find bar background, divider, and bottom border.
   public override func draw(_ dirtyRect: NSRect) {
     TerminalTheme.color(chrome.raised).setFill()
     bounds.fill()
@@ -271,12 +281,15 @@ public final class TerminalFindBar: NSView, NSTextFieldDelegate {
     NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1).fill()
   }
 
-  // The bar covers the canvas; a click on its chrome belongs to the query.
+  /// Focuses the search query field when the bar background is clicked.
   public override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(field) }
 
+  /// Notifies the attached canvas whenever the search query text changes.
   public func controlTextDidChange(_ notification: Notification) { onQuery?(field.stringValue) }
+  /// Updates focus chrome when the search field ends editing.
   public func controlTextDidEndEditing(_ notification: Notification) { setFieldFocused(false) }
 
+  /// Handles Return (next/previous match) and Escape (dismiss) within the query field.
   public func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
     switch NSStringFromSelector(selector) {
     case "insertNewline:", "insertLineBreak:", "insertNewlineIgnoringFieldEditor:":

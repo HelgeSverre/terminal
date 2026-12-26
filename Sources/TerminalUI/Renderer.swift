@@ -52,11 +52,15 @@ private struct SurfaceImageKey: Hashable {
   let image: ImageKey
 }
 
-// The application owns rendering, rather than every terminal pane owning a
-// command queue and glyph cache. A pane receives only an opaque surface lease.
-// Rendering state, GPU submissions, and (eventually) glyph residency therefore
-// have one place to enforce lifetime and process-wide resource rules.
+/// Shared Metal renderer managing pipelines, glyph residency, and surface
+/// leases across all `TerminalCanvasView` instances in an application.
+///
+/// Unchecked Sendable: Metal encoding, textures, row caches, and `glyphResidency`
+/// are confined to `executor`; `surfaces`, `readySurfaces`, `readySet`,
+/// `pendingOffscreen`, `offscreenGlyphWaiters`, and `drainScheduled` are guarded
+/// by `surfacesLock`.
 public final class TerminalRendering: @unchecked Sendable {
+  // Unchecked Sendable: mutable `completedSnapshotRevision` is guarded by `completionLock`.
   final class SurfaceLease: @unchecked Sendable {
     fileprivate let id = UUID()
     fileprivate let number: Int
@@ -127,6 +131,7 @@ public final class TerminalRendering: @unchecked Sendable {
     let id: UUID
     let wake: @Sendable () -> Void
   }
+  // Unchecked Sendable: mutable `fired` and `retry` are confined to `TerminalRendering.executor`.
   private final class OffscreenGlyphWait: @unchecked Sendable {
     var fired = false
     var retry: (@Sendable () -> Void)?

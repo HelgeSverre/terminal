@@ -21,11 +21,18 @@ public protocol TerminalTransport: AnyObject {
 }
 
 extension TerminalTransport {
+  /// Default no-op implementation for transports that do not forward terminal resize events.
   public func resize(columns: Int, rows: Int, pixelWidth: Int, pixelHeight: Int) {}
+  /// Default no-op implementation for transports that require no explicit teardown.
   public func close() {}
 }
 
 /// A transport's line into its session. Safe to use from any thread.
+///
+/// Unchecked Sendable: mutable `ended`, `storedFailure`, `storedResizeRequest`,
+/// `pending`, `reader`, and `readerCancelled` are guarded by `lock`;
+/// `descriptorClosed` is confined to `inbound`; `transport` is confined to
+/// `outbound` once `start(columns:rows:)` runs.
 public final class TerminalConnection: @unchecked Sendable {
   private let descriptor: Int32
   /// Outbound queue only once started; dropped when the transport is closed,
@@ -38,11 +45,13 @@ public final class TerminalConnection: @unchecked Sendable {
   private let outbound = DispatchQueue(label: "no.helgesverre.terminal.transport.out", qos: .userInitiated)
   private let lock = NSLock()
   private var ended = false
+  private var readerCancelled = false
   private var storedFailure: Error?
   private var storedResizeRequest: (@Sendable (Int, Int) -> Void)?
   private var pending = 0
   /// Inbound queue only.
   private var descriptorClosed = false
+  /// Guarded by `lock`.
   private var reader: DispatchSourceRead?
 
   /// Callback installed by the owning session to forward transport-initiated
@@ -70,7 +79,9 @@ public final class TerminalConnection: @unchecked Sendable {
   }
   func start(columns: Int, rows: Int) {
     let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: outbound)
+    lock.lock()
     reader = source
+    lock.unlock()
     let descriptor = descriptor
     guard let transport else { return }
     source.setEventHandler { [weak source] in
@@ -86,7 +97,11 @@ public final class TerminalConnection: @unchecked Sendable {
     source.setCancelHandler { [self] in
       transport.close()
       self.transport = nil
-      lock.lock(); ended = true; storedResizeRequest = nil; lock.unlock()
+      lock.lock()
+      ended = true
+      readerCancelled = true
+      storedResizeRequest = nil
+      lock.unlock()
       inbound.async { [self] in
         Darwin.close(descriptor)
         descriptorClosed = true
@@ -154,7 +169,7 @@ public final class TerminalConnection: @unchecked Sendable {
         var waiting = pollfd(fd: descriptor, events: Int16(POLLOUT), revents: 0)
         // Bounded, so a session that has stopped reading is noticed.
         _ = poll(&waiting, 1, 250)
-        lock.lock(); let over = reader?.isCancelled ?? true; lock.unlock()
+        lock.lock(); let over = readerCancelled || reader == nil; lock.unlock()
         if over { return }
       }
     }

@@ -623,6 +623,7 @@ package final class AccessibleTerminalLink: NSAccessibilityElement {
     setAccessibilityURL(occurrence.target)
   }
   private nonisolated func onMain<T>(_ body: @MainActor (AccessibleTerminalLink) -> T) -> T {
+    // Local stack bindings bridged into `MainActor.assumeIsolated` (AppKit accessibility runs on main thread).
     nonisolated(unsafe) let this = self
     nonisolated(unsafe) var result: T!
     MainActor.assumeIsolated { result = body(this) }

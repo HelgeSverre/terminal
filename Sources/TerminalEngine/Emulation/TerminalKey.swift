@@ -3,10 +3,35 @@
 /// program expects in its current modes (application cursor keys, the Kitty
 /// keyboard protocol and so on).
 public enum TerminalKey: Hashable, Sendable {
-  case up, down, right, left
-  case home, end, pageUp, pageDown, insert, forwardDelete
-  case backspace, tab, enter, escape
-  /// F1 to F12.
+  /// Up arrow key.
+  case up
+  /// Down arrow key.
+  case down
+  /// Right arrow key.
+  case right
+  /// Left arrow key.
+  case left
+  /// Home key.
+  case home
+  /// End key.
+  case end
+  /// Page Up key.
+  case pageUp
+  /// Page Down key.
+  case pageDown
+  /// Insert key.
+  case insert
+  /// Forward Delete key.
+  case forwardDelete
+  /// Backspace (Delete backward) key.
+  case backspace
+  /// Horizontal Tab key.
+  case tab
+  /// Return / Enter key.
+  case enter
+  /// Escape key.
+  case escape
+  /// Function keys F1 through F12.
   case function(Int)
   /// A key that types a character, for use with modifiers: `.character("c")`
   /// with `.control` is Control-C. The character is the key's unshifted one.
@@ -41,10 +66,16 @@ public enum TerminalKey: Hashable, Sendable {
 
 /// The modifiers held with a `TerminalKey`.
 public struct TerminalKeyModifiers: OptionSet, Hashable, Sendable {
+  /// Bitmask representation of the active modifier keys.
   public let rawValue: UInt32
+  /// Creates a modifier set from its raw bitmask.
   public init(rawValue: UInt32) { self.rawValue = rawValue }
+  /// The Shift modifier key.
   public static let shift = TerminalKeyModifiers(rawValue: 1)
+  /// The Option (Alt) modifier key.
   public static let option = TerminalKeyModifiers(rawValue: 2)
+  /// The Control modifier key.
   public static let control = TerminalKeyModifiers(rawValue: 4)
+  /// The Command (Super) modifier key.
   public static let command = TerminalKeyModifiers(rawValue: 8)
 }

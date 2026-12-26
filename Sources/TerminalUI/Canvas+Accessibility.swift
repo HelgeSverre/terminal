@@ -25,11 +25,15 @@ extension TerminalCanvasView {
       }
     }
   }
+  /// Returns the projected visible terminal text for VoiceOver and accessibility clients.
   public override func accessibilityValue() -> Any? { accessible?.text ?? "" }
+  /// Returns the UTF-16 character length of the accessible viewport text.
   public override func accessibilityNumberOfCharacters() -> Int { accessible?.length ?? 0 }
+  /// Returns the full accessible character range currently visible in the viewport.
   public override func accessibilityVisibleCharacterRange() -> NSRange {
     NSRange(location: 0, length: accessible?.length ?? 0)
   }
+  /// Returns the selected text range or current cursor caret range in accessible coordinates.
   public override func accessibilitySelectedTextRange() -> NSRange {
     guard let accessible else { return NSRange(location: 0, length: 0) }
     let ranges = accessible.selectedRanges()
@@ -41,6 +45,7 @@ extension TerminalCanvasView {
     let caret = (snapshot?.cursor.row ?? 0) * accessible.columns + (snapshot?.cursor.col ?? 0)
     return accessible.textRange(gridStart: caret, gridEnd: caret)
   }
+  /// Returns all selected accessible character ranges, or the caret range if none are selected.
   public override func accessibilitySelectedTextRanges() -> [NSValue]? {
     guard let accessible else { return [] }
     let ranges = accessible.selectedRanges()
@@ -48,9 +53,11 @@ extension TerminalCanvasView {
     let caret = accessibilitySelectedTextRange()
     return caret.location == NSNotFound ? [] : [NSValue(range: caret)]
   }
+  /// Updates the terminal selection to match an accessible character range.
   public override func setAccessibilitySelectedTextRange(_ range: NSRange) {
     setAccessibilitySelectedTextRanges([NSValue(range: range)])
   }
+  /// Updates the terminal selection from one or more accessible character ranges.
   public override func setAccessibilitySelectedTextRanges(_ ranges: [NSValue]?) {
     let ranges = ranges?.map(\.rangeValue) ?? []
     if ranges.isEmpty || ranges.allSatisfy({ $0.length == 0 }) {
@@ -60,10 +67,13 @@ extension TerminalCanvasView {
     guard let range = accessible?.presentedRange(for: ranges) else { return }
     requestSelection(.range(start: range.start, end: range.end, mode: range.mode))
   }
+  /// Returns the currently selected text projected into accessible viewport coordinates.
   public override func accessibilitySelectedText() -> String? {
     accessible?.selectedText()
   }
+  /// Returns the accessible substring for `range`.
   public override func accessibilityString(for range: NSRange) -> String? { accessible?.string(in: range) }
+  /// Returns accessible child elements including visible links, selection notice, link preview, and history page.
   public override func accessibilityChildren() -> [Any]? {
     var children: [Any] = accessible?.linkElements(parent: self, activate: { [weak self] activation in
       self?.activateLink(activation) ?? false
@@ -73,6 +83,7 @@ extension TerminalCanvasView {
     if let accessibleHistory { children.append(accessibleHistory) }
     return children
   }
+  /// Exposes custom VoiceOver actions such as reading bounded output history.
   public override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
     [NSAccessibilityCustomAction(name: "Read output history", handler: { [weak self] in
       self?.readAccessibleHistory(.latest) ?? false
@@ -100,24 +111,31 @@ extension TerminalCanvasView {
                    .priority: NSAccessibilityPriorityLevel.medium.rawValue])
     }
   }
+  /// Returns an attributed string describing styled text and hyperlinks within `range`.
   public override func accessibilityAttributedString(for range: NSRange) -> NSAttributedString? {
     accessible?.attributedString(in: range, fontSize: fontPoints, fontFamily: configuration.fontFamily, parent: self, activate: { [weak self] activation in
       self?.activateLink(activation) ?? false
     })
   }
+  /// Returns the contiguous style run range containing character `index`.
   public override func accessibilityStyleRange(for index: Int) -> NSRange {
     accessible?.styleRange(for: index) ?? NSRange(location: NSNotFound, length: 0)
   }
+  /// Returns the character range representing the cell/grapheme at `index`.
   public override func accessibilityRange(for index: Int) -> NSRange {
     accessible?.range(for: index) ?? NSRange(location: NSNotFound, length: 0)
   }
+  /// Returns the accessible character range spanning zero-based `line`.
   public override func accessibilityRange(forLine line: Int) -> NSRange {
     accessible?.range(forLine: line) ?? NSRange(location: NSNotFound, length: 0)
   }
+  /// Returns the zero-based line index containing accessible character `index`.
   public override func accessibilityLine(for index: Int) -> Int { accessible?.line(for: index) ?? -1 }
+  /// Returns the zero-based line index of the accessible insertion point.
   public override func accessibilityInsertionPointLineNumber() -> Int {
     accessibilityLine(for: accessibilitySelectedTextRange().location)
   }
+  /// Returns the accessible character range located at screen coordinate `point`.
   public override func accessibilityRange(for point: NSPoint) -> NSRange {
     guard let window, let accessible else { return NSRange(location: NSNotFound, length: 0) }
     let local = convert(
@@ -133,6 +151,7 @@ extension TerminalCanvasView {
     let offset = accessible.textRange(gridStart: index, gridEnd: index).location
     return accessible.range(for: offset)
   }
+  /// Returns the bounding screen rectangle covering accessible character `range`.
   public override func accessibilityFrame(for range: NSRange) -> NSRect {
     guard let window, let accessible else { return .zero }
     var frame = NSRect.null
@@ -148,6 +167,7 @@ extension TerminalCanvasView {
     guard !frame.isNull else { return .zero }
     return window.convertToScreen(convert(frame, to: nil))
   }
+  /// Disallows direct accessible text mutation since terminal output is program-owned.
   public override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
     if selector == NSSelectorFromString("setAccessibilityValue:")
       || selector == NSSelectorFromString("setAccessibilitySelectedText:")

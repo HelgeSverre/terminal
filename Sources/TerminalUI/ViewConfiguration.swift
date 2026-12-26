@@ -1,5 +1,6 @@
 import Foundation
 import Metal
+import os
 import TerminalHost
 
 /// What a host chooses for a terminal view.
@@ -22,11 +23,13 @@ public struct TerminalViewConfiguration: Equatable, Sendable {
   public var contentInset: CGFloat
   /// Whether Option sends Escape before the key instead of composing a character.
   public var optionSendsEscape: Bool
-  /// Per-side Option policy. Nil inherits `optionSendsEscape`. If both sides
-  /// are held, either side configured to send Escape enables that behavior.
+  /// Left Option key policy; `nil` inherits `optionSendsEscape`.
   public var leftOptionSendsEscape: Bool?
+  /// Right Option key policy; `nil` inherits `optionSendsEscape`.
   public var rightOptionSendsEscape: Bool?
+  /// Session-level configuration (scrollback limit, colors, identity, and grapheme clustering).
   public var session: TerminalSessionConfiguration
+  /// Creates a view configuration with defaults matching Helge Terminal.
   public init(fontSize: CGFloat = 14, fontFamily: String? = nil,
               ligatures: Bool = false, cursorStyle: UInt8? = nil, contentInset: CGFloat = 8,
               optionSendsEscape: Bool = false,
@@ -47,10 +50,15 @@ public struct TerminalViewConfiguration: Equatable, Sendable {
 /// Where the view finds what it loads at run time: optional fonts (`Fonts/`)
 /// and shaders, compiled (`Terminal.metallib`) or as source (`Terminal.metal`).
 private final class TerminalResourceAnchor {}
+/// Where the view finds what it loads at run time: optional fonts (`Fonts/`)
+/// and shaders, compiled (`Terminal.metallib`) or as source (`Terminal.metal`).
 public enum TerminalResources {
-  private static let lock = NSLock()
-  nonisolated(unsafe) private static var explicitBundleStorage: Bundle?
-  nonisolated(unsafe) private static var fontBundleStorage: Bundle?
+  // Unchecked Sendable: immutable `Bundle` references guarded exclusively by `storage`.
+  private struct Storage: @unchecked Sendable {
+    var explicitBundle: Bundle?
+    var fontBundle: Bundle?
+  }
+  private static let storage = OSAllocatedUnfairLock(initialState: Storage())
 
   /// Optional bundle containing host-supplied resources such as precompiled
   /// shaders (`Terminal.metallib`) or bundled fonts (`Fonts/`). When unset,
@@ -59,49 +67,37 @@ public enum TerminalResources {
   /// or fall back to system Menlo.
   public static var bundle: Bundle {
     get { explicitBundle ?? .main }
-    set {
-      lock.lock()
-      explicitBundleStorage = newValue
-      lock.unlock()
-    }
+    set { storage.withLock { $0.explicitBundle = newValue } }
   }
 
   /// Registers a bundle containing `Fonts/` for bundled font and Nerd Font
   /// symbol lookup (for example, `TerminalFonts.bundle`).
   public static func registerFontBundle(_ bundle: Bundle) {
-    lock.lock()
-    fontBundleStorage = bundle
-    lock.unlock()
+    storage.withLock { $0.fontBundle = bundle }
   }
 
   /// The explicitly configured resource bundle, if the host assigned `bundle`.
   package static var explicitBundle: Bundle? {
-    lock.lock()
-    defer { lock.unlock() }
-    return explicitBundleStorage
+    storage.withLock { $0.explicitBundle }
   }
 
   /// The bundle registered via `registerFontBundle(_:)`, if any.
   package static var fontBundle: Bundle? {
-    lock.lock()
-    defer { lock.unlock() }
-    return fontBundleStorage
+    storage.withLock { $0.fontBundle }
   }
 
   /// The bundle searched for `Fonts/`: an explicitly registered font bundle
   /// takes precedence, followed by `TerminalResources.bundle` when set.
   package static var activeFontBundle: Bundle? {
-    lock.lock()
-    defer { lock.unlock() }
-    return fontBundleStorage ?? explicitBundleStorage
+    storage.withLock { $0.fontBundle ?? $0.explicitBundle }
   }
 
   /// Replaces stored bundles for tests covering font-free fallback behavior.
   package static func setBundlesForTesting(fontBundle: Bundle?, explicitBundle: Bundle?) {
-    lock.lock()
-    fontBundleStorage = fontBundle
-    explicitBundleStorage = explicitBundle
-    lock.unlock()
+    storage.withLock {
+      $0.fontBundle = fontBundle
+      $0.explicitBundle = explicitBundle
+    }
   }
 
   /// The shaders: the compiled library when the host bundle has one, otherwise
@@ -138,13 +134,33 @@ public enum TerminalResources {
 /// the renderer never read the host's arguments themselves. Set before the
 /// renderer is created.
 package enum RenderingDiagnostics {
+  private struct State: Sendable {
+    var atlasFallbackBudget = false
+    var drawsWhenOccluded = false
+    var firstFrameFile: String?
+    var frameLogFile: String?
+  }
+  private static let state = OSAllocatedUnfairLock(initialState: State())
+
   /// No budget for glyphs outside the atlas, so that a smoke run exhausts it.
-  nonisolated(unsafe) package static var atlasFallbackBudget = false
+  package static var atlasFallbackBudget: Bool {
+    get { state.withLock { $0.atlasFallbackBudget } }
+    set { state.withLock { $0.atlasFallbackBudget = newValue } }
+  }
   /// Draw a window that other windows cover completely, so that a smoke run
   /// launched behind them still renders its frames.
-  nonisolated(unsafe) package static var drawsWhenOccluded = false
+  package static var drawsWhenOccluded: Bool {
+    get { state.withLock { $0.drawsWhenOccluded } }
+    set { state.withLock { $0.drawsWhenOccluded = newValue } }
+  }
   /// Where to write the time of the first presented frame, as "frame <ns>".
-  nonisolated(unsafe) package static var firstFrameFile: String?
+  package static var firstFrameFile: String? {
+    get { state.withLock { $0.firstFrameFile } }
+    set { state.withLock { $0.firstFrameFile = newValue } }
+  }
   /// Where to write what every frame cost; see `FrameLog`.
-  nonisolated(unsafe) package static var frameLogFile: String?
+  package static var frameLogFile: String? {
+    get { state.withLock { $0.frameLogFile } }
+    set { state.withLock { $0.frameLogFile = newValue } }
+  }
 }

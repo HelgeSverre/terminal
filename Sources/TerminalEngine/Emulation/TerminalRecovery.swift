@@ -7,6 +7,8 @@ import Foundation
 /// block is written once, from its top left cell, between three
 /// noncharacters as `open keys middle text close`. They are not escape
 /// codes, and restoring reads nothing but a block's size from them.
+/// Unchecked Sendable: mutable cursor/buffer fields are created on the emulator
+/// owner and then mutated exclusively by a single background recovery queue.
 package final class TerminalRecoveryCapture: @unchecked Sendable {
   static let scaledOpen = Unicode.Scalar(0xFDD0)!, scaledMiddle = Unicode.Scalar(0xFDD1)!
   static let scaledClose = Unicode.Scalar(0xFDD2)!

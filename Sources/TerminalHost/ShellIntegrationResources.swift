@@ -11,6 +11,7 @@ private final class ShellIntegrationResourceAnchor {}
 public enum TerminalShellIntegration {
   #if SWIFT_PACKAGE
   private static let lock = NSLock()
+  // Guarded exclusively by `lock`; caches the materialized directory URL after disk setup.
   nonisolated(unsafe) private static var materializedURL: URL?
 
   private static let embeddedFiles: [(path: String, bytes: [UInt8])] = [

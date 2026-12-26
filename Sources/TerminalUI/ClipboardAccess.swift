@@ -10,17 +10,21 @@ package enum ClipboardAccessDecision {
 
 /// The user's answer to a program that asks to read the clipboard.
 public enum ClipboardReadAnswer: Sendable {
-  case deny, allowOnce, alwaysAllow
+  /// Refuse the read request.
+  case deny
+  /// Allow this single read request.
+  case allowOnce
+  /// Allow this and all subsequent read requests without prompting again.
+  case alwaysAllow
 }
 
-// The only native owner of OSC 52 policy and pasteboard writes. Programs may
-// write the clipboard without asking: this is a personal terminal, and a
-// prompt per write (or per pane) only got in the way. `decide` stays as a
-// seam so tests can hold or deny a request.
+/// Manages OSC 52 and OSC 5522 clipboard access policy and host pasteboard
+/// reads and writes for `TerminalCanvasView`.
 public final class ClipboardAccess {
   package typealias DecisionHandler = (
     ClipboardWriteRequest, NSWindow?, @escaping (ClipboardAccessDecision) -> Void
   ) -> (() -> Void)?
+  // Unchecked Sendable: mutable fields are confined to `MainActor` (`precondition(Thread.isMainThread)`).
   private final class Pending: @unchecked Sendable {
     package let request: ClipboardWriteRequest
     package weak var window: NSWindow?
@@ -34,6 +38,7 @@ public final class ClipboardAccess {
     }
   }
   package static let maximumPending = 4
+  /// The pasteboard read from and written to by this clipboard policy.
   public let pasteboard: NSPasteboard
   private let decide: DecisionHandler
   /// The app's rule: one refusal silences that session's later requests.
@@ -225,6 +230,7 @@ public final class ClipboardAccess {
     // `Session.selection` rejects synchronously before it schedules any main
     // completion. Do not supersede an already allowed OSC 52 write unless the
     // explicit copy was actually admitted to the owner queue.
+    // Unchecked Sendable: mutable `owner`, `permit`, and `observedChangeCount` are confined to `MainActor`.
     final class CopyState: @unchecked Sendable {
       weak var owner: ClipboardAccess?
       var permit: UInt64?
@@ -282,6 +288,7 @@ public final class ClipboardAccess {
           pending.writePermit = self.issueWritePermit()
           pending.pasteboardChangeCount = self.pasteboard.changeCount
         }
+        // Unchecked Sendable: weak `owner` is read exclusively on `MainActor`.
         final class OwnerBox: @unchecked Sendable {
           weak var owner: ClipboardAccess?
           init(_ owner: ClipboardAccess) { self.owner = owner }

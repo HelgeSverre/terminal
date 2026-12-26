@@ -3,6 +3,8 @@ import Foundation
 /// The descriptor cannot be reused until every source cancellation and every
 /// in-flight read/write/ioctl lease has retired. Closing is idempotent and does
 /// not execute the supplied close operation while holding the state lock.
+/// Unchecked Sendable: mutable `pendingSources`, `activeLeases`, `stopping`,
+/// and `retired` are guarded exclusively by `lock`.
 final class PTYDescriptorLifetime: @unchecked Sendable {
   private let lock = NSLock()
   private let descriptor: Int32

@@ -22,6 +22,7 @@ public enum TerminalEditMenu {
     return textOnlyKeys.contains { $0.key == key && $0.modifiers == modifiers }
   }
 
+  /// Creates a standard Edit menu wired to the terminal view's responder actions.
   public static func make() -> NSMenu {
     let menu = NSMenu(title: "Edit")
     func add(_ title: String, _ action: Selector, _ key: String,

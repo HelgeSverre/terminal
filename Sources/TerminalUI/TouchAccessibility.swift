@@ -87,6 +87,7 @@ extension TerminalCanvasView {
     ]
     return element
   }
+  /// Scrolls terminal history by one viewport page in response to VoiceOver scroll gestures.
   public override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
     guard let snapshot, direction == .up || direction == .down else { return false }
     session.scroll((direction == .up ? 1 : -1) * max(1, snapshot.rows.count - 1))

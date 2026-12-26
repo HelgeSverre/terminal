@@ -26,6 +26,7 @@ extension TerminalCanvasView {
   func modifiers(_ flags: NSEvent.ModifierFlags) -> UInt32 {
     NativeKeyMap.modifiers(flags)
   }
+  /// Handles hardware key presses, routing through IME composition or terminal key encoding.
   public override func keyDown(with event: NSEvent) {
     originatingKey = event
     defer { originatingKey = nil }
@@ -59,6 +60,7 @@ extension TerminalCanvasView {
     }
     return super.performKeyEquivalent(with: event)
   }
+  /// Reports hardware key releases for programs using Kitty keyboard event reporting.
   public override func keyUp(with event: NSEvent) {
     guard let delivered = terminalKeys.removeValue(forKey: event.keyCode) else { return }
     session.input(TerminalKeyEvent(
@@ -66,6 +68,7 @@ extension TerminalCanvasView {
       baseLayout: delivered.baseLayout, legacyText: delivered.legacyText, key: delivered.key,
       modifiers: modifiers(event.modifierFlags) & ~delivered.consumedModifiers, event: 2))
   }
+  /// Updates Command-hover link preview and reports modifier transitions for Kitty keyboard protocol.
   public override func flagsChanged(with event: NSEvent) {
     updateLinkHoverForCurrentPointer(modifiers: event.modifierFlags)
     guard let modifier = NativeKeyMap.modifierEvent(event) else { return }
@@ -87,6 +90,7 @@ extension TerminalCanvasView {
         modifiers: release.modifiers, event: 2))
     }
   }
+  /// Commits composed or typed text from AppKit's input manager to the terminal session.
   public func insertText(_ string: Any, replacementRange: NSRange) {
     guard !cancellingComposition else { return }
     let inserted = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
@@ -109,6 +113,7 @@ extension TerminalCanvasView {
     }
     inputContext?.invalidateCharacterCoordinates()
   }
+  /// Updates in-progress IME preedit marked text displayed at the terminal cursor.
   public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
     guard !cancellingComposition else { return }
     let text = (string as? NSAttributedString) ?? NSAttributedString(string: (string as? String) ?? "")
@@ -116,6 +121,7 @@ extension TerminalCanvasView {
     inputContext?.invalidateCharacterCoordinates()
     redraw()
   }
+  /// Finalizes and commits any active IME marked text to the terminal session.
   public func unmarkText() {
     let text = composition.text.string
     composition.clear()
@@ -143,15 +149,20 @@ extension TerminalCanvasView {
       snapshot.cursor.row, snapshot.cursor.col, value)
     return value
   }
+  /// Returns whether an IME composition preedit session is currently active.
   public func hasMarkedText() -> Bool { composition.hasText }
+  /// Returns the character range of active IME marked text, or `NSNotFound` when inactive.
   public func markedRange() -> NSRange {
     hasMarkedText()
       ? NSRange(location: 0, length: composition.text.length) : NSRange(location: NSNotFound, length: 0)
   }
+  /// Returns the selected range within active IME marked text.
   public func selectedRange() -> NSRange { composition.selection }
+  /// Returns the attributed string keys supported for IME preedit styling.
   public func validAttributesForMarkedText() -> [NSAttributedString.Key] {
     [.underlineStyle, .markedClauseSegment]
   }
+  /// Returns the attributed substring of active IME marked text for `range`.
   public func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?)
     -> NSAttributedString?
   {
@@ -162,6 +173,7 @@ extension TerminalCanvasView {
     actualRange?.pointee = r
     return composition.text.attributedSubstring(from: r)
   }
+  /// Returns the character index within active IME preedit text at screen `point`.
   public func characterIndex(for point: NSPoint) -> Int {
     guard let window, let preedit = preeditPresentation else { return NSNotFound }
     let local = convert(window.convertFromScreen(NSRect(origin: point, size: .zero)).origin, from: nil)
@@ -170,6 +182,7 @@ extension TerminalCanvasView {
     return preedit.characterIndex(row: row,
       column: Double((local.x * scale - CGFloat(insetPixels)) / CGFloat(cellWidth)))
   }
+  /// Returns the screen rectangle for placing IME candidate windows beside the cursor or preedit range.
   public func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
     actualRange?.pointee = NSRange(location: NSNotFound, length: 0)
     let cursor = snapshot?.cursor
@@ -183,6 +196,7 @@ extension TerminalCanvasView {
       width: pixels.width / scale, height: pixels.height / scale)
     return window?.convertToScreen(convert(rect, to: nil)) ?? .zero
   }
+  /// Translates AppKit standard editing commands (Return, Tab, Backspace, arrows, Escape) into terminal keys.
   public override func doCommand(by selector: Selector) {
     switch NSStringFromSelector(selector) {
     case "insertNewline:": send(key: 22)

@@ -5,6 +5,8 @@ import TerminalEngine
 /// Bridges tail-following snapshot publications from the session owner queue
 /// directly to `TerminalRendering`, avoiding a main-thread run-loop hop when
 /// view geometry and styling have not changed.
+/// Unchecked Sendable: mutable `dispatch`, `template`, `lastSubmission`, and
+/// `nextVersion` are guarded exclusively by `lock`.
 package final class FastRenderBridge: @unchecked Sendable {
   package struct GeometryStyle: Equatable {
     package let width: Int

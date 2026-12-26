@@ -3,7 +3,9 @@ import TerminalEngine
 
 /// What a host may change about a running session.
 public struct TerminalSessionConfiguration: Equatable, Sendable {
+  /// Maximum number of scrollback rows retained above the viewport (clamped to `0...50_000`).
   public let historyRows: Int
+  /// Whether sending keyboard input jumps the viewport back to live output.
   public let followTailOnInput: Bool
   /// The colors the terminal starts with. The view draws its cursor and
   /// selection from here too.
@@ -17,6 +19,7 @@ public struct TerminalSessionConfiguration: Equatable, Sendable {
   /// such emoji are then drawn in pieces.
   public var graphemeClustering = true
   package let selectionWordProfile: TerminalSelectionWordProfile
+  /// Creates a session configuration with optional scrollback, scroll-on-input, color scheme, and identity settings.
   public init(historyRows: Int = 50_000, followTailOnInput: Bool = true,
               colors: TerminalColorScheme = .standard, identity: TerminalIdentity = .helgeTerminal) {
     self.init(historyRows: historyRows, followTailOnInput: followTailOnInput, selectionWordProfile: .standard)

@@ -5,16 +5,34 @@ import Foundation
 /// whether to show it.
 public struct TerminalNotificationRequest: Equatable, Sendable {
   /// When OSC 99's `o` key lets the notification be shown.
-  public enum Occasion: Equatable, Sendable { case always, unfocused, invisible }
+  public enum Occasion: Equatable, Sendable {
+    /// Show the notification regardless of window focus or visibility.
+    case always
+    /// Show only when the terminal is not focused.
+    case unfocused
+    /// Show only when the terminal is not visible.
+    case invisible
+  }
   /// OSC 99's `u` key: 0 low, 1 normal, 2 critical.
-  public enum Urgency: Equatable, Sendable { case low, normal, critical }
+  public enum Urgency: Equatable, Sendable {
+    /// Low-priority notification (`u=0`).
+    case low
+    /// Normal-priority notification (`u=1`, default).
+    case normal
+    /// High-priority or critical notification (`u=2`).
+    case critical
+  }
 
   /// OSC 99's `i` key; nil for an unidentified notification, which never
   /// replaces another.
   public var identifier: String?
+  /// Sanitized notification title text.
   public var title = ""
+  /// Sanitized notification body text, or empty if only a title was provided.
   public var body = ""
+  /// Condition under which the notification should be displayed.
   public var occasion = Occasion.always
+  /// Urgency level requested by the program.
   public var urgency = Urgency.normal
   /// Clicking the notification focuses the pane (OSC 99 `a=focus`, the default).
   public var focusesOnActivation = true
@@ -23,6 +41,7 @@ public struct TerminalNotificationRequest: Equatable, Sendable {
   /// Close the notification with `identifier` instead of posting (`p=close`).
   public var closes = false
 
+  /// Creates an empty notification request with default options.
   public init() {}
 
   /// What the program reads when the user clicks a notification that asked

@@ -122,4 +122,5 @@ let package = Package(
     // The updater. Pinned exactly: it installs software on the user's machine.
     .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
   ],
-  targets: libraries + application + testTools)
+  targets: libraries + application + testTools,
+  swiftLanguageModes: [.v6])

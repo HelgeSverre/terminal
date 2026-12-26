@@ -2,6 +2,9 @@ import Foundation
 
 /// Read-source state belongs exclusively to one shared serial IO lane. Owner
 /// notifications are coalesced; descriptor operations use generation leases.
+/// Unchecked Sendable: mutable `notificationPending`, `stopped`,
+/// `writeBlocked`, and `paused` are guarded by `lock`; `suspended` and
+/// `cancelled` are confined to `Self.lane`.
 final class PTYReadEndpoint: @unchecked Sendable {
   private static let lane = DispatchQueue(label: "no.helgesverre.terminal.shared-io", qos: .userInteractive)
   private let lock = NSLock()

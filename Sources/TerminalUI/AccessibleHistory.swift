@@ -37,6 +37,7 @@ final class AccessibleHistory: NSAccessibilityElement {
     setAccessibilityLabel("Terminal output history; \(page.rows.count) rows\(clipped)")
   }
   private nonisolated func onMain<T>(_ body: @MainActor (AccessibleHistory) -> T) -> T {
+    // Local stack bindings bridged into `MainActor.assumeIsolated` (AppKit accessibility runs on main thread).
     nonisolated(unsafe) let this = self
     nonisolated(unsafe) var result: T!
     MainActor.assumeIsolated { result = body(this) }

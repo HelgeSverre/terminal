@@ -15,6 +15,8 @@ package enum TerminalDownloadBridge {
   package static func takeAll(core pointer: OpaquePointer) -> [TerminalDownload] { core(pointer)?.takeDownloads() ?? [] }
 }
 
+// Unchecked Sendable: mutable `task` is transferred sequentially between the
+// emulator owner queue and the search worker queue, never accessed concurrently.
 package final class TerminalSearchToken: @unchecked Sendable {
   // The task contains only immutable page snapshots while it is with the
   // worker. The core is consulted exclusively by fill/accept on its owner.

@@ -3,7 +3,9 @@ import Foundation
 /// A file received through OSC 1337. Receiving it never opens or writes a path.
 /// The embedding application decides whether and where to save these bytes.
 public struct TerminalDownload: Sendable {
+  /// Sanitized basename suggested by the sender, never containing path separators.
   public let suggestedFilename: String
+  /// Decoded payload bytes offered by the remote program.
   public let data: Data
 }
 
@@ -16,6 +18,7 @@ package struct TerminalPendingDownload: Sendable {
 
 /// Reset invalidates the generation even after a file has left the pending
 /// queue but is still waiting for a host's main-actor delivery.
+/// Unchecked Sendable: mutable `valid` is guarded exclusively by `lock`.
 package final class TerminalDownloadGeneration: @unchecked Sendable {
   private let lock = NSLock()
   private var valid = true

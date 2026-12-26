@@ -1,192 +1,174 @@
 import Foundation
+import os
 
-package final class RendererMetrics: @unchecked Sendable {
-  private static let lock = NSLock()
-  nonisolated(unsafe) private static var count: UInt64 = 0
-  nonisolated(unsafe) private static var mismatchedDrawables: UInt64 = 0
-  nonisolated(unsafe) private static var mismatchedPresents: UInt64 = 0
-  nonisolated(unsafe) private static var droppedStaleFrames: UInt64 = 0
-  nonisolated(unsafe) private static var visibleGlyphDrops: UInt64 = 0
-  nonisolated(unsafe) private static var exactGlyphFallbacks: UInt64 = 0
-  nonisolated(unsafe) private static var substituteGlyphFallbacks: UInt64 = 0
-  nonisolated(unsafe) private static var inFlightGlyphs: UInt64 = 0
-  nonisolated(unsafe) private static var oversizedGlyphFallbacks: UInt64 = 0
-  nonisolated(unsafe) private static var peakGlyphFallbackBytes: UInt64 = 0
-  nonisolated(unsafe) private static var peakGlyphFallbackCount: UInt64 = 0
-  nonisolated(unsafe) private static var droppedQuadBuffers: UInt64 = 0
-  nonisolated(unsafe) private static var peakAtlasPages: UInt64 = 0
-  // A submission is recorded before command.commit().  Native diagnostics that
-  // install a marked overlay need the complementary completion sequence to
-  // distinguish that overlay's render from the preceding PTY snapshot.
-  nonisolated(unsafe) private static var completedCount: UInt64 = 0
-  nonisolated(unsafe) private static var preparation: [Double] = []
-  nonisolated(unsafe) private static var gpu: [Double] = []
-  nonisolated(unsafe) private static var errors = 0
-  nonisolated(unsafe) private static var residency: [String: Any] = [:]
-  nonisolated(unsafe) private static var currentGlyphRevision: UInt64 = 0
-  nonisolated(unsafe) private static var currentGlyphSubstitutes: UInt64 = 0
-  nonisolated(unsafe) private static var completedGlyphRevision: UInt64 = 0
-  nonisolated(unsafe) private static var completedGlyphSubstitutes: UInt64 = 0
+package enum RendererMetrics {
+  private struct State: Sendable {
+    var count: UInt64 = 0
+    var mismatchedDrawables: UInt64 = 0
+    var mismatchedPresents: UInt64 = 0
+    var droppedStaleFrames: UInt64 = 0
+    var visibleGlyphDrops: UInt64 = 0
+    var exactGlyphFallbacks: UInt64 = 0
+    var substituteGlyphFallbacks: UInt64 = 0
+    var inFlightGlyphs: UInt64 = 0
+    var oversizedGlyphFallbacks: UInt64 = 0
+    var peakGlyphFallbackBytes: UInt64 = 0
+    var peakGlyphFallbackCount: UInt64 = 0
+    var droppedQuadBuffers: UInt64 = 0
+    var peakAtlasPages: UInt64 = 0
+    // A submission is recorded before command.commit().  Native diagnostics that
+    // install a marked overlay need the complementary completion sequence to
+    // distinguish that overlay's render from the preceding PTY snapshot.
+    var completedCount: UInt64 = 0
+    var preparation: [Double] = []
+    var gpu: [Double] = []
+    var errors = 0
+    var residency: GlyphResidency.Diagnostics?
+    var currentGlyphRevision: UInt64 = 0
+    var currentGlyphSubstitutes: UInt64 = 0
+    var completedGlyphRevision: UInt64 = 0
+    var completedGlyphSubstitutes: UInt64 = 0
+    // `--first-frame-file PATH` asks for the time of the process's first
+    // presented frame, for startup measurement: one line, "frame <ns>", on the
+    // CLOCK_UPTIME_RAW clock.
+    var firstFrameFile: String? = RenderingDiagnostics.firstFrameFile
+  }
+
+  private static let state = OSAllocatedUnfairLock(initialState: State())
+
   static func beginGlyphFrame(revision: UInt64) {
-    lock.lock()
-    currentGlyphRevision = revision
-    currentGlyphSubstitutes = 0
-    lock.unlock()
+    state.withLock {
+      $0.currentGlyphRevision = revision
+      $0.currentGlyphSubstitutes = 0
+    }
   }
   static func completeGlyphFrame(revision: UInt64) {
-    lock.lock()
-    guard currentGlyphRevision == revision else { lock.unlock(); return }
-    completedGlyphRevision = revision
-    completedGlyphSubstitutes = currentGlyphSubstitutes
-    lock.unlock()
+    state.withLock {
+      guard $0.currentGlyphRevision == revision else { return }
+      $0.completedGlyphRevision = revision
+      $0.completedGlyphSubstitutes = $0.currentGlyphSubstitutes
+    }
   }
   static func recordResidency(_ value: GlyphResidency.Diagnostics) {
-    lock.lock()
-    residency = ["resident_bytes": value.residentBytes, "reservations": value.reservations,
-      "direct_bytes": value.directFallbackBytes, "denied_allocations": value.deniedAllocations,
-      "pending_jobs": value.pendingJobs, "queued_uploads": value.queuedUploads,
-      "capacity_waiting": value.capacityWaiting, "quiescent": value.quiescent]
-    lock.unlock()
+    state.withLock { $0.residency = value }
   }
   /// Cells drawn without their glyph since the start, in every pane.
   static func missingGlyphs() -> (loading: UInt64, outlined: UInt64) {
-    lock.lock()
-    defer { lock.unlock() }
-    return (inFlightGlyphs, substituteGlyphFallbacks)
+    state.withLock { ($0.inFlightGlyphs, $0.substituteGlyphFallbacks) }
   }
   static func record(preparationMs: Double) {
-    lock.lock()
-    count += 1
-    if preparation.count == 128 { preparation.removeFirst() }
-    preparation.append(preparationMs)
-    lock.unlock()
+    state.withLock {
+      $0.count += 1
+      if $0.preparation.count == 128 { $0.preparation.removeFirst() }
+      $0.preparation.append(preparationMs)
+    }
   }
   static func completed(gpuMs: Double, error: Bool) {
-    lock.lock()
-    completedCount &+= 1
-    if gpuMs > 0 {
-      if gpu.count == 128 { gpu.removeFirst() }
-      gpu.append(gpuMs)
+    state.withLock {
+      $0.completedCount &+= 1
+      if gpuMs > 0 {
+        if $0.gpu.count == 128 { $0.gpu.removeFirst() }
+        $0.gpu.append(gpuMs)
+      }
+      if error { $0.errors += 1 }
     }
-    if error { errors += 1 }
-    lock.unlock()
   }
   static func recordDrawable(
     requestWidth: Int, requestHeight: Int, drawableWidth: Int, drawableHeight: Int
   ) -> Bool {
     let matches = requestWidth == drawableWidth && requestHeight == drawableHeight
     guard !matches else { return true }
-    lock.lock()
-    mismatchedDrawables += 1
-    lock.unlock()
+    state.withLock { $0.mismatchedDrawables += 1 }
     return false
   }
   static func recordStaleFrameDrop() {
-    lock.lock()
-    droppedStaleFrames += 1
-    lock.unlock()
+    state.withLock { $0.droppedStaleFrames += 1 }
   }
-  // `--first-frame-file PATH` asks for the time of the process's first
-  // presented frame, for startup measurement: one line, "frame <ns>", on the
-  // CLOCK_UPTIME_RAW clock.
-  nonisolated(unsafe) private static var firstFrameFile: String? = RenderingDiagnostics.firstFrameFile
   static func recordPresentation(
     requestWidth: Int, requestHeight: Int, drawableWidth: Int, drawableHeight: Int
   ) {
-    lock.lock()
-    let file = firstFrameFile
-    firstFrameFile = nil
-    lock.unlock()
+    let file = state.withLock { current -> String? in
+      let path = current.firstFrameFile
+      current.firstFrameFile = nil
+      return path
+    }
     if let file {
       try? "frame \(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))\n".write(toFile: file, atomically: true, encoding: .utf8)
     }
     guard requestWidth != drawableWidth || requestHeight != drawableHeight else { return }
-    lock.lock()
-    mismatchedPresents += 1
-    lock.unlock()
+    state.withLock { $0.mismatchedPresents += 1 }
   }
   package static func mismatchedPresentations() -> UInt64 {
-    lock.lock()
-    defer { lock.unlock() }
-    return mismatchedPresents
+    state.withLock { $0.mismatchedPresents }
   }
   package static func staleFrameDropCount() -> UInt64 {
-    lock.lock()
-    defer { lock.unlock() }
-    return droppedStaleFrames
+    state.withLock { $0.droppedStaleFrames }
   }
   static func recordVisibleGlyphDrop() {
-    lock.lock()
-    visibleGlyphDrops += 1
-    lock.unlock()
+    state.withLock { $0.visibleGlyphDrops += 1 }
   }
   static func recordExactGlyphFallback() {
-    lock.lock()
-    exactGlyphFallbacks += 1
-    lock.unlock()
+    state.withLock { $0.exactGlyphFallbacks += 1 }
   }
   static func recordSubstituteGlyphFallback() {
-    lock.lock()
-    substituteGlyphFallbacks += 1
-    currentGlyphSubstitutes += 1
-    lock.unlock()
+    state.withLock {
+      $0.substituteGlyphFallbacks += 1
+      $0.currentGlyphSubstitutes += 1
+    }
   }
   // An in-flight cell is not yet showing its glyph either, so it also counts
   // toward the frame's substitutes: readiness checks keep their meaning.
   static func recordInFlightGlyph() {
-    lock.lock()
-    inFlightGlyphs += 1
-    currentGlyphSubstitutes += 1
-    lock.unlock()
+    state.withLock {
+      $0.inFlightGlyphs += 1
+      $0.currentGlyphSubstitutes += 1
+    }
   }
   static func recordOversizedGlyphFallback() {
-    lock.lock()
-    oversizedGlyphFallbacks += 1
-    lock.unlock()
+    state.withLock { $0.oversizedGlyphFallbacks += 1 }
   }
   static func recordGlyphFallbackFrame(bytes: Int, count: Int) {
-    lock.lock()
-    peakGlyphFallbackBytes = max(peakGlyphFallbackBytes, UInt64(bytes))
-    peakGlyphFallbackCount = max(peakGlyphFallbackCount, UInt64(count))
-    lock.unlock()
+    state.withLock {
+      $0.peakGlyphFallbackBytes = max($0.peakGlyphFallbackBytes, UInt64(bytes))
+      $0.peakGlyphFallbackCount = max($0.peakGlyphFallbackCount, UInt64(count))
+    }
   }
   static func recordQuadBufferDrop(_ count: Int) {
-    lock.lock()
-    droppedQuadBuffers += UInt64(count)
-    lock.unlock()
+    state.withLock { $0.droppedQuadBuffers += UInt64(count) }
   }
   static func recordAtlasPages(_ count: Int) {
-    lock.lock()
-    peakAtlasPages = max(peakAtlasPages, UInt64(count))
-    lock.unlock()
+    state.withLock { $0.peakAtlasPages = max($0.peakAtlasPages, UInt64(count)) }
   }
   package static func submissions() -> UInt64 {
-    lock.lock()
-    defer { lock.unlock() }
-    return count
+    state.withLock { $0.count }
   }
   package static func report() -> [String: Any] {
-    lock.lock()
-    defer { lock.unlock() }
+    let snapshot = state.withLock { $0 }
+    let residency: [String: Any] = snapshot.residency.map { value in
+      ["resident_bytes": value.residentBytes, "reservations": value.reservations,
+       "direct_bytes": value.directFallbackBytes, "denied_allocations": value.deniedAllocations,
+       "pending_jobs": value.pendingJobs, "queued_uploads": value.queuedUploads,
+       "capacity_waiting": value.capacityWaiting, "quiescent": value.quiescent]
+    } ?? [:]
     return [
-      "submissions": count, "preparation_ms": preparation, "gpu_command_ms": gpu,
-      "completed_submissions": completedCount,
-      "command_errors": errors, "font": TerminalFont.family, "attachment": "BGRA8Unorm_sRGB",
+      "submissions": snapshot.count, "preparation_ms": snapshot.preparation, "gpu_command_ms": snapshot.gpu,
+      "completed_submissions": snapshot.completedCount,
+      "command_errors": snapshot.errors, "font": TerminalFont.family, "attachment": "BGRA8Unorm_sRGB",
       "glyph_atlas": "premultiplied linear RGBA8Unorm",
-      "mismatched_drawables": mismatchedDrawables,
-      "mismatched_presents": mismatchedPresents,
-      "dropped_stale_frames": droppedStaleFrames,
-      "visible_glyph_drops": visibleGlyphDrops,
-      "exact_glyph_fallbacks": exactGlyphFallbacks,
-      "substitute_glyph_fallbacks": substituteGlyphFallbacks,
-      "in_flight_glyphs": inFlightGlyphs,
-      "oversized_glyph_fallbacks": oversizedGlyphFallbacks,
-      "peak_glyph_fallback_bytes": peakGlyphFallbackBytes,
-      "peak_glyph_fallback_count": peakGlyphFallbackCount,
-      "dropped_quad_buffers": droppedQuadBuffers,
-      "peak_atlas_pages": peakAtlasPages,
-      "last_completed_glyph_revision": completedGlyphRevision,
-      "last_completed_substitutes": completedGlyphSubstitutes,
+      "mismatched_drawables": snapshot.mismatchedDrawables,
+      "mismatched_presents": snapshot.mismatchedPresents,
+      "dropped_stale_frames": snapshot.droppedStaleFrames,
+      "visible_glyph_drops": snapshot.visibleGlyphDrops,
+      "exact_glyph_fallbacks": snapshot.exactGlyphFallbacks,
+      "substitute_glyph_fallbacks": snapshot.substituteGlyphFallbacks,
+      "in_flight_glyphs": snapshot.inFlightGlyphs,
+      "oversized_glyph_fallbacks": snapshot.oversizedGlyphFallbacks,
+      "peak_glyph_fallback_bytes": snapshot.peakGlyphFallbackBytes,
+      "peak_glyph_fallback_count": snapshot.peakGlyphFallbackCount,
+      "dropped_quad_buffers": snapshot.droppedQuadBuffers,
+      "peak_atlas_pages": snapshot.peakAtlasPages,
+      "last_completed_glyph_revision": snapshot.completedGlyphRevision,
+      "last_completed_substitutes": snapshot.completedGlyphSubstitutes,
       "glyph_residency": residency,
     ]
   }

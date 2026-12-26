@@ -5,6 +5,7 @@ import Foundation
 /// bundled symbols, then the fallback CoreText picks for it, as the renderer
 /// does. A program asks this with OSC 7771 or APC 25a1 to avoid tofu. Answers
 /// are looked up in the fonts' character maps and cached, never rasterized.
+/// Unchecked Sendable: mutable `known` cache is guarded exclusively by `lock`.
 final class GlyphCoverage: @unchecked Sendable {
   let family: String?
   private let font: CTFont
