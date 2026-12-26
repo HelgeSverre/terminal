@@ -457,9 +457,8 @@ public final class TerminalRendering: @unchecked Sendable {
     requestDrawables(demands)
     submit(submission)
   }
-  /// A failed frame quiesces the surface until the view asks again. A frame
-  /// dropped for a stale drawable leaves the request pending so the next
-  /// drawable of the current size retries it.
+  /// A failed frame or a frame dropped for a size-mismatched drawable quiesces
+  /// the surface until the view sends a new request.
   private func finishedWithoutSubmission(surface lease: SurfaceLease, generation: UInt64, failed: Bool) {
     surfacesLock.lock()
     if var surface = surfaces[lease.id] {
@@ -1116,7 +1115,7 @@ public final class TerminalRendering: @unchecked Sendable {
       requestWidth: request.width, requestHeight: request.height,
       drawableWidth: drawableWidth, drawableHeight: drawableHeight)
     // The drawable was supplied for a different viewport size than this
-    // request. Drop it and keep the request for the next drawable.
+    // request. Drop it and wait for a new request with the current size.
     // This does not synchronize layer geometry with drawable presentation.
     guard matchesRequest else {
       RendererMetrics.recordStaleFrameDrop()

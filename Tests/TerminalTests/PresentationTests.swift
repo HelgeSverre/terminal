@@ -163,8 +163,12 @@ import TerminalInterop
     gate.failed(submittedGeneration: 1, currentGeneration: 2)
     #expect(!gate.blocked, "an older failed frame cannot suppress a new view request")
     gate.finished(.staleDrawable, submittedGeneration: 2, currentGeneration: 2)
-    #expect(!gate.blocked, "a drawable of the old size is replaced, not treated as a GPU failure")
-    gate.finished(.failed, submittedGeneration: 2, currentGeneration: 2)
+    #expect(gate.blocked, "a size-mismatched drawable waits for a new request instead of spinning")
+    gate.requested()
+    #expect(!gate.blocked)
+    gate.finished(.staleDrawable, submittedGeneration: 2, currentGeneration: 3)
+    #expect(!gate.blocked, "an older stale drawable cannot suppress a newer request")
+    gate.finished(.failed, submittedGeneration: 3, currentGeneration: 3)
     #expect(gate.blocked)
   }
 
