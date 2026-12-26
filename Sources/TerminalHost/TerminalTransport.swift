@@ -39,11 +39,18 @@ public final class TerminalConnection: @unchecked Sendable {
   private let lock = NSLock()
   private var ended = false
   private var storedFailure: Error?
+  private var storedResizeRequest: (@Sendable (Int, Int) -> Void)?
   private var pending = 0
   /// Inbound queue only.
   private var descriptorClosed = false
   private var reader: DispatchSourceRead?
 
+  /// Callback installed by the owning session to forward transport-initiated
+  /// resize hints without retaining the session.
+  var onResizeRequest: (@Sendable (Int, Int) -> Void)? {
+    get { lock.lock(); defer { lock.unlock() }; return storedResizeRequest }
+    set { lock.lock(); storedResizeRequest = newValue; lock.unlock() }
+  }
   /// The error the transport ended with, if any.
   var failure: Error? {
     lock.lock(); defer { lock.unlock() }
@@ -79,7 +86,7 @@ public final class TerminalConnection: @unchecked Sendable {
     source.setCancelHandler { [self] in
       transport.close()
       self.transport = nil
-      lock.lock(); ended = true; lock.unlock()
+      lock.lock(); ended = true; storedResizeRequest = nil; lock.unlock()
       inbound.async { [self] in
         Darwin.close(descriptor)
         descriptorClosed = true
@@ -95,6 +102,18 @@ public final class TerminalConnection: @unchecked Sendable {
       lock.lock(); let over = ended; lock.unlock()
       if !over { transport?.resize(columns: columns, rows: rows, pixelWidth: pixelWidth, pixelHeight: pixelHeight) }
     }
+  }
+
+  /// Hints to the hosting session that the transport wants the terminal grid
+  /// resized to `columns` by `rows`. Values outside `1...4096` (or exceeding
+  /// 1,048,576 cells) and calls after the connection ends are ignored.
+  public func requestResize(columns: Int, rows: Int) {
+    guard (1...4096).contains(columns), (1...4096).contains(rows),
+          columns <= 1_048_576 / rows else { return }
+    lock.lock()
+    let handler = ended ? nil : storedResizeRequest
+    lock.unlock()
+    handler?(columns, rows)
   }
 
   /// Output from the far end, for the terminal to show. Returns at once;

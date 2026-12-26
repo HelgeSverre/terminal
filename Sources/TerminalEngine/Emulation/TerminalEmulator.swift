@@ -168,6 +168,24 @@ package final class TerminalEmulator {
   @exclusivity(unchecked) var inBandResize = false
   @exclusivity(unchecked) var currentDirectory: String?
   @exclusivity(unchecked) var commandHistory = TerminalCommandHistory()
+  /// Pending OSC 133 events waiting for the host. Bounded to 256 events,
+  /// dropping the oldest when full, so an idle consumer or flood cannot grow
+  /// this queue without limit.
+  @exclusivity(unchecked) var pendingCommandEvents: [TerminalCommandEvent] = []
+  static let maximumCommandEvents = 256
+  package func recordCommandEvent(_ event: TerminalCommandEvent) {
+    if pendingCommandEvents.count >= Self.maximumCommandEvents {
+      pendingCommandEvents.removeFirst(pendingCommandEvents.count - Self.maximumCommandEvents + 1)
+    }
+    pendingCommandEvents.append(event)
+  }
+  package func takeCommandEvents() -> [TerminalCommandEvent] {
+    defer { pendingCommandEvents.removeAll(keepingCapacity: pendingCommandEvents.capacity <= Self.maximumCommandEvents) }
+    return pendingCommandEvents
+  }
+  @exclusivity(unchecked) var customOSC = TerminalCustomOSC()
+  package func setObservedOSCCodes(_ codes: Set<Int>) { customOSC.setObservedCodes(codes) }
+  package func takeOSCEvents() -> [TerminalOSCEvent] { customOSC.takeEvents() }
   @exclusivity(unchecked) var applicationCursor = false
   @exclusivity(unchecked) var applicationKeypad = false
   @exclusivity(unchecked) var bracketedPaste = false
@@ -1124,6 +1142,28 @@ package final class TerminalEmulator {
       s.cursorColumn = min(max(s.cursorColumn, horizontalMargins.left), horizontalMargins.right)
     }
     s.pendingWrap = s.savedPendingWrap && autoWrap; screen = s; changed()
+  }
+  /// Performs a hard terminal reset (RIS), discarding in-flight parser state
+  /// and pending host event queues while keeping host configuration intact.
+  package func hardReset() {
+    parser = .ground
+    utf8 = TerminalText.UTF8Decoder()
+    sequenceBytes.removeAll(keepingCapacity: sequenceBytes.capacity <= 65_536)
+    csiBytes.removeAll(keepingCapacity: true)
+    csiUTF8Count = 0
+    decodedScalarCount = 0
+    decodedScalarStart = 0
+    replies.removeAll(keepingCapacity: true)
+    clipboardRequests.removeAll(keepingCapacity: true)
+    clipboardReads.removeAll()
+    pendingClipboardRequests.removeAll()
+    reset()
+    pendingCommandEvents.removeAll(keepingCapacity: pendingCommandEvents.capacity <= Self.maximumCommandEvents)
+    customOSC.clearQueue()
+    notificationRequests.removeAll()
+    bells = 0
+    downloads.clear()
+    changed(history: true, document: true)
   }
   private func reset() {
     commandHistory = TerminalCommandHistory()

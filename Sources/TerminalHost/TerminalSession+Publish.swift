@@ -28,6 +28,10 @@ struct MainDeliveryState {
     return Self.coalesceNanoseconds - elapsed
   }
 
+  mutating func reset() {
+    lastDeliveryUptime = 0
+  }
+
   mutating func record(_ snapshot: TerminalSnapshot, at now: UInt64) {
     lastDeliveryUptime = now
     lastTitle = snapshot.title

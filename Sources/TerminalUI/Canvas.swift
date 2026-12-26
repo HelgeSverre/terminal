@@ -635,6 +635,10 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   @objc public func clearScreen(_ sender: Any?) {
     session.clearDisplay()
   }
+  /// Performs a hard terminal reset on the underlying session.
+  @objc public func resetTerminal(_ sender: Any?) {
+    session.reset()
+  }
   /// Pastes text from the configured `ClipboardAccess` pasteboard (falling
   /// back to the general pasteboard when `clipboard` is nil). A program that
   /// set mode 5522 is told the clipboard's MIME types instead and reads what

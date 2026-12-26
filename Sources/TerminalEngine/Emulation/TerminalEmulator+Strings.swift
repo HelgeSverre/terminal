@@ -21,6 +21,12 @@ extension TerminalEmulator {
       let parts = decoded.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false)
       let command = parts.first.map(String.init) ?? ""
       let value = parts.count > 1 ? String(parts[1]) : ""
+      if !command.isEmpty, let code = Int(command) {
+        // Record observed numeric OSC payloads before built-in dispatch so
+        // early returns (for example OSC 9;4 when notifications are off) do
+        // not drop observed events. Clipboard codes 52/5522 stay excluded.
+        customOSC.record(code: code, payload: value)
+      }
       if command == "0" || command == "2" {
         title = sanitizedTitle(value); if command == "0" { iconTitle = title }
         changed(document: false, screen: false)
@@ -56,8 +62,9 @@ extension TerminalEmulator {
         changed(document: false, screen: false)
       }
       else if command == "133" {
-        if !usingAlternate {
-          commandHistory.marker(value, row: screen.rows[screen.cursorRow].id, directory: currentDirectory)
+        if !usingAlternate,
+           let event = commandHistory.marker(value, row: screen.rows[screen.cursorRow].id, directory: currentDirectory) {
+          recordCommandEvent(event)
         }
         let marker = value.split(separator: ";", omittingEmptySubsequences: false).first
         var current = screen

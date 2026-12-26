@@ -12,6 +12,14 @@ public struct TerminalCommandRecord: Equatable, Sendable {
   public var completed: Bool
 }
 
+/// A shell-reported command lifecycle marker from OSC 133.
+public enum TerminalCommandEvent: Equatable, Sendable {
+  case promptStarted(rowID: UInt64, directory: String?)
+  case promptInputReady(rowID: UInt64)
+  case commandStarted(TerminalCommandRecord)
+  case commandFinished(TerminalCommandRecord)
+}
+
 /// Fixed metadata budget independent of the terminal's scrollback budget.
 package struct TerminalCommandHistory {
   package static let limit = 512
@@ -37,27 +45,34 @@ package struct TerminalCommandHistory {
     if let prompt = pendingPrompt { pendingPrompt = (rows[prompt.row] ?? prompt.row, prompt.directory) }
   }
 
-  package mutating func marker(_ value: String, row: UInt64, directory: String?) {
+  @discardableResult
+  package mutating func marker(_ value: String, row: UInt64, directory: String?) -> TerminalCommandEvent? {
     let fields = value.split(separator: ";", omittingEmptySubsequences: false)
     switch fields.first {
-    case "A": pendingPrompt = (row, directory); running = false
-    case "B": break
+    case "A":
+      pendingPrompt = (row, directory); running = false
+      return .promptStarted(rowID: row, directory: directory)
+    case "B":
+      return .promptInputReady(rowID: row)
     case "C":
-      guard !running else { return }
+      guard !running else { return nil }
       let prompt = pendingPrompt ?? (row, directory)
-      records.append(TerminalCommandRecord(promptRowID: prompt.0, commandRowID: row,
-        endRowID: nil, exitStatus: nil, directory: prompt.1, completed: false))
+      let record = TerminalCommandRecord(promptRowID: prompt.0, commandRowID: row,
+        endRowID: nil, exitStatus: nil, directory: prompt.1, completed: false)
+      records.append(record)
       if records.count > Self.limit { records.removeFirst(records.count - Self.limit) }
       running = true; pendingPrompt = nil
+      return .commandStarted(record)
     case "D":
-      guard running, !records.isEmpty else { return }
+      guard running, !records.isEmpty else { return nil }
       records[records.count - 1].endRowID = row
       if fields.count > 1, let status = Int(fields[1]), (0...255).contains(status) {
         records[records.count - 1].exitStatus = status
       }
       records[records.count - 1].completed = true
       running = false
-    default: break
+      return .commandFinished(records[records.count - 1])
+    default: return nil
     }
   }
 }

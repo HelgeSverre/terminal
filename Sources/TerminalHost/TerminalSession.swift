@@ -34,6 +34,7 @@ public final class TerminalSession: @unchecked Sendable {
     case searchNavigate(Bool, @MainActor (HistorySearchPosition?) -> Void)
     case searchClear
     case clearDisplay
+    case reset(UInt64)
     case probe(UInt64, @MainActor (Double) -> Void)
     case clipboardDecision(UInt64, Bool, @MainActor (Bool) -> Void)
     case recoveryCheckpoint(Bool, @MainActor (String?, Int, Double?) -> Void)
@@ -73,6 +74,7 @@ public final class TerminalSession: @unchecked Sendable {
   private let transport: TerminalTransport?
   var connection: TerminalConnection?
   private let awaitsGrid: Bool
+  private let initialGrid: (columns: Int, rows: Int)?
   /// The core exists and the child is still to be started.
   private var awaitingGrid = false
   private var exitStatus: Int32 = 0
@@ -92,8 +94,16 @@ public final class TerminalSession: @unchecked Sendable {
   var core: TerminalEmulator?
   /// Owner queue only; given to the emulator when it starts.
   private var notificationsAvailable = false
+  private var observedOSCCodes: Set<Int> = []
   private var pointerShapes: Set<String> = []
   private var glyphCoverage: (@Sendable (UInt32) -> Bool)?
+  private let eventLock = NSLock()
+  private var requestedEventGeneration: UInt64 = 0
+  /// Owner queue only.
+  private var activeEventGeneration: UInt64 = 0
+  private let streamTapLock = NSLock()
+  private var storedOnOutput: (@Sendable (Data, UInt64) -> Void)?
+  private var storedOnInput: (@Sendable (Data, UInt64) -> Void)?
   var master: Int32 = -1
   var pid: Int32 = -1
   var reaped = false
@@ -149,6 +159,7 @@ public final class TerminalSession: @unchecked Sendable {
   var deliveryScheduled = false
   /// The working directory the child last reported, as an OSC 7 location.
   @MainActor package internal(set) var deliveredDirectory: String?
+  @MainActor private var deliveredGridSize: (columns: Int, rows: Int)?
   private lazy var historySearch = HistorySearch(session: self)
   /// Identifies this session's clipboard requests, for a host that scopes
   /// a paste event's password to the session.
@@ -180,6 +191,39 @@ public final class TerminalSession: @unchecked Sendable {
   /// A desktop notification the program asked for (OSC 9, 777 or 99), or
   /// its request to close one. The host decides whether to show it.
   public var onNotification: (@MainActor (TerminalNotificationRequest) -> Void)?
+  /// Shell-reported OSC 133 command lifecycle markers, delivered on the main actor.
+  public var onCommandEvent: (@MainActor (TerminalCommandEvent) -> Void)?
+  /// Observed numeric OSC events configured with `setObservedOSCCodes(_:)`,
+  /// delivered on the main actor. Clipboard codes 52 and 5522 are never emitted.
+  public var onOSCEvent: (@MainActor (TerminalOSCEvent) -> Void)?
+  /// Called on the main actor whenever the committed grid `(columns, rows)` changes.
+  public var onResize: (@MainActor (Int, Int) -> Void)?
+  /// Called on the main actor when a `TerminalTransport` asks for a grid resize
+  /// via `TerminalConnection.requestResize(columns:rows:)`.
+  public var onTransportResizeRequest: (@MainActor (Int, Int) -> Void)?
+  /// Read-only tap invoked off the main actor with each raw byte chunk read
+  /// from the PTY or transport and its monotonic uptime timestamp in nanoseconds.
+  public var onOutput: (@Sendable (Data, UInt64) -> Void)? {
+    get { streamTapLock.lock(); defer { streamTapLock.unlock() }; return storedOnOutput }
+    set { streamTapLock.lock(); storedOnOutput = newValue; streamTapLock.unlock() }
+  }
+  /// Opt-in read-only tap invoked off the main actor with raw bytes written to
+  /// the PTY or transport and a monotonic uptime timestamp in nanoseconds.
+  /// Disabled (`nil`) by default.
+  public var onInput: (@Sendable (Data, UInt64) -> Void)? {
+    get { streamTapLock.lock(); defer { streamTapLock.unlock() }; return storedOnInput }
+    set { streamTapLock.lock(); storedOnInput = newValue; streamTapLock.unlock() }
+  }
+  /// Configures which numeric OSC codes are delivered to `onOSCEvent`.
+  /// Clipboard codes (`52` and `5522`) are always excluded.
+  public func setObservedOSCCodes(_ codes: Set<Int>) {
+    let filtered = codes.subtracting(TerminalCustomOSC.excludedCodes).filter { $0 >= 0 }
+    readBroker.submit { [self] in
+      guard observedOSCCodes != filtered else { return }
+      observedOSCCodes = filtered
+      core?.setObservedOSCCodes(filtered)
+    }
+  }
   /// The OSC 22 pointer shapes the view shows; a program can set only these.
   package func setPointerShapes(_ shapes: Set<String>) {
     readBroker.submit { [self] in
@@ -236,18 +280,26 @@ public final class TerminalSession: @unchecked Sendable {
   /// size arrives, on a terminal of that size. A pane is created before it
   /// is laid out; a shell started at once would draw its first prompt for
   /// 80 columns and be resized a moment later, which leaves a stray `%` line
-  /// or a misplaced right prompt behind.
-  public convenience init(launch: LaunchSpec, startsAtFirstGrid: Bool = false) {
-    self.init(launch: launch, transport: nil, startsAtFirstGrid: startsAtFirstGrid)
+  /// or a misplaced right prompt behind. When both `initialColumns` and
+  /// `initialRows` are provided within `1...4096` (and at most 1,048,576
+  /// cells), the session starts immediately at that size.
+  public convenience init(launch: LaunchSpec, startsAtFirstGrid: Bool = false,
+                          initialColumns: Int? = nil, initialRows: Int? = nil) {
+    self.init(launch: launch, transport: nil, startsAtFirstGrid: startsAtFirstGrid,
+              initialColumns: initialColumns, initialRows: initialRows)
   }
   package convenience init(recovering launch: LaunchSpec, text: String, startsAtFirstGrid: Bool = false) {
     self.init(launch: launch, transport: nil, startsAtFirstGrid: startsAtFirstGrid, recoverySeed: text)
   }
   /// A session with no local process: `transport` is its far end. The
   /// session reports its end when the transport ends its connection, and
-  /// `processIdentifier` stays nil.
-  public convenience init(transport: TerminalTransport, startsAtFirstGrid: Bool = false) {
-    self.init(launch: nil, transport: transport, startsAtFirstGrid: startsAtFirstGrid)
+  /// `processIdentifier` stays nil. When both `initialColumns` and
+  /// `initialRows` are provided within `1...4096` (and at most 1,048,576
+  /// cells), the session starts immediately at that size.
+  public convenience init(transport: TerminalTransport, startsAtFirstGrid: Bool = false,
+                          initialColumns: Int? = nil, initialRows: Int? = nil) {
+    self.init(launch: nil, transport: transport, startsAtFirstGrid: startsAtFirstGrid,
+              initialColumns: initialColumns, initialRows: initialRows)
   }
   /// Continues a child that a session in another process gave up with
   /// `detachForHandoff`. `launch` describes how it was started; nothing is
@@ -256,16 +308,26 @@ public final class TerminalSession: @unchecked Sendable {
     self.init(launch: launch, transport: nil, startsAtFirstGrid: true, adoption: handoff)
   }
   private init(launch: LaunchSpec?, transport: TerminalTransport?, startsAtFirstGrid: Bool, recoverySeed: String? = nil,
-               adoption: SessionHandoff? = nil) {
+               adoption: SessionHandoff? = nil, initialColumns: Int? = nil, initialRows: Int? = nil) {
     launchSpec = launch
     self.adoption = adoption
     self.recoverySeed = recoverySeed
     self.transport = transport
     awaitsGrid = startsAtFirstGrid
+    if let initialColumns, let initialRows,
+       (1...4096).contains(initialColumns), (1...4096).contains(initialRows),
+       initialColumns <= 1_048_576 / initialRows {
+      initialGrid = (initialColumns, initialRows)
+      columns = initialColumns
+      rowCount = initialRows
+    } else {
+      initialGrid = nil
+    }
     if SessionDiagnostics.collectsStreamStatistics { streamStatistics = StreamStatistics() }
     readBroker = PTYReadBroker(owner: queue, diagnostics: streamStatistics != nil, deliver: { [weak self] bytes in
       guard let self else { return }
       guard !closed else { readBroker.consumed(bytes.count, completedNode: true); return }
+      self.emitOutputTap(bytes)
       enqueue(.output(bytes, 0))
     }, ended: { [weak self] error in
       guard let self, !closed else { return }
@@ -402,6 +464,44 @@ public final class TerminalSession: @unchecked Sendable {
     let id = clipboardSessionID
     DispatchQueue.main.async { handler(id) }
   }
+  private var isInteractionClosed: Bool {
+    admission.lock(); defer { admission.unlock() }
+    return interactionClosed
+  }
+  private func advanceEventGeneration() -> UInt64 {
+    eventLock.lock()
+    requestedEventGeneration &+= 1
+    let generation = requestedEventGeneration
+    eventLock.unlock()
+    return generation
+  }
+  private func activeGenerationIfCurrent() -> UInt64? {
+    eventLock.lock()
+    let current = requestedEventGeneration
+    eventLock.unlock()
+    return activeEventGeneration == current ? activeEventGeneration : nil
+  }
+  private func isEventGenerationCurrent(_ generation: UInt64) -> Bool {
+    eventLock.lock()
+    let current = requestedEventGeneration
+    eventLock.unlock()
+    return current == generation
+  }
+  private func emitOutputTap(_ bytes: Data) {
+    guard !bytes.isEmpty else { return }
+    streamTapLock.lock()
+    let handler = storedOnOutput
+    streamTapLock.unlock()
+    guard let handler else { return }
+    handler(bytes, DispatchTime.now().uptimeNanoseconds)
+  }
+  @MainActor private func deliverResize(columns: Int, rows: Int) {
+    if let previous = deliveredGridSize, previous.columns == columns && previous.rows == rows {
+      return
+    }
+    deliveredGridSize = (columns, rows)
+    onResize?(columns, rows)
+  }
   private var acceptingClipboardRequests: Bool {
     admission.lock(); defer { admission.unlock() }
     return accepting && !interactionClosed
@@ -415,13 +515,21 @@ public final class TerminalSession: @unchecked Sendable {
     }
   }
   private func start() {
-    let emulator = TerminalEmulator(columns: 80, rows: 24)
+    let startColumns = initialGrid?.columns ?? 80
+    let startRows = initialGrid?.rows ?? 24
+    let emulator = TerminalEmulator(columns: startColumns, rows: startRows)
+    columns = startColumns
+    rowCount = startRows
     core = emulator
     emulator.notificationsAvailable = notificationsAvailable
+    emulator.setObservedOSCCodes(observedOSCCodes)
     emulator.pointerShapes = pointerShapes
     emulator.glyphCoverage = glyphCoverage
     emulator.enableAsynchronousGraphics()
     guard launchSpec?.isValid != false else { return fail(.invalidArguments, "Invalid launch arguments") }
+    if let initialGrid {
+      return launch(columns: initialGrid.columns, rows: initialGrid.rows, cellWidth: 0, cellHeight: 0)
+    }
     guard awaitsGrid else { return launch(columns: 80, rows: 24, cellWidth: 0, cellHeight: 0) }
     awaitingGrid = true
     // A pane that is never laid out still gets its shell.
@@ -534,6 +642,12 @@ public final class TerminalSession: @unchecked Sendable {
       // There is no child to wait for: the end of the stream is the end.
       reaped = true
       let line = TerminalConnection(descriptor: ends.transport, transport: transport)
+      line.onResizeRequest = { [weak self] columns, rows in
+        DispatchQueue.main.async { [weak self] in
+          guard let self, !self.isInteractionClosed else { return }
+          self.onTransportResizeRequest?(columns, rows)
+        }
+      }
       connection = line
       attach()
       line.start(columns: columns, rows: rows)
@@ -658,6 +772,8 @@ public final class TerminalSession: @unchecked Sendable {
       drainReplies()
       drainClipboardWrites()
       drainDownloads()
+      drainCommandEvents()
+      drainOSCEvents()
       if (core?.takeBells() ?? 0) > 0 {
         DispatchQueue.main.async { [weak self] in self?.onBell?() }
       }
@@ -798,6 +914,7 @@ public final class TerminalSession: @unchecked Sendable {
         resizeRetryDelay = Self.firstResizeRetryDelay
         precondition(queuedResizeCount > 0)
         queuedResizeCount -= 1
+        let sizeChanged = geometry.columns != columns || geometry.rows != rowCount
         columns = geometry.columns
         rowCount = geometry.rows
         cellWidthPx = geometry.cellWidth
@@ -815,6 +932,13 @@ public final class TerminalSession: @unchecked Sendable {
             report("PTY resize failed")
           }
           EarlyChild.noteGrid(size)
+        }
+        if sizeChanged {
+          let newColumns = geometry.columns
+          let newRows = geometry.rows
+          DispatchQueue.main.async { [weak self] in
+            self?.deliverResize(columns: newColumns, rows: newRows)
+          }
         }
         // A mode 2048 report follows the new size, which the program can
         // then also read with TIOCGWINSZ.
@@ -911,6 +1035,30 @@ public final class TerminalSession: @unchecked Sendable {
         writeID += 1
         writes.append(WriteTransaction(id: writeID, data: Data([12]), kind: .ordinary))
       }
+    case .reset(let generation):
+      for request in downloadRequests.values { request.invalidate() }
+      downloadRequests.removeAll()
+      historySearch.cancel()
+      if resizePending, let core {
+        core.cancelResize()
+        resizePending = false
+      }
+      if selectionPending, let core {
+        core.cancelSelection()
+        selectionPending = false
+      }
+      if linkPending, let core {
+        core.cancelPresentedContent()
+        linkPending = false
+      }
+      core?.hardReset()
+      imageCache.removeAll()
+      eventLock.lock()
+      activeEventGeneration = generation
+      eventLock.unlock()
+      mainDelivery.reset()
+      publish()
+      publishNeeded = false
     case .probe(let accepted, let completion):
       let delay = Double(DispatchTime.now().uptimeNanoseconds - accepted) / 1_000_000
       DispatchQueue.main.async { completion(delay) }
@@ -1004,6 +1152,28 @@ public final class TerminalSession: @unchecked Sendable {
   private var downloadsAvailable: Bool {
     admission.lock(); defer { admission.unlock() }; return !interactionClosed
   }
+  private func drainCommandEvents() {
+    guard let events = core?.takeCommandEvents(), !events.isEmpty,
+          let generation = activeGenerationIfCurrent() else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.isEventGenerationCurrent(generation), let handler = self.onCommandEvent else { return }
+      for event in events {
+        guard self.isEventGenerationCurrent(generation) else { return }
+        handler(event)
+      }
+    }
+  }
+  private func drainOSCEvents() {
+    guard let events = core?.takeOSCEvents(), !events.isEmpty,
+          let generation = activeGenerationIfCurrent() else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.isEventGenerationCurrent(generation), let handler = self.onOSCEvent else { return }
+      for event in events {
+        guard self.isEventGenerationCurrent(generation) else { return }
+        handler(event)
+      }
+    }
+  }
   private func drainDownloads() {
     guard let core else { return }
     let pending = core.pendingDownloads
@@ -1053,6 +1223,14 @@ public final class TerminalSession: @unchecked Sendable {
         } ?? { errno = EPIPE; return -1 }()
       }
       if count > 0 {
+        streamTapLock.lock()
+        let inputHandler = storedOnInput
+        streamTapLock.unlock()
+        if let inputHandler {
+          let start = first.offset
+          let chunk = first.data.subdata(in: start..<(start + count))
+          inputHandler(chunk, DispatchTime.now().uptimeNanoseconds)
+        }
         writes[0].offset += count
         turn += count
       } else if count < 0 && errno == EINTR {
@@ -1141,22 +1319,27 @@ public final class TerminalSession: @unchecked Sendable {
       self.readBroker.submit { [self] in self.resizeToWanted() }
     }
   }
-  package func resize(cols: Int, rows: Int, cellWidth: Int = 8, cellHeight: Int = 16) {
+  /// Resizes the terminal grid and notifies the child process or transport.
+  /// Dimensions outside `1...4096` are ignored.
+  public func resize(columns: Int, rows: Int, cellWidth: Int = 8, cellHeight: Int = 16) {
     readBroker.submit { [self] in
-      guard !closed, cols >= 1, rows >= 1, cols <= 4096, rows <= 4096 else { return }
-      wantedGrid = (cols, rows, cellWidth, cellHeight)
+      guard !closed, columns >= 1, rows >= 1, columns <= 4096, rows <= 4096 else { return }
+      wantedGrid = (columns, rows, cellWidth, cellHeight)
       if awaitingGrid {
         awaitingGrid = false
-        launch(columns: cols, rows: rows, cellWidth: cellWidth, cellHeight: cellHeight)
+        launch(columns: columns, rows: rows, cellWidth: cellWidth, cellHeight: cellHeight)
       }
       guard !adoptionSettling else { return }
-      if cols != columns || rows != rowCount || cellWidth != cellWidthPx
+      if columns != self.columns || rows != rowCount || cellWidth != cellWidthPx
         || cellHeight != cellHeightPx || queuedResizeCount > 0
       {
         queuedResizeCount += 1
-        enqueue(.resize(cols, rows, cellWidth, cellHeight, false))
+        enqueue(.resize(columns, rows, cellWidth, cellHeight, false))
       }
     }
+  }
+  package func resize(cols: Int, rows: Int, cellWidth: Int = 8, cellHeight: Int = 16) {
+    resize(columns: cols, rows: rows, cellWidth: cellWidth, cellHeight: cellHeight)
   }
   /// Moves the view over the history by lines. A positive amount moves
   /// toward older output, a negative one toward the newest.
@@ -1188,6 +1371,16 @@ public final class TerminalSession: @unchecked Sendable {
       enqueue(.clearDisplay)
     }
   }
+  /// Performs a hard terminal reset (RIS), clearing screens, modes, keyboard
+  /// flags, cached images, and pending command, OSC, notification, and download
+  /// queues without closing the session or detaching its view.
+  public func reset() {
+    let generation = advanceEventGeneration()
+    readBroker.submit { [self] in
+      guard !closed else { return }
+      enqueue(.reset(generation))
+    }
+  }
   /// One bounded history page may wait for Main at a time. Reads are FIFO
   /// terminal operations, and never synchronize Main with the owner queue.
   @discardableResult package func accessibilityHistory(
@@ -1217,6 +1410,7 @@ public final class TerminalSession: @unchecked Sendable {
   }
   public func close() {
     closeInteractions()
+    _ = advanceEventGeneration()
     readBroker.submit { [self] in
       guard !closed else { return }
       notifyClipboardClosed()

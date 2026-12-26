@@ -15,6 +15,10 @@ public struct TerminalView {
   let configuration: TerminalViewConfiguration
   var onTitle: ((String) -> Void)?
   var onOpenLink: ((URL) -> Bool)?
+  var onCommandEvent: ((TerminalCommandEvent) -> Void)?
+  var onOSCEvent: ((TerminalOSCEvent) -> Void)?
+  var observedOSCCodes: Set<Int>?
+  var onResize: ((Int, Int) -> Void)?
   #if os(macOS)
   private enum ClipboardChoice {
     case shared
@@ -59,6 +63,45 @@ public struct TerminalView {
     var copy = self
     copy.onOpenLink = handler
     return copy
+  }
+  /// Called on the main actor when shell-reported OSC 133 command markers arrive.
+  public func onCommandEvent(_ handler: @escaping (TerminalCommandEvent) -> Void) -> TerminalView {
+    var copy = self
+    copy.onCommandEvent = handler
+    return copy
+  }
+  /// Called on the main actor when an observed numeric OSC sequence arrives.
+  public func onOSCEvent(_ handler: @escaping (TerminalOSCEvent) -> Void) -> TerminalView {
+    var copy = self
+    copy.onOSCEvent = handler
+    return copy
+  }
+  /// Configures which numeric OSC codes are delivered to `onOSCEvent`.
+  /// Clipboard codes (`52` and `5522`) are always excluded.
+  public func observedOSCCodes(_ codes: Set<Int>) -> TerminalView {
+    var copy = self
+    copy.observedOSCCodes = codes
+    return copy
+  }
+  /// Called on the main actor when the session's committed grid size changes.
+  public func onTerminalResize(_ handler: @escaping (Int, Int) -> Void) -> TerminalView {
+    var copy = self
+    copy.onResize = handler
+    return copy
+  }
+  @MainActor private func applySessionModifiers() {
+    if let onCommandEvent {
+      session.onCommandEvent = { event in onCommandEvent(event) }
+    }
+    if let onOSCEvent {
+      session.onOSCEvent = { event in onOSCEvent(event) }
+    }
+    if let observedOSCCodes {
+      session.setObservedOSCCodes(observedOSCCodes)
+    }
+    if let onResize {
+      session.onResize = { columns, rows in onResize(columns, rows) }
+    }
   }
   #if os(macOS)
   /// Called with the context menu before it is shown.
@@ -123,6 +166,7 @@ public struct TerminalView {
   @MainActor private func applyModifiers(to view: TerminalCanvasView, coordinator: Coordinator) {
     view.onTitle = onTitle
     view.onOpenLink = onOpenLink
+    applySessionModifiers()
     view.onContextMenu = onContextMenu
     view.onActivated = onActivated
     view.onFocused = onFocused
@@ -145,11 +189,13 @@ public struct TerminalView {
     let view = TerminalCanvasView(frame: .zero, session: session, rendering: rendering, configuration: configuration)
     view.onTitle = onTitle
     view.onOpenLink = onOpenLink
+    applySessionModifiers()
     return view
   }
   @MainActor func update(_ view: TerminalCanvasView) {
     view.onTitle = onTitle
     view.onOpenLink = onOpenLink
+    applySessionModifiers()
     if view.configuration != configuration {
       view.apply(configuration)
     }

@@ -125,6 +125,19 @@ public final class HeadlessTerminal {
   /// Reset discards pending files; EOF discards only an incomplete transfer.
   public func takeDownloads() -> [TerminalDownload] { core.takeDownloads() }
 
+  /// Takes pending OSC 133 command lifecycle events in wire order. Up to 256
+  /// events wait here; newer events drop the oldest when full.
+  public func takeCommandEvents() -> [TerminalCommandEvent] { core.takeCommandEvents() }
+
+  /// Configures which numeric OSC codes are captured for `takeOSCEvents()`.
+  /// Clipboard codes (`52` and `5522`) are always excluded.
+  public func observeOSC(codes: Set<Int>) { core.setObservedOSCCodes(codes) }
+
+  /// Takes observed OSC events in wire order. Payloads are sanitized and
+  /// bounded to 8192 UTF-8 bytes; up to 256 events wait here before the
+  /// oldest are dropped.
+  public func takeOSCEvents() -> [TerminalOSCEvent] { core.takeOSCEvents() }
+
   /// Changes the grid and reflows the text. Returns false for a size the
   /// terminal does not accept; the old size then stands.
   /// Sets the colors the terminal starts from and reports to programs
