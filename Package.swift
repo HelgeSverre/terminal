@@ -1,21 +1,16 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.1
 import PackageDescription
 
-// The package is two things. For another app it is three libraries and a
-// launcher; see docs/embedding.md. In this repository it also compiles the
-// app, the developer tool and the test suites, and `just build` assembles the
-// app bundle around the compiled program.
+// The package exports libraries and a launcher helper (see docs/embedding.md)
+// alongside the repository's app, developer tool and test targets. Unused
+// targets and Sparkle are pruned by SwiftPM from consumer dependency graphs.
 //
-// Consumer mode is the default for both URL and local-path dependencies.
-// Repository tooling opts into the app/updater/tests explicitly; directory
-// names never determine the package graph.
-let development = Context.environment["TERMINAL_DEVELOPMENT"] == "1"
-
-// Code that only the tests reach is compiled in when the suites are built
-// (`just unit-test` sets the variable) and left out of the app. Consumer mode
-// ignores test settings; hooks require the explicit development opt-in too.
-let testHooks: [SwiftSetting] = !development || Context.environment["TERMINAL_TEST_HOOKS"] == nil ? [] : [
-  .define("SESSION_IO_TESTING"), .define("GLYPH_RESIDENCY_TESTING"), .define("SNAPSHOT_ABI_DIAGNOSTICS"),
+// Internal test instrumentation is gated behind the opt-in `TestHooks` trait
+// (disabled by default for both consumers and app builds).
+let testHooks: [SwiftSetting] = [
+  .define("SESSION_IO_TESTING", .when(traits: ["TestHooks"])),
+  .define("GLYPH_RESIDENCY_TESTING", .when(traits: ["TestHooks"])),
+  .define("SNAPSHOT_ABI_DIAGNOSTICS", .when(traits: ["TestHooks"])),
 ]
 
 let libraries: [Target] = [
@@ -30,16 +25,30 @@ let libraries: [Target] = [
   // and the order of everything that touches the emulator.
   .target(
     name: "TerminalHost", dependencies: ["TerminalEngine", "TerminalInterop"], path: "Sources/TerminalHost",
-    resources: [.copy("Resources/ShellIntegration")],
+    resources: [
+      .embedInCode("Resources/ShellIntegration/zsh/.zshenv"),
+      .embedInCode("Resources/ShellIntegration/zsh/.zprofile"),
+      .embedInCode("Resources/ShellIntegration/zsh/.zshrc"),
+      .embedInCode("Resources/ShellIntegration/zsh/hooks.zsh"),
+      .embedInCode("Resources/ShellIntegration/zsh/restore.zsh"),
+      .embedInCode("Resources/ShellIntegration/zsh/save.zsh"),
+      .embedInCode("Resources/ShellIntegration/bash/rc.bash"),
+      .embedInCode("Resources/ShellIntegration/bash/hooks.bash"),
+      .embedInCode("Resources/ShellIntegration/fish/hooks.fish"),
+    ],
     swiftSettings: testHooks),
-  // The AppKit view of a session: Metal drawing, keyboard and mouse input,
-  // selection, find and accessibility.
+  // The AppKit/UIKit view of a session: Metal drawing, keyboard and mouse
+  // input, selection, find and accessibility.
   .target(
     name: "TerminalUI", dependencies: ["TerminalHost", "TerminalEngine"], path: "Sources/TerminalUI",
-    // The fonts and the shader source. The app bundle carries its own
-    // copies, with the shader compiled.
-    resources: [.copy("Resources/Fonts"), .copy("Resources/Terminal.metal")],
+    // The shader source is embedded in code; the app bundle carries a
+    // precompiled Terminal.metallib.
+    resources: [.embedInCode("Resources/Terminal.metal")],
     swiftSettings: testHooks),
+  // Optional bundled monospace families and Nerd Font symbols (~7.4 MB).
+  .target(
+    name: "TerminalFonts", dependencies: ["TerminalUI"], path: "Sources/TerminalFonts",
+    resources: [.copy("Resources/Fonts")]),
   // The helper every PTY child is started through.
   .executableTarget(name: "TerminalLauncher", path: "Sources/TerminalLauncher"),
 ]
@@ -47,10 +56,12 @@ let libraries: [Target] = [
 let application: [Target] = [
   .executableTarget(
     name: "TerminalApp",
-    dependencies: ["TerminalUI", "TerminalHost", "TerminalEngine", "TerminalInterop", .product(name: "Sparkle", package: "Sparkle")],
+    dependencies: ["TerminalFonts", "TerminalUI", "TerminalHost", "TerminalEngine", "TerminalInterop", .product(name: "Sparkle", package: "Sparkle")],
     path: "Sources/Terminal",
-    swiftSettings: [.define("TERMINAL_DIAGNOSTICS", .when(configuration: .debug))]
-      + testHooks + (testHooks.isEmpty ? [] : [.define("TERMINAL_DIAGNOSTICS")]),
+    swiftSettings: [
+      .define("TERMINAL_DIAGNOSTICS", .when(configuration: .debug)),
+      .define("TERMINAL_DIAGNOSTICS", .when(traits: ["TestHooks"])),
+    ] + testHooks,
     // Where the bundle keeps the frameworks it carries.
     linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),
   // The developer tool, built here for its tests; `just` builds the one it runs.
@@ -66,7 +77,7 @@ let application: [Target] = [
   .target(name: "MainRunLoop", path: "Tests/MainRunLoop"),
   .testTarget(
     name: "TerminalTests",
-    dependencies: ["MainRunLoop", "TerminalApp", "TerminalUI", "TerminalHost", "TerminalEngine", "TerminalInterop", "TerminalLauncher"],
+    dependencies: ["MainRunLoop", "TerminalApp", "TerminalFonts", "TerminalUI", "TerminalHost", "TerminalEngine", "TerminalInterop", "TerminalLauncher"],
     path: "Tests/TerminalTests", exclude: ["differential-fixtures.json"],
     swiftSettings: testHooks),
 ]
@@ -97,12 +108,18 @@ let package = Package(
     .library(name: "TerminalHost", targets: ["TerminalHost"]),
     // The emulator alone: bytes in, screen text and replies out.
     .library(name: "TerminalEngine", targets: ["TerminalEngine"]),
+    // Optional bundled terminal fonts and Nerd Font symbols.
+    .library(name: "TerminalFonts", targets: ["TerminalFonts"]),
     // The helper every session starts its child through; an embedding app
     // carries it in its bundle.
     .executable(name: "TerminalLauncher", targets: ["TerminalLauncher"]),
   ],
-  dependencies: development ? [
+  traits: [
+    .trait(name: "TestHooks", description: "Internal test instrumentation hooks for the terminal test suite."),
+    .default(enabledTraits: []),
+  ],
+  dependencies: [
     // The updater. Pinned exactly: it installs software on the user's machine.
     .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
-  ] : [],
-  targets: libraries + (development ? application + testTools : []))
+  ],
+  targets: libraries + application + testTools)

@@ -1,4 +1,5 @@
 import AppKit
+import func TerminalFonts.register
 import TerminalInterop
 import TerminalHost
 import TerminalUI
@@ -6,8 +7,14 @@ import TerminalUI
 // A keeper holds the PTYs of a replaced app. It is this executable with no
 // interface, decided before anything of the app is set up.
 SessionKeeper.runIfRequested()
-// The app owns its bundle policy; embedded views use their module resources.
+// The app owns its bundle policy; embedded views use embedded shaders and
+// optional TerminalFonts registration.
 TerminalResources.bundle = .main
+if Bundle.main.resourceURL.map({
+  FileManager.default.fileExists(atPath: $0.appendingPathComponent("Fonts").path)
+}) != true {
+  register()
+}
 
 #if TERMINAL_DIAGNOSTICS
 let catalogArguments = Array(CommandLine.arguments.prefix { $0 != "--execute" })

@@ -44,41 +44,93 @@ public struct TerminalViewConfiguration: Equatable, Sendable {
   }
 }
 
-/// Where the view finds what it loads at run time: the fonts (`Fonts/`) and
-/// the shaders, compiled (`Terminal.metallib`) or as source (`Terminal.metal`).
+/// Where the view finds what it loads at run time: optional fonts (`Fonts/`)
+/// and shaders, compiled (`Terminal.metallib`) or as source (`Terminal.metal`).
 private final class TerminalResourceAnchor {}
 public enum TerminalResources {
-  /// SwiftPM owns the default resource bundle. A manually linked application
-  /// uses the bundle containing this module's anchor. The app may set its
-  /// explicit bundle before the first font, view or renderer is created.
-  public static var bundle: Bundle {
-    get { chosenBundle ?? packageBundle }
-    set { chosenBundle = newValue }
-  }
-  nonisolated(unsafe) private static var chosenBundle: Bundle?
-  // Read only when no bundle was chosen: `.module` traps in an app that
-  // carries the resources itself instead of the package's bundle.
-  private static let packageBundle: Bundle = {
-    #if SWIFT_PACKAGE
-    return .module
-    #else
-    return Bundle(for: TerminalResourceAnchor.self)
-    #endif
-  }()
+  private static let lock = NSLock()
+  nonisolated(unsafe) private static var explicitBundleStorage: Bundle?
+  nonisolated(unsafe) private static var fontBundleStorage: Bundle?
 
-  /// The shaders: the compiled library when the bundle has one, otherwise
-  /// the source, compiled now.
+  /// Optional bundle containing host-supplied resources such as precompiled
+  /// shaders (`Terminal.metallib`) or bundled fonts (`Fonts/`). When unset,
+  /// reading returns `Bundle.main`, shaders fall back to embedded source under
+  /// SwiftPM, and fonts come from the bundle passed to `registerFontBundle(_:)`
+  /// or fall back to system Menlo.
+  public static var bundle: Bundle {
+    get { explicitBundle ?? .main }
+    set {
+      lock.lock()
+      explicitBundleStorage = newValue
+      lock.unlock()
+    }
+  }
+
+  /// Registers a bundle containing `Fonts/` for bundled font and Nerd Font
+  /// symbol lookup (for example, `TerminalFonts.bundle`).
+  public static func registerFontBundle(_ bundle: Bundle) {
+    lock.lock()
+    fontBundleStorage = bundle
+    lock.unlock()
+  }
+
+  /// The explicitly configured resource bundle, if the host assigned `bundle`.
+  package static var explicitBundle: Bundle? {
+    lock.lock()
+    defer { lock.unlock() }
+    return explicitBundleStorage
+  }
+
+  /// The bundle registered via `registerFontBundle(_:)`, if any.
+  package static var fontBundle: Bundle? {
+    lock.lock()
+    defer { lock.unlock() }
+    return fontBundleStorage
+  }
+
+  /// The bundle searched for `Fonts/`: an explicitly registered font bundle
+  /// takes precedence, followed by `TerminalResources.bundle` when set.
+  package static var activeFontBundle: Bundle? {
+    lock.lock()
+    defer { lock.unlock() }
+    return fontBundleStorage ?? explicitBundleStorage
+  }
+
+  /// Replaces stored bundles for tests covering font-free fallback behavior.
+  package static func setBundlesForTesting(fontBundle: Bundle?, explicitBundle: Bundle?) {
+    lock.lock()
+    fontBundleStorage = fontBundle
+    explicitBundleStorage = explicitBundle
+    lock.unlock()
+  }
+
+  /// The shaders: the compiled library when the host bundle has one, otherwise
+  /// the source from that bundle or the embedded shader source under SwiftPM.
   static func shaders(for device: MTLDevice) throws -> MTLLibrary? {
-    if let compiled = bundle.url(forResource: "Terminal", withExtension: "metallib") {
-      return try device.makeLibrary(URL: compiled)
+    #if SWIFT_PACKAGE
+    let hostBundle = explicitBundle
+    #else
+    let hostBundle: Bundle? = explicitBundle ?? Bundle(for: TerminalResourceAnchor.self)
+    #endif
+    if let hostBundle {
+      if let compiled = hostBundle.url(forResource: "Terminal", withExtension: "metallib") {
+        return try device.makeLibrary(URL: compiled)
+      }
+      // Xcode compiles a package's shader source into the bundle's default
+      // library instead of copying it.
+      if hostBundle.url(forResource: "default", withExtension: "metallib") != nil {
+        return try device.makeDefaultLibrary(bundle: hostBundle)
+      }
+      if let source = hostBundle.url(forResource: "Terminal", withExtension: "metal") {
+        return try device.makeLibrary(source: String(contentsOf: source, encoding: .utf8), options: nil)
+      }
     }
-    // Xcode compiles the package's shader source into the bundle's default
-    // library instead of copying it.
-    if bundle.url(forResource: "default", withExtension: "metallib") != nil {
-      return try device.makeDefaultLibrary(bundle: bundle)
-    }
-    guard let source = bundle.url(forResource: "Terminal", withExtension: "metal") else { return nil }
-    return try device.makeLibrary(source: String(contentsOf: source, encoding: .utf8), options: nil)
+    #if SWIFT_PACKAGE
+    let source = String(decoding: PackageResources.Terminal_metal, as: UTF8.self)
+    return try device.makeLibrary(source: source, options: nil)
+    #else
+    return nil
+    #endif
   }
 }
 

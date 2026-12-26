@@ -3,11 +3,10 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 set positional-arguments
 
 export TERMINAL_PROJECT_ROOT := justfile_directory()
-export TERMINAL_DEVELOPMENT := "1"
 
 # The test suites run optimized, with testing enabled so they can reach
 # internal declarations, and one at a time: several hold process-wide state.
-swift_test := "TERMINAL_TEST_HOOKS=1 swift test --scratch-path target/swiftpm/testing -c debug -Xswiftc -O --jobs 3 --no-parallel --disable-xctest"
+swift_test := "swift test --traits TestHooks --scratch-path target/swiftpm/testing -c debug -Xswiftc -O --jobs 3 --no-parallel --disable-xctest"
 
 # Standalone probes use the C ABI directly. Keep the public HeadlessTerminal
 # wrapper in its SwiftPM module: combining it with its C exports in one
@@ -143,7 +142,7 @@ _verify-bundle:
 [private]
 @_test-build:
     if [[ -f target/swiftpm/testing/source-state.json && -x target/swiftpm/testing/debug/dev ]]; then target/swiftpm/testing/debug/dev test-cache restore; fi
-    TERMINAL_TEST_HOOKS=1 swift build --build-tests --scratch-path target/swiftpm/testing -c debug -Xswiftc -O --jobs 3
+    swift build --traits TestHooks --build-tests --scratch-path target/swiftpm/testing -c debug -Xswiftc -O --jobs 3
     target/swiftpm/testing/debug/dev test-cache record
 
 # Arguments go to `swift test`: `just unit-test --filter SessionTests`.
@@ -463,7 +462,7 @@ esctest-update: _esctest-build
 # Run the terminal view on the iOS simulator: Examples/iOSCheck.
 [group('test')]
 ios-check device="iPhone 16":
-    cd Examples/iOSCheck && env -u TERMINAL_DEVELOPMENT -u TERMINAL_TEST_HOOKS xcodebuild test -quiet -scheme iOSCheck-Package -destination "platform=iOS Simulator,name={{device}}" -derivedDataPath .build-xc
+    cd Examples/iOSCheck && xcodebuild test -quiet -scheme iOSCheck-Package -destination "platform=iOS Simulator,name={{device}}" -derivedDataPath .build-xc
 
 # Verify the default consumer graph and public Swift 6 example hosts.
 [group('test')]

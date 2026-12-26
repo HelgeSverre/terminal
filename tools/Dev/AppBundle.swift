@@ -61,7 +61,7 @@ enum AppBundle {
         try Console.quietly(["/usr/bin/ditto", Repository.path("Tests/Fixtures/ResizeSmokeZsh"),
                              resources + "/ResizeSmokeZsh"])
       }
-      try Console.quietly(["/usr/bin/ditto", Repository.path("Sources/TerminalUI/Resources/Fonts"), resources + "/Fonts"])
+      try Console.quietly(["/usr/bin/ditto", Repository.path("Sources/TerminalFonts/Resources/Fonts"), resources + "/Fonts"])
       try embedUpdater(into: frameworks, universal: configuration == .release || configuration == .diagnostic,
         framework: configuration == .testing
           ? Repository.path("target/swiftpm/testing/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework")
@@ -83,11 +83,10 @@ enum AppBundle {
   private static func compileIncrementally() throws -> String {
     let build = ["swift", "build", "--package-path", Repository.root,
                  "--scratch-path", packageDirectory, "-c", "debug", "-Xswiftc", "-O"]
-    let withoutHooks: [String: String?] = ["TERMINAL_TEST_HOOKS": nil, "TERMINAL_DEVELOPMENT": "1"]
     for product in ["TerminalApp", "TerminalLauncher"] {
-      try Console.quietly(build + ["--product", product], adding: withoutHooks)
+      try Console.quietly(build + ["--product", product])
     }
-    return try Console.quietly(build + ["--show-bin-path"], adding: withoutHooks)
+    return try Console.quietly(build + ["--show-bin-path"])
       .trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
@@ -105,8 +104,7 @@ enum AppBundle {
   private static func compileWholeModule(into directory: String, diagnostics: Bool) throws -> String {
     try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
     // The package fetches the updater; this build only links against it.
-    try Console.quietly(["swift", "package", "--package-path", Repository.root, "--scratch-path", packageDirectory, "resolve"],
-                       adding: ["TERMINAL_DEVELOPMENT": "1"])
+    try Console.quietly(["swift", "package", "--package-path", Repository.root, "--scratch-path", packageDirectory, "resolve"])
     // The slices are independent: compiling them side by side takes about
     // as long as one.
     final class Slices: @unchecked Sendable {
@@ -175,7 +173,7 @@ enum AppBundle {
   }
 
   /// The package's library targets, each before the ones that import it.
-  static let libraryModules = ["TerminalEngine", "TerminalHost", "TerminalUI"]
+  static let libraryModules = ["TerminalEngine", "TerminalHost", "TerminalUI", "TerminalFonts"]
 
   private static func swiftSources(in directory: String) throws -> [String] {
     let root = Repository.path(directory)

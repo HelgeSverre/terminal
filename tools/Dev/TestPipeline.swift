@@ -85,7 +85,6 @@ enum TestPipeline {
       }
     }
     setenv("TERMINAL_TEST_PRODUCTS", products, 1)
-    setenv("TERMINAL_TEST_HOOKS", "1", 1)
     try FileManager.default.createDirectory(atPath: Repository.path("reports/test-timing"), withIntermediateDirectories: true)
     final class Reporter: @unchecked Sendable {
       private let lock = NSLock()

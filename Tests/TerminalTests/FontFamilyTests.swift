@@ -1,11 +1,17 @@
 import AppKit
 import CoreText
 import Testing
+import let TerminalFonts.bundle
+import let TerminalFonts.bundledFamilies
+import func TerminalFonts.installedFamilies
+import func TerminalFonts.register
 @testable import TerminalHost
 @testable import TerminalUI
 
 /// A host names an installed font family for a view.
-@Suite @MainActor struct FontFamilyTests {
+@Suite(.serialized) @MainActor struct FontFamilyTests {
+  init() { register() }
+
   private func family(_ font: CTFont) -> String { CTFontCopyFamilyName(font) as String }
 
   @Test func anInstalledFamilyIsUsedWithItsFaces() {
@@ -39,8 +45,10 @@ import Testing
   /// The fonts that come with the package resolve by name without being
   /// installed, each with a bold face.
   @Test func theBundledFamiliesAreThere() {
-    #expect(TerminalFonts.bundledFamilies == ["Obel Mono", "JetBrains Mono", "Fira Code", "Hack", "IBM Plex Mono"])
-    let fonts = TerminalResources.bundle.resourceURL!.appendingPathComponent("Fonts")
+    let expected = ["Obel Mono", "JetBrains Mono", "Fira Code", "Hack", "IBM Plex Mono"]
+    #expect(bundledFamilies == expected)
+    #expect(TerminalUI.TerminalFonts.bundledFamilies == expected)
+    let fonts = bundle.resourceURL!.appendingPathComponent("Fonts")
     for entry in TerminalFont.featured {
       for file in entry.files {
         let url = fonts.appendingPathComponent(entry.directory).appendingPathComponent(file)

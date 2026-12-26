@@ -549,9 +549,12 @@ final class TerminalSettingsWindow: NSWindowController, NSTextFieldDelegate {
       fontFamily.addItem(withTitle: title)
       fontFamily.lastItem?.representedObject = family
     }
-    add(TerminalFonts.defaultFamily, family: nil)
+    let defaultFamily = TerminalFonts.defaultFamily
+    add(defaultFamily, family: nil)
     for name in TerminalFonts.bundledFamilies.dropFirst() { add(name, family: name) }
-    let installed = TerminalFonts.installedFamilies()
+    let installed = TerminalFonts.installedFamilies().filter {
+      $0.caseInsensitiveCompare(defaultFamily) != .orderedSame
+    }
     if !installed.isEmpty {
       fontFamily.menu?.addItem(.separator())
       let heading = NSMenuItem(title: "Installed on this Mac", action: nil, keyEquivalent: "")
