@@ -87,6 +87,7 @@ public final class TerminalRendering: @unchecked Sendable {
     var awaitingDrawable = false
     var pendingDrawable: CAMetalDrawable?
     var rendering = false
+    var missingGlyphs = false
     var targetTimestamp: CFTimeInterval = 0
     var targetPresentationTimestamp: CFTimeInterval = 0
     var failure = RendererFailureGate()
@@ -394,13 +395,14 @@ public final class TerminalRendering: @unchecked Sendable {
     executor.async { [weak self] in self?.drainReady() }
   }
   // Raster completion has no surface-local ownership. It wakes the same fair
-  // scheduler that acquires drawables; a newer snapshot will therefore present
-  // the resident glyph without a worker-side UI call.
+  // scheduler that acquires drawables, but only for surfaces whose last drawn
+  // frame actually had missing glyphs.
   func redisplayAfterGlyphReady() {
     var demands: [DrawableDemand] = []
     surfacesLock.lock()
     for id in surfaces.keys {
       guard var surface = surfaces[id],
+        surface.missingGlyphs,
         let previous = surface.lastRendered
       else { continue }
       // A result can arrive while this surface's fallback frame is in flight.
@@ -579,6 +581,7 @@ public final class TerminalRendering: @unchecked Sendable {
     let nonBaseCharacters = Self.nonBaseCharacters
     var buildingOverlay = false
     var recordingRowCache = false
+    var frameMissingGlyphs = false
     var currentRowY: Float = 0
     var currentRowGlyphRuns: [CachedRowGlyphRun] = []
     func rect(_ x: Int, _ y: Int, _ w: Int, _ h: Int, _ color: SIMD4<Float>) {
@@ -825,9 +828,11 @@ public final class TerminalRendering: @unchecked Sendable {
                       color: glyph.kind == .color ? SIMD4(1, 1, 1, 1) : fg), glyph)
                 case .inFlight:
                   rowComplete = false
+                  frameMissingGlyphs = true
                   RendererMetrics.recordInFlightGlyph()
                 case .unavailable:
                   rowComplete = false
+                  frameMissingGlyphs = true
                   let span = request.cellWidth * cells
                   if scale.row == 0 { rect(x, y, span, 1, fg) }
                   if scale.row == scale.scale - 1 { rect(x, y + request.cellHeight - 1, span, 1, fg) }
@@ -922,12 +927,14 @@ public final class TerminalRendering: @unchecked Sendable {
                     break ligatureCell
                   case .inFlight:
                     rowComplete = false
+                    frameMissingGlyphs = true
                     RendererMetrics.recordInFlightGlyph()
                     ligatureEnd = end
                     break ligatureCell
                   // Without room for the run, its cells are drawn one by one.
                   case .unavailable:
                     rowComplete = false
+                    frameMissingGlyphs = true
                     break
                   }
                 }
@@ -946,9 +953,11 @@ public final class TerminalRendering: @unchecked Sendable {
                     uv: glyph.uv, color: glyph.kind == .color ? SIMD4(1, 1, 1, 1) : fg), glyph)
               case .inFlight:
                 rowComplete = false
+                frameMissingGlyphs = true
                 RendererMetrics.recordInFlightGlyph()
               case .unavailable:
                 rowComplete = false
+                frameMissingGlyphs = true
                 // Budget exhaustion must not turn terminal text into a blank
                 // cell. This outline uses the already-bound solid texel and
                 // allocates nothing, while preserving the cell span.
@@ -1058,8 +1067,11 @@ public final class TerminalRendering: @unchecked Sendable {
           appendGlyph(Quad(rect: SIMD4(Float(x), Float(y), Float(glyph.width), Float(request.cellHeight)),
             uv: glyph.uv, color: glyph.kind == .color ? SIMD4(1, 1, 1, 1)
               : TerminalTheme.linear(span.selected ? chrome.background : chrome.text)), glyph)
-        case .inFlight: RendererMetrics.recordInFlightGlyph()
+        case .inFlight:
+          frameMissingGlyphs = true
+          RendererMetrics.recordInFlightGlyph()
         case .unavailable:
+          frameMissingGlyphs = true
           let tint = TerminalTheme.linear(chrome.text)
           rect(x, y, span.cells * request.cellWidth, 1, tint)
           rect(x, y + request.cellHeight - 1, span.cells * request.cellWidth, 1, tint)
@@ -1255,6 +1267,12 @@ public final class TerminalRendering: @unchecked Sendable {
     }
     #endif
     let completedRevision = snap.revision
+    surfacesLock.lock()
+    if var state = surfaces[surface.id] {
+      state.missingGlyphs = frameMissingGlyphs
+      surfaces[surface.id] = state
+    }
+    surfacesLock.unlock()
     glyphResidency.finishFrameDemand()
     glyphResidency.submitted()
     RendererMetrics.recordResidency(glyphResidency.diagnostics())
