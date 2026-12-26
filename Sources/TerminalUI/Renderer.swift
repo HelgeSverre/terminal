@@ -3,6 +3,7 @@ import AppKit
 #else
 import UIKit
 #endif
+import CoreGraphics
 import CoreText
 @preconcurrency import Metal
 @preconcurrency import QuartzCore
@@ -93,6 +94,8 @@ public final class TerminalRendering: @unchecked Sendable {
     var failure = RendererFailureGate()
     var presentation = SurfacePresentationGate()
   }
+  /// Weak `CAMetalLayer` reference transported to the serial render queue;
+  /// `nextDrawable()` is thread-safe.
   private struct DrawableDemand: @unchecked Sendable {
     let lease: SurfaceLease
     weak var layer: CAMetalLayer?
@@ -102,6 +105,25 @@ public final class TerminalRendering: @unchecked Sendable {
     let drawable: CAMetalDrawable
     let surface: SurfaceLease
     let generation: UInt64
+  }
+  private struct OffscreenRender {
+    let request: RenderRequest
+    let texture: MTLTexture
+    let lease: SurfaceLease
+    let completion: @Sendable (Bool, Bool) -> Void
+  }
+  private enum ScheduledWork {
+    case surface(Submission)
+    case offscreen(OffscreenRender)
+  }
+  private struct OffscreenGlyphWaiter {
+    let id: UUID
+    let wake: @Sendable () -> Void
+  }
+  private final class OffscreenGlyphWait: @unchecked Sendable {
+    var fired = false
+    var retry: (@Sendable () -> Void)?
+    init(_ retry: @escaping @Sendable () -> Void) { self.retry = retry }
   }
   let device: MTLDevice
   private let commands: MTLCommandQueue
@@ -118,6 +140,9 @@ public final class TerminalRendering: @unchecked Sendable {
   // no queue entry and therefore cannot gate a healthy surface.
   private var readySurfaces: [UUID] = []
   private var readySet: Set<UUID> = []
+  // Guarded by surfacesLock.
+  private var pendingOffscreen: [OffscreenRender] = []
+  private var offscreenGlyphWaiters: [OffscreenGlyphWaiter] = []
   private var drainScheduled = false
   private var gpuBusy = false
   private var nextPresentedFrameID: UInt64 = 0
@@ -343,8 +368,9 @@ public final class TerminalRendering: @unchecked Sendable {
   // the shared render queue for other panes.
   private func requestDrawables(_ demands: [DrawableDemand]) {
     for demand in demands {
-      executor.async { [weak self, lease = demand.lease, weak layer = demand.layer] in
-        guard let self, let layer else { return }
+      executor.async { [weak self, demand] in
+        guard let self, let layer = demand.layer else { return }
+        let lease = demand.lease
         let began = FrameLog.requestTime
         let next = layer.nextDrawable()
         FrameLog.wait(lease.number, from: began, to: FrameLog.requestTime, failed: next == nil)
@@ -363,8 +389,14 @@ public final class TerminalRendering: @unchecked Sendable {
     guard readySet.insert(id).inserted else { return }
     readySurfaces.append(id)
   }
-  private func nextSubmissionLocked() -> Submission? {
+  private func nextWorkLocked() -> ScheduledWork? {
     guard !gpuBusy else { return nil }
+    // Offscreen snapshots are rare one-shots; serve them ahead of ready live
+    // surfaces so a 120 Hz stream cannot starve them.
+    if !pendingOffscreen.isEmpty {
+      gpuBusy = true
+      return .offscreen(pendingOffscreen.removeFirst())
+    }
     while !readySurfaces.isEmpty {
       let id = readySurfaces.removeFirst()
       readySet.remove(id)
@@ -377,18 +409,29 @@ public final class TerminalRendering: @unchecked Sendable {
       let generation = surface.generation
       surfaces[id] = surface
       gpuBusy = true
-      return Submission(request: request, drawable: drawable, surface: surface.lease, generation: generation)
+      return .surface(Submission(request: request, drawable: drawable, surface: surface.lease, generation: generation))
     }
     return nil
   }
-  private func submit(_ submission: Submission?) {
-    guard let submission else { return }
-    let outcome = draw(
-      submission.request, texture: submission.drawable.texture, drawable: submission.drawable, surface: submission.surface,
-      generation: submission.generation)
-    if outcome != .submitted {
-      finishedWithoutSubmission(
-        surface: submission.surface, generation: submission.generation, failed: outcome == .failed)
+  private func submit(_ work: ScheduledWork?) {
+    guard let work else { return }
+    switch work {
+    case .surface(let submission):
+      let outcome = draw(
+        submission.request, texture: submission.drawable.texture, drawable: submission.drawable,
+        surface: submission.surface, generation: submission.generation)
+      if outcome != .submitted {
+        finishedWithoutSubmission(
+          surface: submission.surface, generation: submission.generation, failed: outcome == .failed)
+      }
+    case .offscreen(let offscreen):
+      let outcome = draw(
+        offscreen.request, texture: offscreen.texture, drawable: nil, surface: offscreen.lease,
+        generation: 0, completion: offscreen.completion)
+      if outcome != .submitted {
+        offscreenCompleted(surface: offscreen.lease)
+        offscreen.completion(false, false)
+      }
     }
   }
   private func drainReady() {
@@ -396,10 +439,10 @@ public final class TerminalRendering: @unchecked Sendable {
     surfacesLock.lock()
     drainScheduled = false
     demands = armEligibleSurfacesLocked()
-    let submission = nextSubmissionLocked()
+    let work = nextWorkLocked()
     surfacesLock.unlock()
     requestDrawables(demands)
-    submit(submission)
+    submit(work)
   }
   private func scheduleDrain() {
     surfacesLock.lock()
@@ -416,6 +459,7 @@ public final class TerminalRendering: @unchecked Sendable {
   // frame actually had missing glyphs.
   func redisplayAfterGlyphReady() {
     var demands: [DrawableDemand] = []
+    var waiters: [OffscreenGlyphWaiter] = []
     surfacesLock.lock()
     for id in surfaces.keys {
       guard var surface = surfaces[id],
@@ -433,9 +477,12 @@ public final class TerminalRendering: @unchecked Sendable {
       surfaces[id] = surface
     }
     demands = armEligibleSurfacesLocked()
+    waiters = offscreenGlyphWaiters
+    offscreenGlyphWaiters.removeAll(keepingCapacity: true)
     surfacesLock.unlock()
     requestDrawables(demands)
     if demands.isEmpty { scheduleDrain() }
+    for waiter in waiters { waiter.wake() }
   }
   private func releaseDrawableDemand(for lease: SurfaceLease) {
     surfacesLock.lock()
@@ -450,7 +497,7 @@ public final class TerminalRendering: @unchecked Sendable {
     surface lease: SurfaceLease
   ) {
     var demands: [DrawableDemand] = []
-    var submission: Submission?
+    var work: ScheduledWork?
     surfacesLock.lock()
     guard var surface = surfaces[lease.id] else {
       surfacesLock.unlock()
@@ -471,10 +518,10 @@ public final class TerminalRendering: @unchecked Sendable {
     enqueueReadyLocked(lease.id)
     surfaces[lease.id] = surface
     demands = armEligibleSurfacesLocked()
-    submission = nextSubmissionLocked()
+    work = nextWorkLocked()
     surfacesLock.unlock()
     requestDrawables(demands)
-    submit(submission)
+    submit(work)
   }
   /// A failed frame or a frame dropped for a size-mismatched drawable quiesces
   /// the surface until the view sends a new request.
@@ -488,10 +535,10 @@ public final class TerminalRendering: @unchecked Sendable {
     }
     gpuBusy = false
     let demands = armEligibleSurfacesLocked()
-    let submission = nextSubmissionLocked()
+    let work = nextWorkLocked()
     surfacesLock.unlock()
     requestDrawables(demands)
-    submit(submission)
+    submit(work)
   }
   private func presented(surface lease: SurfaceLease, frameID: UInt64) {
     var demands: [DrawableDemand] = []
@@ -528,16 +575,28 @@ public final class TerminalRendering: @unchecked Sendable {
     }
     gpuBusy = false
     let demands = armEligibleSurfacesLocked()
-    let submission = nextSubmissionLocked()
+    let work = nextWorkLocked()
     surfacesLock.unlock()
     requestDrawables(demands)
-    submit(submission)
+    submit(work)
+  }
+  private func offscreenCompleted(surface lease: SurfaceLease) {
+    imageTextures = imageTextures.filter { $0.key.surface != lease.id }
+    rowCaches[lease.id] = nil
+    glyphResidency.detachSurface(lease.id)
+    surfacesLock.lock()
+    gpuBusy = false
+    let demands = armEligibleSurfacesLocked()
+    let work = nextWorkLocked()
+    surfacesLock.unlock()
+    requestDrawables(demands)
+    submit(work)
   }
   struct PrewarmKey: Hashable { let cellWidth: Int; let cellHeight: Int; let fontSize: CGFloat; let family: String? }
   var prewarmed: Set<PrewarmKey> = []
   private func draw(
     _ request: RenderRequest, texture: MTLTexture, drawable: CAMetalDrawable?, surface: SurfaceLease,
-    generation: UInt64, completion: (@Sendable (Bool) -> Void)? = nil
+    generation: UInt64, completion: (@Sendable (Bool, Bool) -> Void)? = nil
   ) -> DrawOutcome {
     guard request.width > 0, request.height > 0 else { return .failed }
     glyphResidency.beginFrame(surface: surface.id)
@@ -1310,13 +1369,17 @@ public final class TerminalRendering: @unchecked Sendable {
       blit.endEncoding()
     }
     #endif
+    let isPresented = drawable != nil
+    let hadMissingGlyphs = frameMissingGlyphs
     let completedRevision = snap.revision
-    surfacesLock.lock()
-    if var state = surfaces[surface.id] {
-      state.missingGlyphs = frameMissingGlyphs
-      surfaces[surface.id] = state
+    if isPresented {
+      surfacesLock.lock()
+      if var state = surfaces[surface.id] {
+        state.missingGlyphs = hadMissingGlyphs
+        surfaces[surface.id] = state
+      }
+      surfacesLock.unlock()
     }
-    surfacesLock.unlock()
     glyphResidency.finishFrameDemand()
     glyphResidency.submitted()
     RendererMetrics.recordResidency(glyphResidency.diagnostics())
@@ -1327,10 +1390,14 @@ public final class TerminalRendering: @unchecked Sendable {
         if let frameQuads { self.returnQuadBuffer(frameQuads) }
         RendererMetrics.completeGlyphFrame(revision: completedRevision)
         self.glyphResidency.completedSubmission()
-        self.completed(
-          surface: surface, generation: generation, revision: completedRevision,
-          presentedFrameID: presentedFrameID, command: command)
-        completion?(command.error == nil)
+        if isPresented {
+          self.completed(
+            surface: surface, generation: generation, revision: completedRevision,
+            presentedFrameID: presentedFrameID, command: command)
+        } else {
+          self.offscreenCompleted(surface: surface)
+        }
+        completion?(command.error == nil, hadMissingGlyphs)
       }
     }
     command.commit()
@@ -1341,34 +1408,140 @@ public final class TerminalRendering: @unchecked Sendable {
     return .submitted
   }
 
+  /// Renders a snapshot offscreen through the serialized render queue into
+  /// tightly packed BGRA8 sRGB pixels. When `waitForGlyphs` is true, retries
+  /// up to two times if glyphs are still rasterizing or queued for upload.
+  package func renderOffscreenPixels(
+    _ request: RenderRequest, waitForGlyphs: Bool,
+    completion: @escaping @Sendable ([UInt8]?) -> Void
+  ) {
+    executor.async { [self] in
+      guard request.width > 0, request.height > 0 else { completion(nil); return }
+      let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+        pixelFormat: .bgra8Unorm_srgb, width: request.width, height: request.height,
+        mipmapped: false)
+      descriptor.storageMode = TextureStorage.mode(for: device)
+      descriptor.usage = [.renderTarget, .shaderRead]
+      guard let target = device.makeTexture(descriptor: descriptor) else {
+        completion(nil)
+        return
+      }
+      enqueueOffscreenAttempt(
+        request: request, target: target, waitForGlyphs: waitForGlyphs, attempts: 0,
+        completion: completion)
+    }
+  }
+
+  /// Renders a snapshot offscreen as an sRGB `CGImage`, waiting for missing
+  /// glyphs so never-shown or background views include their text.
+  package func renderOffscreenImage(
+    _ request: RenderRequest, completion: @escaping @Sendable (CGImage?) -> Void
+  ) {
+    renderOffscreenPixels(request, waitForGlyphs: true) { bytes in
+      guard let bytes, request.width > 0, request.height > 0,
+        bytes.count == request.width * request.height * 4,
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+        let provider = CGDataProvider(data: Data(bytes) as CFData)
+      else {
+        completion(nil)
+        return
+      }
+      let bitmapInfo = CGBitmapInfo(
+        rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue)
+      let image = CGImage(
+        width: request.width, height: request.height, bitsPerComponent: 8, bitsPerPixel: 32,
+        bytesPerRow: request.width * 4, space: colorSpace, bitmapInfo: bitmapInfo,
+        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+      completion(image)
+    }
+  }
+
+  private func enqueueOffscreenAttempt(
+    request: RenderRequest, target: MTLTexture, waitForGlyphs: Bool, attempts: Int,
+    completion: @escaping @Sendable ([UInt8]?) -> Void
+  ) {
+    let lease = SurfaceLease()
+    let attempt = attempts + 1
+    let work = OffscreenRender(request: request, texture: target, lease: lease) {
+      [self] success, hadMissingGlyphs in
+      guard success else { completion(nil); return }
+      if waitForGlyphs && hadMissingGlyphs && attempt < 3 {
+        let diagnostics = glyphResidency.diagnostics()
+        if diagnostics.pendingJobs == 0 && diagnostics.queuedUploads > 0 {
+          executor.async { [self] in
+            enqueueOffscreenAttempt(
+              request: request, target: target, waitForGlyphs: waitForGlyphs, attempts: attempt,
+              completion: completion)
+          }
+          return
+        }
+        if diagnostics.pendingJobs > 0 || diagnostics.capacityWaiting {
+          awaitOffscreenGlyphs { [self] in
+            enqueueOffscreenAttempt(
+              request: request, target: target, waitForGlyphs: waitForGlyphs, attempts: attempt,
+              completion: completion)
+          }
+          return
+        }
+      }
+      var bytes = [UInt8](repeating: 0, count: request.width * request.height * 4)
+      bytes.withUnsafeMutableBytes {
+        target.getBytes(
+          $0.baseAddress!, bytesPerRow: request.width * 4,
+          from: MTLRegionMake2D(0, 0, request.width, request.height), mipmapLevel: 0)
+      }
+      completion(bytes)
+    }
+    surfacesLock.lock()
+    pendingOffscreen.append(work)
+    surfacesLock.unlock()
+    scheduleDrain()
+  }
+
+  private func awaitOffscreenGlyphs(_ retry: @escaping @Sendable () -> Void) {
+    let id = UUID()
+    let wait = OffscreenGlyphWait(retry)
+    let fire: @Sendable () -> Void = { [weak self] in
+      guard let self else { return }
+      dispatchPrecondition(condition: .onQueue(self.executor))
+      guard !wait.fired, let action = wait.retry else { return }
+      wait.fired = true
+      wait.retry = nil
+      self.surfacesLock.lock()
+      self.offscreenGlyphWaiters.removeAll { $0.id == id }
+      self.surfacesLock.unlock()
+      action()
+    }
+    registerOffscreenGlyphWaiter(id: id, wait: wait, fire: fire)
+    executor.asyncAfter(deadline: .now() + .milliseconds(250), execute: fire)
+  }
+
+  private func registerOffscreenGlyphWaiter(
+    id: UUID, wait: OffscreenGlyphWait, fire: @escaping @Sendable () -> Void
+  ) {
+    let waiter = OffscreenGlyphWaiter(id: id) { [weak self] in
+      guard let self else { return }
+      self.executor.async { [weak self] in
+        guard let self, !wait.fired else { return }
+        if self.glyphResidency.diagnostics().pendingJobs > 0 {
+          self.registerOffscreenGlyphWaiter(id: id, wait: wait, fire: fire)
+          return
+        }
+        fire()
+      }
+    }
+    surfacesLock.lock()
+    offscreenGlyphWaiters.append(waiter)
+    surfacesLock.unlock()
+  }
+
   #if GLYPH_RESIDENCY_TESTING
   /// Runs the production frame assembly/shaders into a readable attachment.
   /// Tests own the renderer instance; no window, display link, or app focus.
-  func renderPixelsForTesting(_ request: RenderRequest, completion: @escaping @Sendable ([UInt8]?) -> Void) {
-    executor.async { [self] in
-      guard request.width > 0, request.height > 0 else { completion(nil); return }
-      let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb,
-        width: request.width, height: request.height, mipmapped: false)
-      descriptor.storageMode = TextureStorage.mode(for: device)
-      descriptor.usage = [.renderTarget, .shaderRead]
-      guard let target = device.makeTexture(descriptor: descriptor) else { completion(nil); return }
-      let lease = SurfaceLease()
-      let submitted = draw(request, texture: target, drawable: nil, surface: lease, generation: 0) { [self] success in
-        defer {
-          imageTextures = imageTextures.filter { $0.key.surface != lease.id }
-          rowCaches[lease.id] = nil
-          glyphResidency.detachSurface(lease.id)
-        }
-        guard success else { completion(nil); return }
-        var bytes = [UInt8](repeating: 0, count: request.width * request.height * 4)
-        bytes.withUnsafeMutableBytes {
-          target.getBytes($0.baseAddress!, bytesPerRow: request.width * 4,
-            from: MTLRegionMake2D(0, 0, request.width, request.height), mipmapLevel: 0)
-        }
-        completion(bytes)
-      }
-      if submitted != .submitted { completion(nil) }
-    }
+  func renderPixelsForTesting(
+    _ request: RenderRequest, completion: @escaping @Sendable ([UInt8]?) -> Void
+  ) {
+    renderOffscreenPixels(request, waitForGlyphs: false, completion: completion)
   }
   #endif
 }
