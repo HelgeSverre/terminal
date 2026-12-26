@@ -194,6 +194,22 @@ import TerminalEngine
     view.resetFont(nil)
     #expect(view.fontSize == 18)
 
+    // Changing only colors via apply(_:) preserves an active zoom and reset target.
+    view.increaseFont(nil)
+    #expect(view.fontSize == 19)
+    var recolored = config
+    let recoloredScheme = TerminalColorScheme(foreground: 0x222222, background: 0xf0f4f8, cursor: 0x0066cc)
+    recolored.session.colors = recoloredScheme
+    view.apply(recolored)
+    #expect(view.configuration.fontSize == 18)
+    #expect(view.fontSize == 19)
+    #expect(view.layer?.backgroundColor == TerminalTheme.color(recoloredScheme.background).cgColor)
+    view.resetFont(nil)
+    #expect(view.fontSize == 18)
+
+    // Explicitly changing configuration.fontSize via apply(_:) updates both base and active size.
+    view.increaseFont(nil)
+    #expect(view.fontSize == 19)
     var updated = config
     let darkScheme = TerminalColorScheme(foreground: 0xe6e6e6, background: 0x101820, cursor: 0xfacc15)
     updated.fontSize = 16

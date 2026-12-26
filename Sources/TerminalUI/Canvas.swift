@@ -329,8 +329,9 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     accessibilityChanged(value: true)
   }
   public func apply(_ configuration: TerminalViewConfiguration) {
+    let fontSizeChanged = configuration.fontSize != self.configuration.fontSize
     self.configuration = configuration
-    fontPoints = configuration.fontSize
+    if fontSizeChanged { fontPoints = configuration.fontSize }
     layer?.backgroundColor = TerminalTheme.color(configuration.session.colors.background).cgColor
     session.configure(configuration.session)
     updateGlyphCoverage()
