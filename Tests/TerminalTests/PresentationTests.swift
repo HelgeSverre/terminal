@@ -384,7 +384,7 @@ import TerminalInterop
       cursorVisible: false)
     var result: [UInt8] = []
     func lit(_ columns: Range<Int>, _ rows: Range<Int>) -> Int {
-      rows.reduce(0) { total, y in total + columns.filter { result[(y * width + $0) * 4 + 2] > 200 }.count }
+      rows.reduce(0) { total, y in total + columns.filter { result[(y * width + $0) * 4 + 2] > 128 }.count }
     }
     for _ in 0..<400 {
       result = try #require(await render(request, using: rendering))
