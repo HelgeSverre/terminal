@@ -154,6 +154,7 @@ extension TerminalEmulator {
       alternate: usingAlternate, row: s.rows[s.cursorRow].id, column: s.cursorColumn,
       cellWidth: cellPixelWidth, cellHeight: cellPixelHeight, screenRows: s.rows.map(\.id),
       rowPositions: graphics.hasPlacements ? graphicsRowPositions(offset: 0) : [:],
+      primaryRowPositions: usingAlternate && graphics.hasPlacements ? primaryGraphicsRowPositions() : [:],
       virtualOrigins: virtualParentOrigins(offset: 0)), now: clock)
     applyGraphicsOutcome(outcome)
   }
@@ -183,6 +184,7 @@ extension TerminalEmulator {
         context: KittyGraphicsContext(alternate: usingAlternate, row: s.rows[0].id, column: 0,
           cellWidth: cellPixelWidth, cellHeight: cellPixelHeight, screenRows: s.rows.map(\.id),
           rowPositions: graphics.hasPlacements ? graphicsRowPositions(offset: 0) : [:],
+          primaryRowPositions: usingAlternate && graphics.hasPlacements ? primaryGraphicsRowPositions() : [:],
           virtualOrigins: virtualParentOrigins(offset: 0)))
       changed()
     } else {
@@ -199,6 +201,7 @@ extension TerminalEmulator {
         alternate: usingAlternate, row: s.rows[s.cursorRow].id, column: s.cursorColumn,
         cellWidth: cellPixelWidth, cellHeight: cellPixelHeight, screenRows: s.rows.map(\.id),
         rowPositions: graphics.hasPlacements ? graphicsRowPositions(offset: 0) : [:],
+        primaryRowPositions: usingAlternate && graphics.hasPlacements ? primaryGraphicsRowPositions() : [:],
         virtualOrigins: virtualParentOrigins(offset: 0)), animation: frames, stretch: stretch)
     else { return }
     resetClusterBoundary()

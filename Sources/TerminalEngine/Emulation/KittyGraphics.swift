@@ -19,6 +19,8 @@ struct KittyGraphicsContext {
   /// a cell.
   var screenRows: [UInt64] = []
   var rowPositions: [UInt64: Int] = [:]
+  /// Primary-screen and scrollback row positions while the alternate screen is active.
+  var primaryRowPositions: [UInt64: Int] = [:]
   var virtualOrigins: [UInt64: KittyPlacementOrigin] = [:]
 }
 
@@ -775,7 +777,8 @@ final class KittyGraphicsStore {
     protecting imageID: UInt32 = 0,
     protectingParent: (image: UInt32, id: UInt32)? = nil
   ) -> Set<UInt64> {
-    guard !context.alternate, !context.rowPositions.isEmpty else {
+    let primaryPositions = context.alternate ? context.primaryRowPositions : context.rowPositions
+    guard !primaryPositions.isEmpty else {
       return Set(placements.map(\.serial))
     }
     var protected = Set<UInt64>()
@@ -785,7 +788,7 @@ final class KittyGraphicsStore {
       if placement.image == imageID || isProtectedParent || placement.alternate || placement.virtual {
         isHistoryOnly = false
       } else if let anchor = origin(
-        of: placement, positions: context.rowPositions, virtualOrigins: context.virtualOrigins, alternate: false)
+        of: placement, positions: primaryPositions, virtualOrigins: context.virtualOrigins, alternate: false)
       {
         isHistoryOnly = anchor.row + placement.cells[1] <= 0
       } else {

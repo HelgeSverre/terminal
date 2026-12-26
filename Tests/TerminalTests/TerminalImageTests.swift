@@ -259,4 +259,27 @@ import UniformTypeIdentifiers
     let placedScreen = try #require(placements.screen())
     #expect(placedScreen.images.count >= 4, "recent placements remain on screen after >256 scroll into history")
   }
+
+  @Test func alternateScreenEvictsScrollbackImagesWhilePreservingPrimaryScreen() throws {
+    let pixelB64 = Data([0, 255, 0, 255]).base64EncodedString()
+    let terminal = try #require(HeadlessTerminal(columns: 40, rows: 5))
+    // Push 64 images into primary scrollback, plus 2 visible on the primary screen.
+    for i in 1...66 {
+      terminal.feed("\(esc)_Ga=T,f=32,s=1,v=1,i=\(i),q=1;\(pixelB64)\(esc)\\\r\n")
+    }
+    let primaryBefore = try #require(terminal.screen()).images.count
+    #expect(primaryBefore >= 2)
+    // Enter alternate screen (full-screen app) and show Kitty + Sixel images.
+    terminal.feed("\(esc)[?1049h")
+    _ = terminal.takeReplies()
+    terminal.feed("\(esc)[1;1H\(esc)_Ga=T,f=32,s=1,v=1,i=100,C=1,q=0;\(pixelB64)\(esc)\\")
+    let reply = String(decoding: terminal.takeReplies(), as: UTF8.self)
+    #expect(reply.contains("OK"), "alternate screen image must evict scrollback instead of ENOSPC, got: \(reply)")
+    terminal.feed("\(esc)[2;1H\(esc)P7;1q#0;2;100;0;0#0@\(esc)\\")
+    let altScreen = try #require(terminal.screen())
+    #expect(altScreen.images.count == 2, "both Kitty and Sixel images appear on the alternate screen")
+    // Leave alternate screen: the visible primary-screen images were not evicted.
+    terminal.feed("\(esc)[?1049l")
+    #expect(try #require(terminal.screen()).images.count == primaryBefore)
+  }
 }

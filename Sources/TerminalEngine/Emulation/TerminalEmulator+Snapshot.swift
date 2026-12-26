@@ -43,6 +43,17 @@ extension TerminalEmulator {
     }
     return positions
   }
+  /// Primary-screen and scrollback row positions while the alternate screen is
+  /// active, so scrollback-only images can still be evicted for full-screen apps.
+  func primaryGraphicsRowPositions() -> [UInt64: Int] {
+    var positions: [UInt64: Int] = [:]
+    let visible = Dictionary(uniqueKeysWithValues: primary.rows.enumerated().map { ($0.element.id, $0.offset) })
+    for id in graphics.anchorRows {
+      if let index = visible[id] { positions[id] = index }
+      else if let index = history.index(ofRowID: id) { positions[id] = index - history.count }
+    }
+    return positions
+  }
   func visibleImages(offset: Int, height: Int? = nil) -> [KittyImagePlacement] {
     guard graphics.hasPlacements else { return [] }
     let placeholders = graphics.hasVirtualPlacements ? placeholderImages(offset: offset, presentationHeight: height) : (images: [], origins: [:])
