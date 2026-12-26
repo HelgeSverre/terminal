@@ -1,8 +1,8 @@
 # Embedding the terminal in another app
 
-The repository is a Swift package. Besides the app, it builds three libraries
-that another macOS app can use to show a terminal: a view, the session behind
-it, and the emulator behind that. [`Examples/Embedding`](../Examples/Embedding)
+The repository is a Swift package. Besides the app, it builds four libraries
+that another Apple app can use to show a terminal: a view, the session behind
+it, the emulator behind that, and an optional font pack. [`Examples/Embedding`](../Examples/Embedding)
 holds two complete apps that do so, both written in the Swift 6 language
 mode:
 
@@ -13,20 +13,21 @@ mode:
 
 ```shell
 cd Examples/Embedding
-env -u TERMINAL_DEVELOPMENT -u TERMINAL_TEST_HOOKS swift build
+swift build
 .build/debug/EmbeddingExample
 .build/debug/ReplayExample            # or with a file of recorded output
 ```
 
 The public interface follows the [compatibility policy](#compatibility-policy)
-below. Pin a reviewed commit for reproducible builds.
+below. Pin a SemVer release tag (`from: "0.8.0"`) or a reviewed commit for
+reproducible builds.
 
 ## Requirements
 
 | | |
 | --- | --- |
-| Platform | macOS 14 or later with AppKit, or iOS 17 or later with UIKit (a session there runs over a transport; iOS starts no processes). SwiftUI on both. Apple silicon is what the test suite runs on; the app's releases are universal. On an Intel Mac (MacBookPro16,1, macOS 14.8.7) rendering and a child process on a PTY were checked by hand with cross-compiled builds; the test suite has not run there. |
-| Swift tools | 6.0. A host may use the Swift 5 or the Swift 6 language mode; the libraries themselves are compiled in Swift 5 mode. |
+| Platform | macOS 14 or later with AppKit, or iOS 17 or later with UIKit (a session there runs over a transport; iOS starts no processes). SwiftUI on both. Apple silicon is what the test suite runs on; the app's releases and SDK XCFrameworks are universal. On an Intel Mac (MacBookPro16,1, macOS 14.8.7) rendering and a child process on a PTY were checked by hand with cross-compiled builds; the test suite has not run there. |
+| Swift tools | 6.1. All four library targets compile in the Swift 6 language mode. |
 | Graphics | A Metal device |
 | Sandbox | The app must be allowed to start child processes. A sandboxed app can show the view but cannot usefully run a login shell. |
 
@@ -35,7 +36,9 @@ below. Pin a reviewed commit for reproducible builds.
 ```swift
 // Package.swift
 dependencies: [
-  .package(url: "https://github.com/HelgeSverre/terminal", branch: "main"),
+  .package(url: "https://github.com/HelgeSverre/terminal", from: "0.8.0"),
+  // Or pin a reviewed commit during development:
+  // .package(url: "https://github.com/HelgeSverre/terminal", revision: "<full-commit>"),
 ],
 targets: [
   .executableTarget(
@@ -43,24 +46,38 @@ targets: [
     dependencies: [
       .product(name: "TerminalUI", package: "terminal"),
       .product(name: "TerminalHost", package: "terminal"),
+      // Optional: include ~7.4 MB of bundled monospace fonts + Nerd Font symbols.
+      // .product(name: "TerminalFonts", package: "terminal"),
     ]),
 ]
 ```
 
 | Product | Contents |
 | --- | --- |
-| `TerminalUI` | `TerminalCanvasView`, `TerminalRendering`, `ClipboardAccess`, `TerminalViewConfiguration`, `TerminalEditMenu`, `TerminalFindBar`, `TerminalResources`, `TerminalView`. Carries the fonts and the shader source as package resources. |
-| `TerminalHost` | `TerminalSession`, `LaunchSpec`, `SessionEnd`, `TerminalSessionConfiguration`, `TerminalShellIntegration`. Re-exports `TerminalEngine` (`@_exported import TerminalEngine`), so importing `TerminalHost` brings `TerminalColorScheme`, `TerminalIdentity`, `TerminalSearchOptions`, `TerminalKey`, `TerminalKeyModifiers` and `TerminalNotificationRequest` into scope without a separate import. |
+| `TerminalUI` | `TerminalCanvasView`, `TerminalRendering`, `ClipboardAccess`, `TerminalViewConfiguration`, `TerminalEditMenu`, `TerminalFindBar`, `TerminalResources`, `TerminalView`. Embeds the Metal shader source directly in code and falls back cleanly to system Menlo unless `TerminalFonts` (or a host font bundle) is registered. |
+| `TerminalHost` | `TerminalSession`, `LaunchSpec`, `SessionEnd`, `TerminalSessionConfiguration`, `TerminalShellIntegration`, `TerminalTransport`, `TerminalConnection`. Embeds shell integration hooks in code and re-exports `TerminalEngine` (`@_exported import TerminalEngine`), bringing `TerminalColorScheme`, `TerminalIdentity`, `TerminalSearchOptions`, `TerminalKey`, `TerminalKeyModifiers`, `TerminalNotificationRequest`, `TerminalCommandEvent`, and `TerminalOSCEvent` into scope without a separate import. |
 | `TerminalEngine` | `HeadlessTerminal`: the emulator alone, with no window and no process |
+| `TerminalFonts` | Optional bundled monospace families (Obel Mono, JetBrains Mono, Fira Code, Hack, IBM Plex Mono) and Symbols Nerd Font Mono (~7.4 MB). Call `TerminalFonts.register()` (or `import func TerminalFonts.register`) at launch to opt in. |
 | `TerminalLauncher` | An optional helper executable that starts a session's child, as the app does |
 
-The default manifest contains only the libraries and launcher, with no external
-dependencies. This is the same for a local path, a URL dependency and a directory
-with any name. `TERMINAL_DEVELOPMENT=1` explicitly adds the app, Sparkle, tools
-and tests. `just` enables it and the developer tool sets it for app builds.
-Plain `swift build` builds the consumer products; use `just build` for the app.
-Do not export the development variable in a consumer's build environment.
-Consumer commands should clear it, as the example command above does.
+`Package.swift` is unconditional — no environment variables are required or
+inspected. Although the repository also declares the app, developer tool,
+Sparkle updater and test targets internally, none of the exported consumer
+products depend on them, so SwiftPM prunes Sparkle and app targets from every
+consumer dependency graph automatically. Internal test instrumentation is gated
+behind the opt-in `TestHooks` package trait (disabled by default).
+
+### Prebuilt XCFrameworks
+
+Each GitHub release also attaches a signed universal macOS SDK archive
+(`HelgeTerminal-SDK-<version>.xcframework.zip`) containing module-stable
+`.xcframework` bundles (`TerminalEngine.xcframework`,
+`TerminalHost.xcframework`, `TerminalUI.xcframework`, and
+`TerminalFonts.xcframework`). `TerminalUI.xcframework` carries a precompiled
+`Terminal.metallib`, `TerminalHost.xcframework` carries `ShellIntegration/`,
+and `TerminalFonts.xcframework` carries `Fonts/`, avoiding consumer source
+rebuilds and first-launch runtime Metal shader compilation. To build one
+locally, run `just xcframework`.
 
 ## The emulator on its own
 
@@ -172,14 +189,16 @@ variables for the child and replaces any of these, so a host sets its own
 `TerminalHost` carries the zsh, Bash and fish hooks as package resources.
 `TerminalShellIntegration.directory` exposes their root. A launch first uses an
 explicit `LaunchSpec.shellIntegrationDirectory`, then helper-relative
-`../Resources/ShellIntegration`, then the package resource directory. Hooks load
+`../Resources/ShellIntegration`, then `TerminalShellIntegration.directory`. Hooks load
 the user's configuration and report prompts and working directories. Unsupported
 shells start normally. See [shell integration](shell-integration.md) for the
-shell hooks, OSC 7 and OSC 133 markers, and navigation limits. SwiftPM handles
-the resource bundle automatically. Script-bundled `.app` builds assembled
-outside Xcode must copy `Terminal_TerminalHost.bundle` into
-`Contents/Resources/` (alongside `Terminal_TerminalUI.bundle`), or pass an
-explicit `LaunchSpec.shellIntegrationDirectory`.
+shell hooks, OSC 7 and OSC 133 markers, and navigation limits. Under SwiftPM,
+the nine hook scripts (36 KB) are embedded in code and materialized atomically
+on demand into a content-hashed directory under the system temporary directory,
+so script-bundled `.app` builds assembled outside Xcode do not need to copy a
+`Terminal_TerminalHost.bundle`. Manually linked XCFramework builds load
+`ShellIntegration/` directly from `TerminalHost.framework/Resources/`. Hosts
+may still pass an explicit `LaunchSpec.shellIntegrationDirectory`.
 
 ### Lifetime
 
@@ -226,6 +245,10 @@ conform to `Equatable` and `Sendable`, so SwiftUI only calls
 | --- | --- | --- |
 | `.onTerminalTitle(_:)` | macOS, iOS | Sets `view.onTitle` |
 | `.onOpenLink(_:)` | macOS, iOS | Sets `view.onOpenLink` |
+| `.onCommandEvent(_:)` | macOS, iOS | Sets `session.onCommandEvent` |
+| `.onOSCEvent(_:)` | macOS, iOS | Sets `session.onOSCEvent` |
+| `.observedOSCCodes(_:)` | macOS, iOS | Calls `session.setObservedOSCCodes(_:)` |
+| `.onTerminalResize(_:)` | macOS, iOS | Sets `session.onResize` |
 | `.onContextMenu(_:)` | macOS | Sets `view.onContextMenu` |
 | `.onActivated(_:)` | macOS | Sets `view.onActivated` |
 | `.onFocused(_:)` | macOS | Sets `view.onFocused` |
@@ -321,16 +344,20 @@ All callbacks run on the main thread.
 | `session.send(text:)` | Type text, as the keyboard would |
 | `session.paste(_:)` | Send text as a paste, bracketed when the program asked for that; at most 1 MiB |
 | `session.scroll(_:)` | Move the view over the history by lines; positive is toward older output |
-| `session.navigateCommand(older:)`, `session.commandHistory(_:)` | Scroll to retained OSC 133 command boundaries (at most 512 records) and read them |
+| `session.navigateCommand(older:)`, `session.commandHistory(_:)`, `session.onCommandEvent` | Scroll to retained OSC 133 command boundaries (at most 512 records), read them, or observe push `TerminalCommandEvent` lifecycle updates (`.promptStarted`, `.promptInputReady`, `.commandStarted`, `.commandFinished`). `HeadlessTerminal.takeCommandEvents()` exposes the same stream headlessly. |
+| `session.setObservedOSCCodes(_:)`, `session.onOSCEvent` | Opt-in bounded custom OSC observation (`TerminalOSCEvent(code:payload:)`, 8 KiB payload cap, 256-event queue cap), including unrecognized codes and ConEmu `OSC 9;4` progress payloads even when desktop notifications are disabled. Clipboard codes `52` and `5522` are excluded so built-in clipboard gating cannot be bypassed. `HeadlessTerminal.observeOSC(codes:)` and `takeOSCEvents()` expose the same API headlessly. |
+| `session.resize(columns:rows:cellWidth:cellHeight:)`, `session.onResize`, `connection.requestResize(columns:rows:)`, `session.onTransportResizeRequest` | Resize a headless or view-backed session directly (or pass `initialColumns:` / `initialRows:` to `TerminalSession.init`), observe committed `(columns, rows)` changes on `@MainActor`, and forward transport-initiated resize hints from playback or remote sessions. |
+| `session.onOutput`, `session.onInput` | Lock-protected raw byte stream taps (`@Sendable (Data, UInt64) -> Void`) delivered off `@MainActor` with monotonic `uptimeNanoseconds` timestamps. `onInput` is `nil` (off) by default so keystrokes are never passively captured unless explicitly enabled. |
 | `view.visibleText` | The text on screen, one line per row |
 | `view.hasSelection`, `view.selectedText(_:)`, `view.clearSelection()` | Whether text is selected, the selected text as Copy would give it, and removing the selection |
 | `session.search(_:options:completion:)` | Search the screen and history. `TerminalSearchOptions(caseSensitive:wholeWord:regularExpression:)` defaults all options to false. A hit selects the newest match and reports its one-based position and retained count; bounds and regex semantics are documented in [search](search.md). |
 | `session.searchNavigate(older:completion:)`, `session.searchClear()` | Step to the next match; remove the search |
 | `view.gridSize` | The columns and rows the view holds |
-| `view.configuration`, `view.fontSize` | The view's current `TerminalViewConfiguration` (read-only) and live font size in points (updated by zoom actions without mutating `configuration.fontSize`) |
+| `view.configuration`, `view.fontSize` | The view's current `TerminalViewConfiguration` (read-only) and live font size in points (updated by zoom actions without mutating `configuration.fontSize`; color-only `apply(_:)` preserves active zoom) |
 | `view.takeSnapshotImage(_:)`, `view.takeSnapshotImage()`, `view.takeSnapshot(_:)`, `view.takeSnapshot()` | Render the current screen offscreen to a `CGImage?`, or to an `NSImage?` (macOS) / `UIImage?` (iOS), with either a `@MainActor` completion handler or `async`. Needs no Screen Recording permission and leaves `layer.framebufferOnly = true`. |
 | `view.detach()` | Explicitly release the view's rendering surface, observers, and session binding (idempotent) |
 | `session.clearDisplay()` | Clear the display, as the app's Clear Screen command does |
+| `session.reset()`, `view.resetTerminal(_:)` | Perform a hard terminal reset (`RIS`-equivalent) returning modes, alternate screen, palette, margins, and Kitty keyboard stack to clean defaults while keeping the attached view and Metal surface intact |
 | `session.close()` | End the session and its child |
 | `TerminalSession.whenNoChildrenRemain(_:)`, `TerminalSession.waitForChildrenToExit()` | Observe or await exit of every child started by any session |
 | `view.apply(_:)` | Change the configuration of a running view |
@@ -383,13 +410,25 @@ itself, and a terminal reset returns to the host's choice.
 ### Font
 
 `fontFamily` names a fixed-pitch family; the grid is measured from it.
-`TerminalFonts.bundledFamilies` lists the ones that come with the package
-and need not be installed: Obel Mono (the default), JetBrains Mono, Fira
-Code, Hack and IBM Plex Mono. `TerminalFonts.installedFamilies()` lists the
-fixed-pitch families on the Mac, such as `"Menlo"`, for a font menu. Left nil, or naming a family the
-Mac does not have, it gives the bundled Obel Mono. A family without a bold
-or italic face draws its regular one. Icons the family lacks come from the
-bundled symbols font. Views with different families share one renderer.
+Without `TerminalFonts` registered, `TerminalUI` carries no bundled font files
+and defaults cleanly to system Menlo (preserving bold and italic faces). To
+ship the bundled monospace families (Obel Mono, JetBrains Mono, Fira Code, Hack,
+and IBM Plex Mono) plus Symbols Nerd Font Mono (~7.4 MB), add the optional
+`TerminalFonts` product and register it at launch:
+
+```swift
+import TerminalUI
+import func TerminalFonts.register
+
+register()
+```
+
+Once registered, `TerminalFonts.bundledFamilies` lists the five bundled
+families (`Obel Mono` default) and `TerminalFonts.installedFamilies()` lists
+installed fixed-pitch families excluding the bundled ones. A family without a
+bold or italic face draws its regular one. Icons the family lacks come from the
+bundled symbols font when registered. Views with different families share one
+renderer.
 
 ### Ligatures
 
@@ -526,26 +565,34 @@ and `.close` beneath it. A host may replace them with
 
 ## Resources
 
-`TerminalUI` carries its fonts (7.4 MB: the five bundled families and
-Symbols Nerd Font Mono) and the Metal shader source as package resources.
-`TerminalHost` carries `ShellIntegration` as a package resource. SwiftPM copies
-both automatically into SwiftPM builds and Xcode app builds. Script-bundled
-`.app` builds assembled outside Xcode must copy `Terminal_TerminalUI.bundle`
-and `Terminal_TerminalHost.bundle` into `Contents/Resources/`, or set
-`TerminalResources.bundle` (before creating the first font, view or renderer)
-and `LaunchSpec.shellIntegrationDirectory` explicitly.
+Under SwiftPM, `TerminalUI` embeds its Metal shader source (`Terminal.metal`,
+4 KB) directly in code and `TerminalHost` embeds its shell integration hooks
+(`ShellIntegration`, 36 KB) in code, so hosts using SwiftPM and system fonts do
+not need to copy `Terminal_TerminalUI.bundle` or `Terminal_TerminalHost.bundle`
+into script-built `.app` bundles.
 
-The shader source is compiled when `TerminalRendering` is created; its
+The optional `TerminalFonts` product carries the five monospace families and
+Symbols Nerd Font Mono (7.4 MB) in `Terminal_TerminalFonts.bundle`. Script-built
+`.app` hosts that opt into `TerminalFonts` copy `Terminal_TerminalFonts.bundle`
+into `Contents/Resources/` (or copy `Fonts/` into `Contents/Resources/Fonts/`
+and set `TerminalResources.bundle = .main`). Prebuilt `.xcframework` releases
+bundle precompiled `Terminal.metallib`, `ShellIntegration/`, and `Fonts/`
+inside their respective framework `Resources/` directories automatically.
+
+When no precompiled `Terminal.metallib` or `default.metallib` is present, the
+embedded shader source is compiled when `TerminalRendering` is created; its
 initializer throws `TerminalRendering.RendererError` (`.noDevice`, `.noShaders`,
 `.noMemory`). The fonts keep their own licenses; see the
-[font directory](../Sources/TerminalUI/Resources/Fonts/README.md).
+[font directory](../Sources/TerminalFonts/Resources/Fonts/README.md).
 
 ## Compatibility policy
 
-The compatibility boundary is the documented `public` Swift API in the three
-library products. `package` declarations, internal C bridges, the app, diagnostics
-and serialized implementation snapshots are outside it. No binary ABI or
-library-evolution compatibility is promised; consumers rebuild the package.
+The compatibility boundary is the documented `public` Swift API in the four
+library products (`TerminalEngine`, `TerminalHost`, `TerminalUI`, and
+`TerminalFonts`). `package` declarations, internal C bridges, the app,
+diagnostics and serialized implementation snapshots are outside it. Prebuilt
+`.xcframework` releases are compiled with `-enable-library-evolution` and ship
+`.swiftinterface` files for Swift module stability.
 
 Before 1.0, a tagged `0.x.y` patch preserves documented source signatures and
 default behavior, except for fixes to incorrect terminal behavior. A breaking
@@ -553,8 +600,9 @@ public API change requires a new `0.x` minor series, migration notes in the
 embedding guide, and rebuilding both Swift 6 hosts. After a separately approved
 1.0 release, breaking API changes require a major version; additions use a minor
 version and compatible fixes a patch. Existing published tags are immutable.
-`main` is development and can change; pin a full commit or an approved release
-tag rather than relying on its current shape. This policy creates no tag.
+`main` is development and can change; pin an approved release tag (`from: "0.8.0"`)
+or a full commit rather than relying on its current shape. This policy creates
+no tag.
 
 macOS 14 and iOS 17 are deployment floors. Apple-silicon macOS is the automated
 test platform. Intel macOS and iOS devices require separate runtime evidence;
@@ -564,30 +612,27 @@ declaring a deployment floor does not establish a complete hardware test matrix.
 
 Use the UI, renderer setup, view configuration, callback assignment and session
 lifecycle from `MainActor`. Session commands enqueue work onto the terminal owner
-queue; callbacks are delivered on `MainActor`. Each headless engine belongs to
-one actor or thread at a time and is not a concurrently mutable shared object.
+queue; most callbacks are delivered on `MainActor` (stream taps `onOutput` and
+`onInput` are `@Sendable` and run off `MainActor`). Each headless engine belongs
+to one actor or thread at a time and is not a concurrently mutable shared object.
 Transport methods run serially on their private queue. A transport sharing state
 with another queue must synchronize that state itself; `TerminalConnection` is
 the thread-safe ingress/termination interface.
 
-The library targets currently compile in Swift 5 language mode. The example
-hosts compile in Swift 6; that verifies consumer use of the public interface,
-not that library internals pass Swift 6 strict concurrency checking. Existing
-`@unchecked Sendable` queue/lock owners remain explicit audit obligations, not
-proof of race freedom. New unchecked annotations must identify the mutable state
-and its synchronization; do not add them just to silence diagnostics.
+All four library targets compile in the Swift 6 language mode with zero
+warnings, and every remaining `@unchecked Sendable` or `nonisolated(unsafe)`
+annotation documents its owning lock, queue, or actor inline. DocC catalogs and
+`.spi.yml` publish API documentation for Swift Package Index and Xcode Quick
+Help.
 
-Run `just embedding-check` for the default local-path graph and both Swift 6
-hosts. After pushing a candidate, run
+Run `just embedding-check` for the local-path graph and both Swift 6 hosts
+(verifying Sparkle stays out of exported products and consumer graphs even when
+legacy environment variables are set). After pushing a candidate, run
 `just embedding-check --url https://github.com/HelgeSverre/terminal --revision <full-commit>`
-to build the same hosts through remote package resolution. Both commands clear
-development/test settings and reject a consumer graph containing Sparkle.
-`just ios-check` separately runs UIKit simulator tests with those settings
-cleared. Full library concurrency qualification additionally requires compiling
-each library with strict concurrency diagnostics, eliminating each unsupported
-isolation crossing, then exercising transport receive/end/close, callback
-lifetime, resize and rendering races under Thread Sanitizer. A passing host
-build alone must never be reported as that qualification.
+to build the same hosts through remote package resolution. `just ios-check`
+runs UIKit simulator tests, and `ConcurrencySanitizerTests` exercises concurrent
+transport, session control, resource/font lookup, and offscreen snapshot paths
+under Thread Sanitizer (`--sanitize=thread`).
 
 ## Remaining qualification
 
@@ -595,8 +640,6 @@ build alone must never be reported as that qualification.
   their colors from the scheme but keep their shape.
 - **The iOS view needs device evidence.** Complete real IME, touch selection,
   external keyboard, link and VoiceOver workflows on supported devices.
-- **Library concurrency migration.** Swift 6 consumer compatibility and full
-  strict-concurrency qualification are separate gates, as described above.
 - **Stable release adoption.** No 1.0 tag is implied by this implementation.
 
 [The embedding roadmap](archive/embedding-roadmap.md) lists the defects in this
@@ -613,7 +656,8 @@ measures both as embedded libraries.
 | `TerminalEngine` | `Sources/TerminalEngine` | `TerminalInterop` |
 | `TerminalHost` | `Sources/TerminalHost` | `TerminalEngine` |
 | `TerminalUI` | `Sources/TerminalUI` | `TerminalHost`, AppKit or UIKit, Metal |
-| `TerminalApp` | `Sources/Terminal` | `TerminalUI`; the app itself |
+| `TerminalFonts` | `Sources/TerminalFonts` | `TerminalUI` (optional bundled font pack) |
+| `TerminalApp` | `Sources/Terminal` | `TerminalFonts`, `TerminalUI`; the app itself |
 
 Declarations one target needs from another are `package`: visible inside this
 package, invisible to an embedding app. Only what this page describes is

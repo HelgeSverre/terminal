@@ -2,7 +2,9 @@ version: 1
 builder:
   configs:
     - documentation_targets:
-        - TerminalEngine
-        - TerminalHost
         - TerminalUI
+        - TerminalHost
+        - TerminalEngine
         - TerminalFonts
+    - platform: ios
+      scheme: TerminalUI
