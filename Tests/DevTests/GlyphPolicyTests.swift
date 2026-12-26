@@ -71,8 +71,10 @@ import Testing
       #expect(result.status == 7)
       let options = try String(contentsOfFile: directory + "/arguments", encoding: .utf8).split(separator: "\n").map(String.init)
       #expect(options == ["--skip-build", "--filter", "GlyphResidency", "--filter", "PresentationMetalTests",
-                          "--filter", "GraphicsRenderedGapTests"])
-      for suite in ["GlyphResidency", "PresentationMetalTests", "GraphicsRenderedGapTests"] {
+                          "--filter", "GraphicsRenderedGapTests", "--filter", "RendererOffscreenSnapshotTests",
+                          "--filter", "CanvasSnapshotAndPasteTests"])
+      for suite in ["GlyphResidency", "PresentationMetalTests", "GraphicsRenderedGapTests",
+                    "RendererOffscreenSnapshotTests", "CanvasSnapshotAndPasteTests"] {
         #expect(TestPipeline.applicationTestOptions.contains(suite), "the app lane must defer \(suite) to the probe gate")
       }
       #expect(!TestPipeline.applicationTestOptions.contains("PresentationTests"), "CPU geometry remains in the app gate")
@@ -126,7 +128,10 @@ import Testing
       if scenario.writesSkip {
         let receipt = try JSONValue(parsingFile: result)
         #expect(receipt["status"]?.text == "skipped", "invalid skip report")
-        #expect(receipt["suites"]?.elements?.compactMap(\.text) == ["GlyphResidency", "PresentationMetalTests", "GraphicsRenderedGapTests"])
+        #expect(receipt["suites"]?.elements?.compactMap(\.text) == [
+          "GlyphResidency", "PresentationMetalTests", "GraphicsRenderedGapTests",
+          "RendererOffscreenSnapshotTests", "CanvasSnapshotAndPasteTests"
+        ])
       }
     }
   }
