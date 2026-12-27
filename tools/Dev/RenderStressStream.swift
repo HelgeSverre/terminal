@@ -11,6 +11,9 @@ struct RenderStressStream {
     case text
     /// The same with random blocks of scaled text (OSC 66).
     case scaled
+    /// Permutations of partial scaled blocks (OSC 66 x, y, c, r): smooth-scroll
+    /// slices, assembled halves, in-place style redraws, adjacent conflicts and edits.
+    case partial
     /// The same with Kitty, iTerm2 and Sixel images among the lines.
     case images
   }
@@ -41,11 +44,14 @@ struct RenderStressStream {
   /// an escape sequence.
   mutating func pieces(_ kind: Kind, count: Int) -> [String] {
     (0..<count).map { _ in
-      // Images are larger than any line, so only some pieces hold one.
-      if kind == .images, chance(0.2) {
+      switch kind {
+      case .images where chance(0.2):
         return style() + text(int(0..<30)) + image() + String(repeating: "\r\n", count: int(0..<6))
+      case .partial:
+        return partialPiece()
+      default:
+        return lines(scaled: kind != .text)
       }
-      return lines(scaled: kind != .text)
     }
   }
 
@@ -87,6 +93,105 @@ struct RenderStressStream {
       keys += ":n=\(int(1..<denominator)):d=\(denominator):v=\(int(0..<3)):h=\(int(0..<3))"
     }
     return (scale, "\u{1b}]66;\(keys);\(text(int(1..<9), spaces: false))\(Self.end)")
+  }
+
+  /// Partial scaled text (OSC 66 x, y, c, r) across all permutations:
+  /// random sub-rectangles, row-by-row smooth-scroll slices, assembled halves,
+  /// in-place style redraws, adjacent different characters, and CSI edits.
+  private mutating func partialBlock() -> (rows: Int, cols: Int, text: String) {
+    let scale = [1, 1, 2, 2, 2, 3, 3, 4, 5, 6, 7].randomElement(using: &random)!
+    let width = int(1..<8)
+    let blockCols = scale * width
+    let px = int(0..<blockCols), py = int(0..<scale)
+    let maxC = blockCols - px, maxR = scale - py
+    let drawC = int(1..<(maxC + 1)), drawR = int(1..<(maxR + 1))
+    var keys = "s=\(scale):w=\(width)"
+    if chance(0.45) {
+      let denominator = int(2..<16)
+      keys += ":n=\(int(1..<denominator)):d=\(denominator):v=\(int(0..<3)):h=\(int(0..<3))"
+    }
+    if px > 0 || chance(0.2) { keys += ":x=\(px)" }
+    if py > 0 || chance(0.2) { keys += ":y=\(py)" }
+    if drawC < maxC || chance(0.3) { keys += ":c=\(drawC)" }
+    if drawR < maxR || chance(0.3) { keys += ":r=\(drawR)" }
+    return (drawR, drawC, "\u{1b}]66;\(keys);\(text(int(1..<6), spaces: false))\(Self.end)")
+  }
+
+  private mutating func partialPiece() -> String {
+    var out = ""
+    switch int(0..<6) {
+    case 0:
+      // Row-by-row smooth-scroll heading slices entering a clipped region.
+      let scale = int(2..<5), width = int(1..<5)
+      let label = text(int(1..<5), spaces: false)
+      let base = "s=\(scale):w=\(width)"
+      let startY = int(0..<scale)
+      for y in startY..<scale {
+        out += style() + "\u{1b}]66;\(base):y=\(y):r=1;\(label)\(Self.end)"
+        if chance(0.5) { out += style() + text(int(1..<12)) }
+        out += "\u{1b}[0m\r\n"
+      }
+    case 1:
+      // Assembled horizontal halves (in forward or reverse order) + in-place style redraw.
+      let scale = int(2..<4), width = int(1..<4)
+      let blockCols = scale * width
+      let split = max(1, blockCols / 2)
+      let label = text(int(1..<4), spaces: false)
+      let row = int(1..<40), col = int(1..<100)
+      let base = "s=\(scale):w=\(width)"
+      let firstLeft = chance(0.5)
+      if firstLeft {
+        out += "\u{1b}[\(row);\(col)H" + style() + "\u{1b}]66;\(base):x=0:c=\(split);\(label)\(Self.end)"
+        out += "\u{1b}[\(row);\(col + split)H" + style() + "\u{1b}]66;\(base):x=\(split):c=\(blockCols - split);\(label)\(Self.end)"
+      } else {
+        out += "\u{1b}[\(row);\(col + split)H" + style() + "\u{1b}]66;\(base):x=\(split):c=\(blockCols - split);\(label)\(Self.end)"
+        out += "\u{1b}[\(row);\(col)H" + style() + "\u{1b}]66;\(base):x=0:c=\(split);\(label)\(Self.end)"
+      }
+      // In-place partial redraw of one row/slice with a new style.
+      let ry = int(0..<scale), rx = int(0..<blockCols), rc = int(1..<(blockCols - rx + 1))
+      out += "\u{1b}[\(row + ry);\(col + rx)H" + style() + "\u{1b}]66;\(base):x=\(rx):y=\(ry):c=\(rc):r=1;\(label)\(Self.end)"
+      out += "\u{1b}[0m\r\n"
+    case 2:
+      // Adjacent different characters with matching metadata + targeted erase/overwrite.
+      let scale = int(2..<4), width = int(1..<3)
+      let base = "s=\(scale):w=\(width)"
+      let a = character(), b = character()
+      let row = int(1..<40), col = int(1..<120)
+      out += "\u{1b}[\(row);\(col)H" + style() + "\u{1b}]66;\(base):x=0:y=0:c=1:r=1;\(a)\(Self.end)"
+      out += style() + "\u{1b}]66;\(base):x=1:y=0:c=1:r=1;\(b)\(Self.end)"
+      out += "\u{1b}[\(row + 1);\(col)H" + style() + "\u{1b}]66;\(base):x=0:y=1:c=2:r=1;\(b)\(Self.end)"
+      if chance(0.5) { out += "\u{1b}[\(row);\(col + 1)H\u{1b}[X" }
+      out += "\u{1b}[0m\r\n"
+    case 3:
+      // Wide-character single-cell horizontal slicing (CJK & emoji) + ICH/DCH shifts.
+      let wide = chance(0.5) ? Self.ideographs.randomElement(using: &random)! : Self.emoji.randomElement(using: &random)!
+      out += style() + "\u{1b}]66;w=2:x=\(int(0..<2)):c=1;\(wide)\(Self.end)"
+      out += style() + text(int(2..<16))
+      if chance(0.4) { out += "\u{1b}[\(int(1..<4))D\u{1b}[\(int(1..<3))" + (chance(0.5) ? "@" : "P") }
+      out += "\u{1b}[0m\r\n"
+    case 4:
+      // Invalid partial keys interleaved with valid partial blocks (must be ignored cleanly).
+      let pb = partialBlock()
+      out += "\u{1b}]66;x=1;bad\(Self.end)\u{1b}]66;s=2:w=1:x=2;bad\(Self.end)\u{1b}]66;s=2:w=1:y=1:r=2;bad\(Self.end)"
+      out += style() + pb.text + style() + text(int(1..<15)) + "\u{1b}[0m"
+      out += String(repeating: "\r\n", count: chance(0.75) ? pb.rows : 1)
+    default:
+      // Dense mixed stream of random partial blocks, ordinary text, and overwrites.
+      var cells = int(10..<140), rows = 1
+      while cells > 0 {
+        let count = min(cells, int(1..<30))
+        out += style() + text(count)
+        cells -= count
+        if chance(0.5) {
+          let pb = partialBlock()
+          out += style() + pb.text
+          cells -= pb.cols
+          if chance(0.7) { rows = max(rows, pb.rows) }
+        }
+      }
+      out += "\u{1b}[0m" + String(repeating: "\r\n", count: rows)
+    }
+    return out
   }
 
   private mutating func lines(scaled: Bool) -> String {

@@ -19,6 +19,11 @@ import Testing
       let pieces = stream.pieces(kind, count: 300)
       let text = pieces.joined()
       #expect(text.contains(scaled) == (kind != .text), "\(kind)")
+      if kind == .partial {
+        for key in [":x=", ":y=", ":c=", ":r="] {
+          #expect(text.contains(key), "partial workload must include \(key)")
+        }
+      }
       for image in images { #expect(text.contains(image) == (kind == .images), "\(kind) \(image.debugDescription)") }
       // The player splits the file at this byte.
       #expect(!text.utf8.contains(0x1E))

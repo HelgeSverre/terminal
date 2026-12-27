@@ -11,7 +11,7 @@ import Foundation
 enum RenderStress {
   static let command = Command(
     name: "render-stress",
-    usage: "APP NEW_OUTPUT_DIRECTORY [text|scaled|images] [--panes 1|4] [--seconds N] [--pace MS] [--seed N] "
+    usage: "APP NEW_OUTPUT_DIRECTORY [text|scaled|partial|images] [--panes 1|4] [--seconds N] [--pace MS] [--seed N] "
       + "[--history ROWS] [--covered]",
     summary: "Flood APP with random text, scaled text or images and report frame rate, latency and drawable waits.",
     run: run)
