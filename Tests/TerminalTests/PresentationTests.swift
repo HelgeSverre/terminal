@@ -398,6 +398,57 @@ import TerminalInterop
     #expect(lit((cellWidth * 3)..<(cellWidth * 6), 0..<(cellHeight * 2)) == 0, "and nowhere else")
   }
 
+  /// Partial blocks (OSC 66 x, y, c, r) render the exact same pixels as the
+  /// corresponding cells of the complete block, and a standalone partial block
+  /// keeps its ink and cursor highlight strictly inside its placed cells.
+  @Test static func partialScaledBlocksMatchCompleteRender() async throws {
+    try #require(MTLCreateSystemDefaultDevice() != nil, "the local Metal gate requires a real GPU")
+    let rendering = try TerminalRendering()
+    let cellWidth = 12, cellHeight = 20, cols = 4, rows = 2
+    let width = cellWidth * cols, height = cellHeight * rows
+
+    func renderTerminal(_ output: String) async throws -> [UInt8] {
+      let terminal = try #require(HeadlessTerminal(columns: cols, rows: rows))
+      terminal.feed("\u{1b}]11;#000000\u{7}\u{1b}[38;2;255;255;255m" + output)
+      let snapshot = try #require(terminal.core.snapshotValue(scroll: 0, now: 0).snapshot)
+      let request = RenderRequest(snapshot: snapshot, width: width, height: height, inset: 0,
+        cellWidth: cellWidth, cellHeight: cellHeight, fontSize: 14, focused: true, linkUnderline: [],
+        cursorVisible: false)
+      var pixels: [UInt8] = []
+      for _ in 0..<400 {
+        pixels = try #require(await render(request, using: rendering))
+        if stride(from: 2, to: pixels.count, by: 4).contains(where: { pixels[$0] > 200 }) { break }
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      return pixels
+    }
+
+    let whole = try await renderTerminal("\u{1b}]66;s=2;A\u{7}")
+    let assembled = try await renderTerminal(
+      "\u{1b}[1;1H\u{1b}]66;s=2:w=1:x=0:y=0:c=1:r=1;A\u{7}"
+        + "\u{1b}[1;2H\u{1b}]66;s=2:w=1:x=1:y=0:c=1:r=1;A\u{7}"
+        + "\u{1b}[2;1H\u{1b}]66;s=2:w=1:x=0:y=1:c=1:r=1;A\u{7}"
+        + "\u{1b}[2;2H\u{1b}]66;s=2:w=1:x=1:y=1:c=1:r=1;A\u{7}")
+    #expect(assembled == whole, "four 1x1 partial blocks must render identically to the complete 2x2 block")
+
+    // Standalone bottom-right quadrant (x=1, y=1, c=1, r=1) at cell (0, 0).
+    let corner = try await renderTerminal("\u{1b}[1;1H\u{1b}]66;s=2:w=1:x=1:y=1:c=1:r=1;A\u{7}")
+    var cornerInk = 0, strayInk = 0
+    for y in 0..<height {
+      for x in 0..<width {
+        let drawn = corner[(y * width + x) * 4 + 2]
+        if x < cellWidth && y < cellHeight {
+          let expected = whole[((y + cellHeight) * width + (x + cellWidth)) * 4 + 2]
+          #expect(abs(Int(drawn) - Int(expected)) <= 2, "corner pixel mismatch at \(x),\(y)")
+          if drawn > 128 { cornerInk += 1 }
+        } else if drawn > 8 {
+          strayInk += 1
+        }
+      }
+    }
+    #expect(cornerInk > 5 && strayInk == 0, "cornerInk=\(cornerInk) strayInk=\(strayInk)")
+  }
+
   @Test static func metalFractionalViewportClipsGuardRowAndBlinkHidesInk() async throws {
     try #require(MTLCreateSystemDefaultDevice() != nil, "the local Metal gate requires a real GPU")
     let rendering = try TerminalRendering()

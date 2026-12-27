@@ -339,12 +339,13 @@ extension TerminalEmulator {
   /// character takes its own. `s=` (1–7) draws the text that many times
   /// larger, in a block of `s·w` by `s` cells. `n=`/`d=` draw it at a
   /// fraction of that size inside the same cells, placed by `v=` and `h=`.
-  /// Drawing part of a block (`x`, `y`, `c`, `r`) is not implemented: those
-  /// keys are ignored, as its detection probe expects.
+  /// `x=`, `y=`, `c=`, `r=` draw a sub-rectangle of the `s·w` by `s` block
+  /// (requires `w > 0`).
   func applyTextSizing(_ value: String) {
     let parts = value.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false)
     guard parts.count == 2, parts[1].utf8.count <= 4096 else { return }
     var width = 0, scale = 1, numerator = 0, denominator = 0, vertical = 0, horizontal = 0
+    var partX = 0, partY = 0, partColumns = 0, partRows = 0
     for field in parts[0].split(separator: ":") {
       guard let equals = field.firstIndex(of: "=") else { continue }
       let key = field[..<equals], number = Int(field[field.index(after: equals)...])
@@ -355,12 +356,33 @@ extension TerminalEmulator {
       case "d": guard let number, (0...15).contains(number) else { return }; denominator = number
       case "v": guard let number, (0...2).contains(number) else { return }; vertical = number
       case "h": guard let number, (0...2).contains(number) else { return }; horizontal = number
+      case "x": guard let number, (0...48).contains(number) else { return }; partX = number
+      case "y": guard let number, (0...6).contains(number) else { return }; partY = number
+      case "c": guard let number, (0...49).contains(number) else { return }; partColumns = number
+      case "r": guard let number, (0...7).contains(number) else { return }; partRows = number
       default: break
       }
+    }
+    let hasPart = partX != 0 || partY != 0 || partColumns != 0 || partRows != 0
+    var part: TextScalePart? = nil
+    if hasPart {
+      guard width > 0 else { return }
+      let blockWidth = scale * width, blockHeight = scale
+      guard partX < blockWidth, partY < blockHeight else { return }
+      let drawColumns = partColumns == 0 ? blockWidth - partX : partColumns
+      let drawRows = partRows == 0 ? blockHeight - partY : partRows
+      guard partX + drawColumns <= blockWidth, partY + drawRows <= blockHeight else { return }
+      part = TextScalePart(x: partX, y: partY, columns: drawColumns, rows: drawRows)
     }
     // Escape-code-safe text: controls are dropped.
     let text = String(String.UnicodeScalarView(parts[1].unicodeScalars.filter { $0.properties.generalCategory != .control }))
     guard !text.isEmpty else { return }
+    if let part {
+      let block = TextScale(scale: scale, width: width, numerator: numerator, denominator: denominator,
+                            vertical: vertical, horizontal: horizontal)
+      putScaled(text, scale: block, part: part)
+      return
+    }
     if scale > 1 || (numerator > 0 && denominator > numerator) {
       func block(_ cells: Int) -> TextScale {
         TextScale(scale: scale, width: cells, numerator: numerator, denominator: denominator,

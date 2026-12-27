@@ -22,10 +22,9 @@ import Testing
     #expect(column() == 2)
     terminal.feed(sized("s=2", " "))
     #expect(column() == 4)
-    // Drawing part of a block is not implemented: its keys are ignored, so
-    // its probe sees the whole width.
+    // Drawing part of a block: w=2:c=1 moves the cursor one cell, not two.
     terminal.feed("\r" + sized("w=2:c=1", " "))
-    #expect(column() == 2)
+    #expect(column() == 1)
   }
 
   @Test func textTakesTheCellsItIsGiven() throws {
@@ -84,7 +83,7 @@ import Testing
   private func picture(_ terminal: HeadlessTerminal, scrolledBack: Int = 0) throws -> [String] {
     try cells(terminal, scrolledBack: scrolledBack).map { row in
       row.map { cell in
-        if let scale = cell.scale { return scale.column == 0 ? cell.text : "+" }
+        if cell.scale != nil { return !cell.text.isEmpty ? cell.text : "+" }
         return cell.kind == .empty || cell.kind == .wrapSpacer ? "." : cell.text
       }.joined()
     }
@@ -348,9 +347,17 @@ import Testing
         let row = 1 + next(16), column = 1 + next(44), count = 1 + next(6)
         switch next(22) {
         case 0...5:
-          var keys = ["s=\(1 + next(4))"]
-          if next(2) == 0 { keys.append("w=\(next(5))") }
+          let s = 1 + next(4)
+          var keys = ["s=\(s)"]
+          let w = next(2) == 0 ? next(5) : 0
+          if w > 0 { keys.append("w=\(w)") }
           if next(3) == 0 { keys.append("n=\(next(4)):d=\(1 + next(4)):v=\(next(3)):h=\(next(3))") }
+          if w > 0, next(2) == 0 {
+            let bw = s * w
+            let px = next(bw + 1), py = next(s + 1)
+            let pc = next(bw + 2), pr = next(s + 2)
+            keys.append("x=\(px):y=\(py):c=\(pc):r=\(pr)")
+          }
           terminal.feed(sized(keys.joined(separator: ":"), texts[next(texts.count)]))
         case 6...8: terminal.feed(texts[next(texts.count)])
         case 9: terminal.feed("\r\n")
@@ -378,5 +385,182 @@ import Testing
     #expect(copy.core.restoreHandoff(source.core.captureHandoff(), now: 0))
     #expect(try cells(copy) == cells(source))
     #expect(try picture(copy).prefix(2) == ["xa+b+y......", "za+b+......."])
+  }
+
+  // MARK: Partial blocks (x, y, c, r)
+
+  @Test func partialBlocksPlaceAtCursorAndValidateKeys() throws {
+    // Bottom row of a double-sized 'A' at row 1, col 1.
+    let bottom = try terminal("\u{1b}[2;2Hab\u{1b}[2;2H" + sized("s=2:w=1:y=1:r=1", "A"), columns: 6, rows: 3)
+    let bottomScreen = try #require(bottom.screen())
+    #expect(bottomScreen.cursorRow == 1 && bottomScreen.cursorColumn == 3)
+    let bottomGrid = try cells(bottom)
+    #expect(bottomGrid[0][1].scale == nil && bottomGrid[2][1].scale == nil)
+    #expect(bottomGrid[1][1].scale == TextScale(scale: 2, width: 1).at(column: 0, row: 1))
+    #expect(bottomGrid[1][2].scale == TextScale(scale: 2, width: 1).at(column: 1, row: 1))
+    #expect(bottomGrid[1][1].text == "A" && bottomGrid[1][2].text.isEmpty)
+
+    // Right columns of top two rows of a triple-sized wide char.
+    let quarter = try terminal("\u{1b}[1;3H" + sized("s=3:w=2:x=4:y=0:c=2:r=2", "好"), columns: 8, rows: 4)
+    #expect(try #require(quarter.screen()).cursorColumn == 4)
+    let qGrid = try cells(quarter)
+    for r in 0..<2 {
+      #expect(qGrid[r][1].scale == nil && qGrid[r][4].scale == nil)
+      #expect(qGrid[r][2].scale == TextScale(scale: 3, width: 2).at(column: 4, row: r))
+      #expect(qGrid[r][3].scale == TextScale(scale: 3, width: 2).at(column: 5, row: r))
+    }
+    #expect(qGrid[2][2].scale == nil)
+
+    // Right half of a wide char at scale 1.
+    let half = try terminal(sized("w=2:x=1:c=1", "好"), columns: 4, rows: 2)
+    #expect(try #require(half.screen()).cursorColumn == 1)
+    let hGrid = try cells(half)
+    #expect(hGrid[0][0].scale == TextScale(scale: 1, width: 2).at(column: 1, row: 0))
+    #expect(hGrid[0][0].text == "好" && hGrid[0][1].scale == nil)
+
+    // A 1-row part on the bottom row does not scroll the screen.
+    let noScroll = try terminal("\u{1b}[2;1H" + sized("s=2:w=1:y=0:r=1", "A"), columns: 4, rows: 2)
+    #expect(try #require(noScroll.screen()).historyRows == 0)
+    #expect(try cells(noScroll)[1][0].scale == TextScale(scale: 2, width: 1).at(column: 0, row: 0))
+
+    // Wraps as a block of width c.
+    let wrap = try terminal("\u{1b}[1;4H" + sized("s=2:w=1:x=0:y=0:c=2:r=1", "A"), columns: 4, rows: 3)
+    let wrapScreen = try #require(wrap.screen())
+    #expect(wrapScreen.cursorRow == 1 && wrapScreen.cursorColumn == 2)
+    #expect(try cells(wrap)[1][0].scale == TextScale(scale: 2, width: 1).at(column: 0, row: 0))
+
+    // Invalid partial keys are ignored without moving cursor.
+    for bad in [
+      "x=1", "s=2:w=1:x=2", "s=2:w=1:y=2", "s=2:w=1:x=1:c=2", "s=2:w=1:y=1:r=2",
+      "w=8:x=1", "s=8:w=1:x=1", "s=2:w=1:x=-1", "s=2:w=1:c=50", "s=2:w=1:r=8",
+    ] {
+      let t = try terminal(sized(bad, "A"), columns: 20, rows: 8)
+      let sc = try #require(t.screen())
+      let grid = try cells(t)
+      #expect(sc.cursorRow == 0 && sc.cursorColumn == 0 && grid[0][0].scale == nil, "\(bad)")
+    }
+  }
+
+  @Test func adjacentPartsFormSingleCharacterAndInPlaceRedrawKeepsRest() throws {
+    // Parts drawn separately form one character and erase as a whole.
+    let t = try terminal(
+      "\u{1b}[3;2H" + sized("s=2:w=1:y=1:r=1", "A")
+        + "\u{1b}[2;2H" + sized("s=2:w=1:x=0:y=0:c=1:r=1", "A")
+        + "\u{1b}[2;3H" + sized("s=2:w=1:x=1:y=0:c=1:r=1", "A"),
+      columns: 6, rows: 4)
+    #expect(t.core.isValid())
+    let before = try cells(t)
+    #expect(before[1][1].text == "A" && before[1][2].text.isEmpty, "adjacent horizontal parts merge into one run")
+    t.feed("\u{1b}[3;3H\u{1b}[X")
+    let after = try cells(t)
+    #expect(after[1][1].scale == nil && after[1][2].scale == nil && after[2][1].scale == nil && after[2][2].scale == nil)
+
+    // Parts of different characters do NOT fuse on erase.
+    let diff = try terminal(
+      "\u{1b}[2;1H" + sized("s=2:w=1:y=0:r=1", "A")
+        + "\u{1b}[3;1H" + sized("s=2:w=1:y=1:r=1", "B")
+        + "\u{1b}[3;1H\u{1b}[X",
+      columns: 6, rows: 4)
+    #expect(try cells(diff)[1][0].scale != nil && cells(diff)[2][0].scale == nil)
+
+    // Adjacent horizontal parts of different characters stay separate runs.
+    let horizDiff = try terminal(
+      sized("s=2:w=1:x=0:y=0:c=1:r=1", "A") + sized("s=2:w=1:x=1:y=0:c=1:r=1", "B"),
+      columns: 6, rows: 3)
+    #expect(horizDiff.core.isValid())
+    let hdGrid = try cells(horizDiff)
+    #expect(hdGrid[0][0].text == "A" && hdGrid[0][1].text == "B")
+    horizDiff.feed("\u{1b}[1;2H\u{1b}[X")
+    #expect(try cells(horizDiff)[0][0].text == "A" && cells(horizDiff)[0][1].scale == nil)
+
+    // Misaligned vertical parts do NOT fuse.
+    let misaligned = try terminal(
+      "\u{1b}[2;1H" + sized("s=2:w=1:y=0:r=1", "A")
+        + "\u{1b}[3;2H" + sized("s=2:w=1:y=1:r=1", "A")
+        + "\u{1b}[3;2H\u{1b}[X",
+      columns: 6, rows: 4)
+    #expect(try cells(misaligned)[1][0].scale != nil && cells(misaligned)[2][1].scale == nil)
+
+    // Redrawing same cells of same character replaces in place with new style without erasing other rows.
+    let redraw = try terminal("\u{1b}[2;2H" + sized("s=2", "A"), columns: 6, rows: 4)
+    redraw.feed("\u{1b}[1m\u{1b}[3;2H" + sized("s=2:w=1:y=1:r=1", "A"))
+    let rGrid = try cells(redraw)
+    #expect(!rGrid[1][1].style.bold && rGrid[2][1].style.bold && rGrid[2][2].style.bold)
+    #expect(rGrid[1][1].scale == TextScale(scale: 2, width: 1).at(column: 0, row: 0))
+
+    // Parts draw at cursor (erasing conflicting char rather than skipping lower rows).
+    redraw.feed("\u{1b}[3;2H" + sized("s=2:w=1:y=1:r=1", "B"))
+    let replaced = try cells(redraw)
+    #expect(try #require(redraw.screen()).cursorColumn == 3)
+    #expect(replaced[1][1].scale == nil && replaced[1][2].scale == nil)
+    #expect(replaced[2][1].text == "B" && replaced[2][1].scale == TextScale(scale: 2, width: 1).at(column: 0, row: 1))
+
+    // Complete chars and normal text still skip lower rows of standalone parts.
+    let skip = try terminal(sized("s=2:w=1:y=1:r=1", "A") + "\rZ", columns: 6, rows: 3)
+    let skipGrid = try cells(skip)
+    #expect(skipGrid[0][0].scale == TextScale(scale: 2, width: 1).at(column: 0, row: 1))
+    #expect(skipGrid[0][2].text == "Z")
+  }
+
+  @Test func partialBlockEditsShiftScrollAndCopy() throws {
+    // ICH/DCH preserve intact single-line partial runs and erase split ones.
+    let shift = try terminal("a" + sized("w=2:x=1:c=1", "好") + "b", columns: 6, rows: 2)
+    shift.feed("\u{1b}[1;1H\u{1b}[@")
+    #expect(shift.core.isValid())
+    #expect(try cells(shift)[0][2].scale == TextScale(scale: 1, width: 2).at(column: 1, row: 0))
+    #expect(try cells(shift)[0][2].text == "好")
+
+    // Selection & copy: standalone bottom row copies once; unrelated row above does not suppress it.
+    let solo = try terminal("top\r\n" + sized("s=2:w=1:y=1:r=1", "A"), columns: 6, rows: 3)
+    #expect(try copied(solo, from: (1, 0), to: (1, 2)) == "A")
+    #expect(try copied(solo, from: (0, 0), to: (1, 2)) == "top\nA")
+
+    // Separately drawn top + bottom rows of the same char copy ONCE when both are selected.
+    let joined = try terminal(
+      sized("s=2:w=1:y=0:r=1", "A") + "\r\n" + sized("s=2:w=1:y=1:r=1", "A"),
+      columns: 6, rows: 3)
+    #expect(try copied(joined, from: (0, 0), to: (1, 2)) == "A\n")
+
+    // Different chars stacked vertically copy BOTH.
+    let stacked = try terminal(
+      sized("s=2:w=1:y=0:r=1", "A") + "\r\n" + sized("s=2:w=1:y=1:r=1", "B"),
+      columns: 6, rows: 3)
+    #expect(try copied(stacked, from: (0, 0), to: (1, 2)) == "A\nB")
+  }
+
+  @Test func partialBlockHandoffAndRecoveryRoundTrip() throws {
+    // Handoff preserves partial blocks AND per-row style changes from partial redraws.
+    let source = try terminal(
+      "x" + sized("s=2:w=1:y=1:r=1", "P") + "\r\n"
+        + sized("s=2", "A") + "\u{1b}[1m\u{1b}[3;1H" + sized("s=2:w=1:y=1:r=1", "A") + "\u{1b}[m"
+        + sized("w=2:x=1:c=1", "好"),
+      columns: 10, rows: 5)
+    let copy = try #require(HeadlessTerminal(columns: 10, rows: 5))
+    #expect(copy.core.restoreHandoff(source.core.captureHandoff(), now: 0))
+    #expect(copy.core.isValid())
+    #expect(try cells(copy) == cells(source))
+
+    // L-shaped partial block (row 0 has c=4, row 1 has x=0:c=2 and differently styled x=2:c=2).
+    let lShaped = try terminal(
+      sized("s=2:w=2:x=0:y=0:c=4:r=1", "W") + "\r\n"
+        + sized("s=2:w=2:x=0:y=1:c=2:r=1", "W") + "\u{1b}[1m" + sized("s=2:w=2:x=2:y=1:c=2:r=1", "W") + "\u{1b}[m",
+      columns: 10, rows: 4)
+    let lCopy = try #require(HeadlessTerminal(columns: 10, rows: 4))
+    #expect(lCopy.core.restoreHandoff(lShaped.core.captureHandoff(), now: 0))
+    #expect(try cells(lCopy) == cells(lShaped))
+
+    // Crash recovery round-trips standalone partial blocks and L-shaped blocks.
+    let recSource = try terminal(
+      sized("s=2:w=1:y=1:r=1", "Q") + "\r\n" + sized("w=2:x=1:c=1", "猫"),
+      columns: 10, rows: 4)
+    let capture = recSource.core.recoveryCapture(maximumBytes: 1 << 20)
+    var recovered: String?
+    while recovered == nil { recovered = capture.advance() }
+    let restored = try #require(HeadlessTerminal(columns: 10, rows: 6))
+    restored.core.seedRecovery(try #require(recovered))
+    #expect(restored.core.isValid())
+    let rGrid = try cells(restored)
+    #expect(rGrid[0][0].scale == TextScale(scale: 2, width: 1).at(column: 0, row: 1) && rGrid[0][0].text == "Q")
+    #expect(rGrid[1][0].scale == TextScale(scale: 1, width: 2).at(column: 1, row: 0) && rGrid[1][0].text == "猫")
   }
 }

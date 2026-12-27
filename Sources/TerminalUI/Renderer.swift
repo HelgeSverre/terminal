@@ -841,17 +841,44 @@ public final class TerminalRendering: @unchecked Sendable {
             bg = selectionBackgroundLinear
             fg = selectionForegroundLinear
           }
-          // A block takes the highlight of the first cell of any of its rows.
+          // A scaled character takes the highlight of any of its present cells
+          // (matching both position in the block and character text).
           let block = highlightRows.isEmpty ? nil : cell.scale
-          let blockTop = r - (block?.row ?? 0), blockLeft = c - (block?.column ?? 0)
-          if block != nil {
-            func matches(_ rows: [Int: [SearchHighlight]]) -> Bool {
-              rows[blockTop]?.contains { $0.start <= blockLeft && blockLeft < $0.end } == true
+          func scaledRunText(in cells: [CellSnapshot], at col: Int, scale: TextScale) -> String {
+            var head = col
+            while cells[head].text.isEmpty, head > 0, scale.column - (col - head) > 0,
+                  cells[head - 1].scale == scale.at(column: scale.column - (col - head) - 1, row: scale.row) {
+              head -= 1
             }
-            if matches(currentSearchRows) {
+            return cells[head].text
+          }
+          if let block {
+            let blockTop = r - block.row, blockLeft = c - block.column
+            let rowLow = max(0, blockTop), rowHigh = min(snap.rows.count, blockTop + block.scale)
+            let colLow = max(0, blockLeft), colHigh = min(snap.cols, blockLeft + block.columns)
+            let myText = scaledRunText(in: row.cells, at: c, scale: block)
+            func matchesSearch(_ rows: [Int: [SearchHighlight]]) -> Bool {
+              for line in rowLow..<rowHigh {
+                guard let segs = rows[line] else { continue }
+                let rowCells = snap.rows[line].cells
+                for seg in segs {
+                  let lo = max(colLow, seg.start), hi = min(colHigh, seg.end)
+                  if lo < hi {
+                    for cc in lo..<hi where cc < rowCells.count {
+                      let expected = block.at(column: cc - blockLeft, row: line - blockTop)
+                      if rowCells[cc].scale == expected && scaledRunText(in: rowCells, at: cc, scale: expected) == myText {
+                        return true
+                      }
+                    }
+                  }
+                }
+              }
+              return false
+            }
+            if matchesSearch(currentSearchRows) {
               bg = accentLinear
               fg = chromeBackgroundLinear
-            } else if matches(otherSearchRows) {
+            } else if matchesSearch(otherSearchRows) {
               bg = selectionBackgroundLinear
               fg = selectionForegroundLinear
             }
@@ -866,8 +893,22 @@ public final class TerminalRendering: @unchecked Sendable {
             && snap.selection.segments[selectionSegment].row == r
             && snap.selection.segments[selectionSegment].start <= c
           if !selected, let block {
-            selected = snap.selection.segments.contains {
-              $0.row >= blockTop && $0.row < blockTop + block.scale && $0.start <= blockLeft && blockLeft < $0.end
+            let blockTop = r - block.row, blockLeft = c - block.column
+            let rowLow = max(0, blockTop), rowHigh = min(snap.rows.count, blockTop + block.scale)
+            let colLow = max(0, blockLeft), colHigh = min(snap.cols, blockLeft + block.columns)
+            let myText = scaledRunText(in: row.cells, at: c, scale: block)
+            outer: for seg in snap.selection.segments where seg.row >= rowLow && seg.row < rowHigh {
+              let rowCells = snap.rows[seg.row].cells
+              let lo = max(colLow, seg.start), hi = min(colHigh, seg.end)
+              if lo < hi {
+                for cc in lo..<hi where cc < rowCells.count {
+                  let expected = block.at(column: cc - blockLeft, row: seg.row - blockTop)
+                  if rowCells[cc].scale == expected && scaledRunText(in: rowCells, at: cc, scale: expected) == myText {
+                    selected = true
+                    break outer
+                  }
+                }
+              }
             }
           }
           if selected {
@@ -882,64 +923,78 @@ public final class TerminalRendering: @unchecked Sendable {
                 uv: .zero, color: bg))
           }
           if let scale = cell.scale {
-            // Scaled text (OSC 66). Each row of a block has the text in its
+            // Scaled text (OSC 66). Each horizontal run keeps the text in its
             // first cell and draws its own slice of the one enlarged glyph,
-            // so a block partly scrolled away still shows the rest.
+            // splitting on visual style changes so partial redraws with new
+            // color/bold/italic render faithfully.
+            func sameGlyphStyle(_ a: CellStyle, _ b: CellStyle) -> Bool {
+              a.foreground == b.foreground && a.bold == b.bold && a.italic == b.italic
+                && a.conceal == b.conceal && a.blink == b.blink && a.faint == b.faint && a.inverse == b.inverse
+            }
             let visible = !cell.style.conceal && (!cell.style.blink || request.textVisible)
-            if scale.column == 0, visible, !cell.text.isEmpty {
-              var cells = 1
-              while cells < scale.columns, c + cells < row.cells.count,
-                    row.cells[c + cells].scale == scale.at(column: cells, row: scale.row) { cells += 1 }
-              let blockWidth = request.cellWidth * scale.columns
-              let blockHeight = request.cellHeight * scale.scale
-              // The text is as wide as its characters at their size. Text
-              // too wide for the block is drawn smaller, to fit it; smaller
-              // text is then placed in the block.
-              let advance = Float(TextScale.cells(of: cell.text) * request.cellWidth * scale.scale) * scale.fraction
-              let fit = min(1, Float(blockWidth) / max(1, advance))
-              let area = max(1, Int((Float(blockHeight) * scale.fraction).rounded()))
-              let width = max(1, min(blockWidth, Int(advance.rounded())))
-              let height = max(1, Int((Float(area) * fit).rounded()))
-              let left = scale.horizontal == 1 ? blockWidth - width
-                : scale.horizontal == 2 ? (blockWidth - width) / 2 : 0
-              let top = (scale.vertical == 1 ? blockHeight - area
-                : scale.vertical == 2 ? (blockHeight - area) / 2 : 0) + (area - height) / 2
-              // The part of that box inside this row's cells, in block pixels.
-              let rowTop = scale.row * request.cellHeight
-              let x0 = max(left, 0), x1 = min(left + width, cells * request.cellWidth)
-              let y0 = max(top, rowTop), y1 = min(top + height, rowTop + request.cellHeight)
-              if x0 < x1, y0 < y1 {
-                switch glyph(
-                  text: cell.text, width: width, height: height,
-                  magnification: Float(scale.scale) * scale.fraction * fit, bold: cell.style.bold,
-                  italic: cell.style.italic, pointSize: pointSize,
-                  fontIdentity: cell.style.bold
-                    ? (cell.style.italic ? boldItalicFontIdentity : boldFontIdentity)
-                    : (cell.style.italic ? italicFontIdentity : fontIdentity),
-                  request: request)
-                {
-                case .resident(let glyph):
-                  let u = glyph.uv.z / Float(width), v = glyph.uv.w / Float(height)
-                  appendGlyph(
-                    Quad(
-                      rect: SIMD4(Float(x + x0), Float(y - rowTop + y0), Float(x1 - x0), Float(y1 - y0)),
-                      uv: SIMD4(
-                        glyph.uv.x + Float(x0 - left) * u, glyph.uv.y + Float(y0 - top) * v,
-                        Float(x1 - x0) * u, Float(y1 - y0) * v),
-                      color: glyph.kind == .color ? SIMD4(1, 1, 1, 1) : fg), glyph)
-                case .inFlight:
-                  rowComplete = false
-                  frameMissingGlyphs = true
-                  RendererMetrics.recordInFlightGlyph()
-                case .unavailable:
-                  rowComplete = false
-                  frameMissingGlyphs = true
-                  let span = request.cellWidth * cells
-                  if scale.row == 0 { rect(x, y, span, 1, fg) }
-                  if scale.row == scale.scale - 1 { rect(x, y + request.cellHeight - 1, span, 1, fg) }
-                  rect(x, y, 1, request.cellHeight, fg)
-                  rect(x + span - 1, y, 1, request.cellHeight, fg)
-                  RendererMetrics.recordSubstituteGlyphFallback()
+            let startsSlice = !cell.text.isEmpty || (c > 0 && scale.column > 0
+              && row.cells[c - 1].scale == scale.at(column: scale.column - 1, row: scale.row)
+              && !sameGlyphStyle(cell.style, row.cells[c - 1].style))
+            if visible, startsSlice {
+              let glyphText = !cell.text.isEmpty ? cell.text : scaledRunText(in: row.cells, at: c, scale: scale)
+              if !glyphText.isEmpty {
+                var cells = 1
+                while scale.column + cells < scale.columns, c + cells < row.cells.count,
+                      row.cells[c + cells].text.isEmpty,
+                      row.cells[c + cells].scale == scale.at(column: scale.column + cells, row: scale.row),
+                      sameGlyphStyle(row.cells[c + cells].style, cell.style) { cells += 1 }
+                let blockWidth = request.cellWidth * scale.columns
+                let blockHeight = request.cellHeight * scale.scale
+                // The text is as wide as its characters at their size. Text
+                // too wide for the block is drawn smaller, to fit it; smaller
+                // text is then placed in the block.
+                let advance = Float(TextScale.cells(of: glyphText) * request.cellWidth * scale.scale) * scale.fraction
+                let fit = min(1, Float(blockWidth) / max(1, advance))
+                let area = max(1, Int((Float(blockHeight) * scale.fraction).rounded()))
+                let width = max(1, min(blockWidth, Int(advance.rounded())))
+                let height = max(1, Int((Float(area) * fit).rounded()))
+                let left = scale.horizontal == 1 ? blockWidth - width
+                  : scale.horizontal == 2 ? (blockWidth - width) / 2 : 0
+                let top = (scale.vertical == 1 ? blockHeight - area
+                  : scale.vertical == 2 ? (blockHeight - area) / 2 : 0) + (area - height) / 2
+                // The part of that box inside this slice's cells, in block pixels.
+                let colLeft = scale.column * request.cellWidth
+                let rowTop = scale.row * request.cellHeight
+                let x0 = max(left, colLeft), x1 = min(left + width, colLeft + cells * request.cellWidth)
+                let y0 = max(top, rowTop), y1 = min(top + height, rowTop + request.cellHeight)
+                if x0 < x1, y0 < y1 {
+                  switch glyph(
+                    text: glyphText, width: width, height: height,
+                    magnification: Float(scale.scale) * scale.fraction * fit, bold: cell.style.bold,
+                    italic: cell.style.italic, pointSize: pointSize,
+                    fontIdentity: cell.style.bold
+                      ? (cell.style.italic ? boldItalicFontIdentity : boldFontIdentity)
+                      : (cell.style.italic ? italicFontIdentity : fontIdentity),
+                    request: request)
+                  {
+                  case .resident(let glyph):
+                    let u = glyph.uv.z / Float(width), v = glyph.uv.w / Float(height)
+                    appendGlyph(
+                      Quad(
+                        rect: SIMD4(Float(x - colLeft + x0), Float(y - rowTop + y0), Float(x1 - x0), Float(y1 - y0)),
+                        uv: SIMD4(
+                          glyph.uv.x + Float(x0 - left) * u, glyph.uv.y + Float(y0 - top) * v,
+                          Float(x1 - x0) * u, Float(y1 - y0) * v),
+                        color: glyph.kind == .color ? SIMD4(1, 1, 1, 1) : fg), glyph)
+                  case .inFlight:
+                    rowComplete = false
+                    frameMissingGlyphs = true
+                    RendererMetrics.recordInFlightGlyph()
+                  case .unavailable:
+                    rowComplete = false
+                    frameMissingGlyphs = true
+                    let span = request.cellWidth * cells
+                    if scale.row == 0 { rect(x, y, span, 1, fg) }
+                    if scale.row == scale.scale - 1 { rect(x, y + request.cellHeight - 1, span, 1, fg) }
+                    rect(x, y, 1, request.cellHeight, fg)
+                    rect(x + span - 1, y, 1, request.cellHeight, fg)
+                    RendererMetrics.recordSubstituteGlyphFallback()
+                  }
                 }
               }
             }
@@ -948,9 +1003,23 @@ public final class TerminalRendering: @unchecked Sendable {
             // the cells of the row it starts in.
             let blockHeight = request.cellHeight * scale.scale, blockY = y - scale.row * request.cellHeight
             let weight = request.backingScale * scale.scale
-            let hovered = !request.linkUnderline.isEmpty && request.linkUnderline.contains {
-              $0.contains((r - scale.row) * snap.cols + c - scale.column)
-            }
+            let hovered: Bool = !request.linkUnderline.isEmpty && {
+              let blockTop = r - scale.row, blockLeft = c - scale.column
+              let rowLow = max(0, blockTop), rowHigh = min(snap.rows.count, blockTop + scale.scale)
+              let colLow = max(0, blockLeft), colHigh = min(snap.cols, blockLeft + scale.columns)
+              let myText = scaledRunText(in: row.cells, at: c, scale: scale)
+              for line in rowLow..<rowHigh {
+                let rowCells = snap.rows[line].cells
+                for cc in colLow..<min(colHigh, rowCells.count) {
+                  let expected = scale.at(column: cc - blockLeft, row: line - blockTop)
+                  if rowCells[cc].scale == expected && scaledRunText(in: rowCells, at: cc, scale: expected) == myText {
+                    let flat = line * snap.cols + cc
+                    if request.linkUnderline.contains(where: { $0.contains(flat) }) { return true }
+                  }
+                }
+              }
+              return false
+            }()
             if visible, cell.style.underline > 0 || hovered, scale.row == scale.scale - 1 {
               let color = hovered ? fg : colors.underline(matching: fg)
               UnderlineGeometry.forEach(kind: hovered ? 1 : cell.style.underline,
@@ -1131,15 +1200,52 @@ public final class TerminalRendering: @unchecked Sendable {
     buildingOverlay = true
     scratchOverlayQuads.removeAll(keepingCapacity: true)
     if snap.cursor.visible && snap.following_tail && request.cursorVisible {
-      // On scaled text the cursor covers the whole block, as far as it shows.
+      // On scaled text the cursor covers the contiguous present cells of the
+      // character under the cursor (whether complete or partial).
       var column = snap.cursor.col, row = snap.cursor.row, columns = 1, rows = 1
       if snap.rows.indices.contains(row), snap.rows[row].cells.indices.contains(column),
         let scale = snap.rows[row].cells[column].scale {
-        let top = max(0, row - scale.row)
-        rows = min(snap.rows.count, row - scale.row + scale.scale) - top
-        columns = min(snap.cols - (column - scale.column), scale.columns)
-        column -= scale.column
+        let rowCells = snap.rows[row].cells
+        var left = column
+        while rowCells[left].text.isEmpty, left > 0, scale.column - (column - left) > 0,
+              rowCells[left - 1].scale == scale.at(column: scale.column - (column - left) - 1, row: scale.row) {
+          left -= 1
+        }
+        var right = column + 1
+        while right < rowCells.count, scale.column + (right - column) < scale.columns,
+              rowCells[right].text.isEmpty,
+              rowCells[right].scale == scale.at(column: scale.column + (right - column), row: scale.row) {
+          right += 1
+        }
+        let myText = rowCells[left].text
+        func runText(in cells: [CellSnapshot], at col: Int, scale: TextScale) -> String {
+          var head = col
+          while cells[head].text.isEmpty, head > 0, scale.column - (col - head) > 0,
+                cells[head - 1].scale == scale.at(column: scale.column - (col - head) - 1, row: scale.row) {
+            head -= 1
+          }
+          return cells[head].text
+        }
+        var top = row
+        while top > 0, scale.row - (row - top) > 0 {
+          let above = snap.rows[top - 1].cells
+          let expected = scale.at(column: scale.column, row: scale.row - (row - top) - 1)
+          guard column < above.count, above[column].scale == expected,
+                runText(in: above, at: column, scale: expected) == myText else { break }
+          top -= 1
+        }
+        var bottom = row + 1
+        while bottom < snap.rows.count, scale.row + (bottom - row) < scale.scale {
+          let below = snap.rows[bottom].cells
+          let expected = scale.at(column: scale.column, row: scale.row + (bottom - row))
+          guard column < below.count, below[column].scale == expected,
+                runText(in: below, at: column, scale: expected) == myText else { break }
+          bottom += 1
+        }
+        column = left
+        columns = right - left
         row = top
+        rows = bottom - top
       }
       let x = request.inset + column * request.cellWidth
       let y = request.inset + row * request.cellHeight

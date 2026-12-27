@@ -93,6 +93,7 @@ struct TerminalHandoffContent {
   mutating func paint(history: TerminalHistory, screen: [TerminalRow]) {
     let total = history.count + screen.count
     var continues = false
+    var coveredScaled: [Int: Set<Int>] = [:]
     for index in 0..<total {
       let row = index < history.count ? history[index] : screen[index - history.count]
       // A row that continues the one above is reached by wrapping onto it.
@@ -103,7 +104,10 @@ struct TerminalHandoffContent {
         append(" \u{8}\u{1b}[X")
       }
       continues = row.softWrapped && index + 1 < total
-      paint(row, wraps: continues)
+      let covered = coveredScaled.removeValue(forKey: index)
+      paint(row, at: index, total: total, covered: covered, coveredScaled: &coveredScaled, rowAt: { i in
+        i < history.count ? history[i] : screen[i - history.count]
+      }, wraps: continues)
       if !row.softWrapped, index + 1 < total {
         // A line feed fills the row it scrolls in with the pen's background.
         set(TerminalStyle())
@@ -126,7 +130,9 @@ struct TerminalHandoffContent {
     setProtected(false)
   }
 
-  private mutating func paint(_ row: TerminalRow, wraps: Bool) {
+  private mutating func paint(_ row: TerminalRow, at rowIndex: Int, total: Int,
+                              covered: Set<Int>?, coveredScaled: inout [Int: Set<Int>],
+                              rowAt: (Int) -> TerminalRow, wraps: Bool) {
     var end = row.count
     if !wraps {
       while end > 0 {
@@ -135,21 +141,56 @@ struct TerminalHandoffContent {
         end -= 1
       }
     }
+    func sameScaledAttributes(_ a: TerminalCell, _ b: TerminalCell) -> Bool {
+      a.style == b.style && a.link == b.link && a.linkID == b.linkID && a.protected == b.protected
+    }
+    func matchesSubRun(_ other: TerminalRow, range: Range<Int>, baseScale: TextScale, targetRow: Int, text: String, reference: TerminalCell) -> Bool {
+      guard range.upperBound <= other.count else { return false }
+      for col in range {
+        let expected = baseScale.at(column: baseScale.column + (col - range.lowerBound), row: targetRow)
+        guard other.scale(at: col) == expected, other.scaledText(at: col) == text else { return false }
+        if !sameScaledAttributes(other.cell(col), reference) { return false }
+      }
+      return true
+    }
     var skipped = 0
     var column = 0
     while column < end {
       let cell = row.cell(column)
       switch cell.kind {
       case _ where cell.scale != nil:
-        // Scaled text is sent once, from its top left cell, and fills its
-        // block again. The cells of its later rows are stepped over.
-        guard let scale = cell.scale, scale.column == 0 || scale.row > 0 else { break }
-        if scale.row > 0 { skipped += 1; break }
+        if covered?.contains(column) == true {
+          skipped += 1
+          break
+        }
+        guard let scale = cell.scale, let run = row.scaledRun(at: column),
+              let text = row.scaledText(at: run.lowerBound) else { break }
+        let runEnd = min(end, run.upperBound)
+        // Split horizontal sub-run on attribute changes or already-covered cells.
+        var subEnd = column + 1
+        while subEnd < runEnd, covered?.contains(subEnd) != true,
+              sameScaledAttributes(row.cell(subEnd), cell) { subEnd += 1 }
+        let subRange = column..<subEnd
+        // Coalesce consecutive matching rows below into one vertical emission.
+        var drawRows = 1
+        while scale.row + drawRows < scale.scale, rowIndex + drawRows < total,
+              matchesSubRun(rowAt(rowIndex + drawRows), range: subRange, baseScale: scale, targetRow: scale.row + drawRows, text: text, reference: cell) {
+          drawRows += 1
+        }
+        if drawRows > 1 {
+          for dy in 1..<drawRows {
+            var set = coveredScaled[rowIndex + dy] ?? []
+            for col in subRange { set.insert(col) }
+            coveredScaled[rowIndex + dy] = set
+          }
+        }
         flush(&skipped)
         set(cell.style)
         setLink(cell.link, id: cell.linkID)
         setProtected(cell.protected)
-        append("\u{1b}]66;\(scale.keys);\(cell.text)\u{1b}\\")
+        let keys = scale.keys(x: scale.column, y: scale.row, columns: subRange.count, rows: drawRows)
+        append("\u{1b}]66;\(keys);\(text)\u{1b}\\")
+        column = subEnd - 1
       case 3, 4: break
       case 0 where !wraps:
         // An empty cell stays empty: step over it, or erase it in its color.

@@ -473,14 +473,33 @@ final class TerminalSelection {
         var column = max(span.columns.lowerBound, work.copyColumn)
         while column < end {
           let cell = row.cell(column)
-          var text = cell.kind == 0 ? " " : (cell.kind == 1 || cell.kind == 2 ? cell.text : "")
-          // Each row of scaled text keeps the text in its first cell. It is
-          // copied from the first of the block's rows the selection holds.
-          if let scale = cell.scale, scale.column == 0, scale.row > 0 {
-            let above = work.copyIndex > 0 ? work.state.content.spans[work.copyIndex - 1] : nil
-            let held = above.map { $0.columns.contains(column)
-              && lookup.index($0.rowID, screen: work.state.screen, in: document) == index - 1 } ?? false
-            if !held { text = cell.text }
+          var text: String
+          if let scale = cell.scale {
+            // Each horizontal run of scaled text keeps the text in its first
+            // cell. Copy it from the topmost row of this character present in
+            // the selection, without duplicating across rows drawn separately.
+            if !cell.text.isEmpty {
+              var continuedFromAbove = false
+              if scale.row > 0, work.copyIndex > 0, let run = row.scaledRun(at: column) {
+                let aboveSpan = work.state.content.spans[work.copyIndex - 1]
+                if lookup.index(aboveSpan.rowID, screen: work.state.screen, in: document) == index - 1 {
+                  let aboveRow = document.selectionRow(at: index - 1, screen: work.state.screen)
+                  let overlap = max(run.lowerBound, aboveSpan.columns.lowerBound)..<min(run.upperBound, aboveSpan.columns.upperBound)
+                  for checkCol in overlap {
+                    let expected = scale.at(column: scale.column + (checkCol - column), row: scale.row - 1)
+                    if aboveRow.scale(at: checkCol) == expected && aboveRow.scaledText(at: checkCol) == cell.text {
+                      continuedFromAbove = true
+                      break
+                    }
+                  }
+                }
+              }
+              text = continuedFromAbove ? "" : cell.text
+            } else {
+              text = ""
+            }
+          } else {
+            text = cell.kind == 0 ? " " : (cell.kind == 1 || cell.kind == 2 ? cell.text : "")
           }
           guard work.text.utf8.count <= Self.maximumCopyBytes - text.utf8.count else { cancel(in: &document); return .failure(.limitExceeded) }
           work.text += text; column += 1; units += 1; work.copyColumn = column

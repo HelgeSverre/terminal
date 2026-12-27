@@ -75,14 +75,36 @@ package struct AccessibilityProjection {
       }
       for column in 0..<end {
         let cell = value.cells[column]
-        if cell.kind == .continuation || cell.kind == .wrapSpacer { continue }
+        if let scale = cell.scale {
+          guard !cell.text.isEmpty else { continue }
+          if scale.row > 0, row > 0 {
+            let above = snapshot.rows[row - 1].cells
+            if column < above.count, above[column].scale == scale.at(column: scale.column, row: scale.row - 1) {
+              var head = column
+              while above[head].text.isEmpty, head > 0, scale.column - (column - head) > 0,
+                    above[head - 1].scale == scale.at(column: scale.column - (column - head) - 1, row: scale.row - 1) { head -= 1 }
+              if above[head].text == cell.text { continue }
+            }
+          }
+        } else if cell.kind == .continuation || cell.kind == .wrapSpacer {
+          continue
+        }
         let string = cell.kind == .empty ? " " : cell.text
         let size = string.utf16.count
         if count + size > max(0, limit) {
           clipped = true
           break
         }
-        let width = cell.scale?.columns ?? (cell.kind == .lead2 ? 2 : 1)
+        let width: Int
+        if let scale = cell.scale {
+          var run = 1
+          while scale.column + run < scale.columns, column + run < value.cells.count,
+                value.cells[column + run].text.isEmpty,
+                value.cells[column + run].scale == scale.at(column: scale.column + run, row: scale.row) { run += 1 }
+          width = run
+        } else {
+          width = cell.kind == .lead2 ? 2 : 1
+        }
         mapping.append(
           Span(
             range: NSRange(location: count, length: size), row: row, column: column,

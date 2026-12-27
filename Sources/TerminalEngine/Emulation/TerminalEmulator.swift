@@ -961,15 +961,17 @@ package final class TerminalEmulator {
     forgetLastPrinted()
     changed()
   }
-  /// OSC 66 text as one block of `scale.columns` by `scale.scale` cells with
-  /// its top left at the cursor, which then moves right past it. A block
-  /// that does not fit the line goes to the next one, or back to fit when
-  /// lines do not wrap; the screen scrolls to make room for its rows. A
-  /// block the screen cannot hold is dropped.
-  func putScaled(_ text: String, scale: TextScale) {
+  /// OSC 66 text as one block of `scale.columns` by `scale.scale` cells (or a
+  /// sub-rectangle `part`) with its top left at the cursor, which then moves
+  /// right past it. A block that does not fit the line goes to the next one,
+  /// or back to fit when lines do not wrap; the screen scrolls to make room
+  /// for its rows. Parts draw at the cursor without skipping over lower rows
+  /// of other scaled text. A block the screen cannot hold is dropped.
+  func putScaled(_ text: String, scale: TextScale, part: TextScalePart? = nil) {
     resetClusterBoundary()
     forgetLastPrinted()
-    let width = scale.columns, height = scale.scale
+    let width = part?.columns ?? scale.columns
+    let height = part?.rows ?? scale.scale
     func bounds() -> (left: Int, right: Int) {
       let margins = horizontalMargins
       return screen.cursorColumn <= margins.right ? margins : (0, columns - 1)
@@ -987,13 +989,19 @@ package final class TerminalEmulator {
       if autoWrap { _ = nextLine() }
       else { s.cursorColumn = min(s.cursorColumn, bounds().right + 1 - width); s.pendingWrap = false; screen = s }
     }
-    // The cursor moves past rows of other scaled text after their first.
-    for _ in 0..<(rowCount + columns) {
-      s = screen
-      guard let past = document.columnPastScaledText(
-        in: s, row: s.cursorRow, columns: s.cursorColumn..<(s.cursorColumn + width)) else { break }
-      if past + width <= bounds().right + 1 { s.cursorColumn = past; screen = s }
-      else if !nextLine() { break }
+    // Complete characters move past rows of other scaled text after their
+    // first, unless replacing the same cells of the same character in place.
+    // Parts are always drawn exactly at the cursor.
+    if part == nil && !document.spanHasSameScaledCells(
+      text, scale: scale, part: TextScalePart(x: 0, y: 0, columns: width, rows: height),
+      in: screen, row: screen.cursorRow, column: screen.cursorColumn) {
+      for _ in 0..<(rowCount + columns) {
+        s = screen
+        guard let past = document.columnPastScaledText(
+          in: s, row: s.cursorRow, columns: s.cursorColumn..<(s.cursorColumn + width)) else { break }
+        if past + width <= bounds().right + 1 { s.cursorColumn = past; screen = s }
+        else if !nextLine() { break }
+      }
     }
     s = screen
     let inRegion = (s.topMargin...s.bottomMargin).contains(s.cursorRow)
@@ -1013,7 +1021,7 @@ package final class TerminalEmulator {
       document.shift(&s, row: s.cursorRow, column: s.cursorColumn, right: margins.right, count: width,
                      inserting: true, eraseStyle: eraseStyle())
     }
-    document.placeScaledText(text, scale: scale, in: &s, row: s.cursorRow, column: s.cursorColumn, attributes: attributes)
+    document.placeScaledText(text, scale: scale, part: part, in: &s, row: s.cursorRow, column: s.cursorColumn, attributes: attributes)
     let end = s.cursorColumn + width
     let right = s.cursorColumn <= margins.right ? margins.right : columns - 1
     s.cursorColumn = min(right, end); s.pendingWrap = end > right && autoWrap

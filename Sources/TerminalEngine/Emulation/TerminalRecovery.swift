@@ -63,12 +63,40 @@ package final class TerminalRecoveryCapture: @unchecked Sendable {
       if column >= 0 {
         let current = source(row)
         let cell = current.cell(column)
+        let col = column
         column -= 1
-        if cell.kind == 3 || cell.kind == 4 { continue }
-        var value = cell.kind == 0 ? " " : cell.text
         if let scale = cell.scale {
-          value = "\(Self.scaledOpen)\(scale.keys)\(Self.scaledMiddle)\(cell.text)\(Self.scaledClose)"
+          guard current.hasScaledText(at: col), let run = current.scaledRun(at: col) else { continue }
+          // Skip lower rows only when the row above has the exact same run
+          // bounds and text (symmetric with the downward coalescing below).
+          if scale.row > 0, row > first {
+            let above = source(row - 1)
+            if col < above.count, above.hasScaledText(at: col),
+               above.scaledRun(at: col) == run,
+               above.scale(at: col) == scale.at(column: scale.column, row: scale.row - 1),
+               above.scaledText(at: col) == cell.text {
+              continue
+            }
+          }
+          let totalRows = history.count + primary.count
+          var drawRows = 1
+          while scale.row + drawRows < scale.scale, row + drawRows < totalRows {
+            let below = source(row + drawRows)
+            guard col < below.count, below.hasScaledText(at: col),
+                  below.scaledRun(at: col) == run,
+                  below.scale(at: col) == scale.at(column: scale.column, row: scale.row + drawRows),
+                  below.scaledText(at: col) == cell.text else { break }
+            drawRows += 1
+          }
+          let keys = scale.keys(x: scale.column, y: scale.row, columns: run.count, rows: drawRows)
+          let value = "\(Self.scaledOpen)\(keys)\(Self.scaledMiddle)\(cell.text)\(Self.scaledClose)"
+          guard value.utf8.count <= maximumBytes - byteCount else { exhausted = true; break }
+          cellParts.append(value)
+          byteCount += value.utf8.count
+          continue
         }
+        if cell.kind == 3 || cell.kind == 4 { continue }
+        let value = cell.kind == 0 ? " " : cell.text
         // Only the newline has been kept so far. Padding at a hard end
         // costs nothing. A soft wrap keeps every space in the logical line.
         if !current.softWrapped, cellParts.count == 1, value == " " { continue }

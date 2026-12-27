@@ -840,11 +840,11 @@ struct TerminalRow: Equatable {
       if slot.hasScalar {
         guard slot.kind == 1 && slot.flags & 1 == 0 else { break }
         end += 1
-      } else if let scale = slot.scale {
-        // Scaled text moves whole: a row of a block that would not all fit
-        // is left to the atom owner, which wraps before it.
-        let run = scale.column == 0 ? (scaledRun(at: end)?.count ?? 1) : 1
-        if end + run > limit { break }
+      } else if slot.scale != nil {
+        // Scaled text moves whole by horizontal run: a run that would not all
+        // fit is left to the atom owner, which wraps before it (or drops it if
+        // wider than the screen).
+        guard hasScaledText(at: end), let run = scaledRun(at: end)?.count, end + run <= limit else { break }
         end += run
       } else if slots[end].kind == 1 && slots[end].flags & 1 == 0 { end += 1 }
       else { break }
@@ -852,11 +852,10 @@ struct TerminalRow: Equatable {
     return start..<end
   }
   /// The cells that must stay together from `index` on when rows are
-  /// rewrapped to `columns`: a whole row of scaled text from its first cell,
-  /// when it can fit a row at all, and otherwise one.
+  /// rewrapped to `columns`: a horizontal run of scaled text from its head
+  /// cell when it fits in `columns`, and otherwise one.
   func reflowRun(at index: Int, fitting columns: Int) -> Int {
-    guard let scale = storage.slots[index].scale, scale.column == 0,
-          let run = scaledRun(at: index), run.count <= columns else { return 1 }
+    guard hasScaledText(at: index), let run = scaledRun(at: index), run.count <= columns else { return 1 }
     return run.count
   }
   /// Fills this blank row as row `line` of the scaled text whose first rows
@@ -921,15 +920,48 @@ struct TerminalRow: Equatable {
     guard !storage.payloads.isEmpty else { return false }
     return storage.slots.contains { ($0.scale?.scale ?? 1) > 1 }
   }
+  /// Whether `index` is the head cell of a horizontal scaled-text run (carries
+  /// non-empty payload text). Every horizontal run of scaled text keeps its
+  /// text on its leftmost cell and empty text on its continuation cells.
+  func hasScaledText(at index: Int) -> Bool {
+    guard index >= 0, index < storage.slots.count else { return false }
+    let slot = storage.slots[index]
+    guard slot.scale != nil, slot.hasPayload else { return false }
+    return storage.payloads.text(at: index).map { !$0.isEmpty } ?? false
+  }
+  /// The text of the scaled-text run containing `column`, or nil if `column`
+  /// is not scaled text.
+  func scaledText(at column: Int) -> String? {
+    guard let run = scaledRun(at: column) else { return nil }
+    return storage.payloads.text(at: run.lowerBound)
+  }
+  /// Removes only the payload text from a scaled cell (preserving `scale`,
+  /// style, and link) when it merges into an adjacent run on the left.
+  mutating func clearScaledPayloadText(at index: Int) {
+    observeSelectionWrite(index..<(index + 1))
+    ensureUniqueForCellEdit()
+    if var payload = storage.payload(at: index) {
+      payload.text = nil
+      if payload.link != nil { storage.payloads[index] = payload }
+      else { storage.payloads.removeValue(forKey: index); storage.slots[index].hasPayload = false }
+    }
+  }
   /// The cells of scaled text around `column` that belong together in this
-  /// row: neighbours of one block, each in its place.
+  /// row: neighbours of one character, each in its place, starting at the run
+  /// head carrying the text and stopping before any new run head.
   func scaledRun(at column: Int) -> Range<Int>? {
-    guard let scale = scale(at: column) else { return nil }
-    var lower = column, upper = column + 1
-    while lower > 0, scale.column - (column - lower) > 0,
-          self.scale(at: lower - 1) == scale.at(column: scale.column - (column - lower) - 1, row: scale.row) { lower -= 1 }
+    guard column >= 0, column < count, let scale = scale(at: column) else { return nil }
+    var lower = column
+    while !hasScaledText(at: lower), lower > 0, scale.column - (column - lower) > 0,
+          self.scale(at: lower - 1) == scale.at(column: scale.column - (column - lower) - 1, row: scale.row) {
+      lower -= 1
+    }
+    var upper = column + 1
     while upper < count, scale.column + (upper - column) < scale.columns,
-          self.scale(at: upper) == scale.at(column: scale.column + (upper - column), row: scale.row) { upper += 1 }
+          !hasScaledText(at: upper),
+          self.scale(at: upper) == scale.at(column: scale.column + (upper - column), row: scale.row) {
+      upper += 1
+    }
     return lower..<upper
   }
   func scalarCount(at index: Int) -> Int {

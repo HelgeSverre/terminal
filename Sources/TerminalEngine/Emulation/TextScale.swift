@@ -32,6 +32,22 @@ package struct TextScale: Equatable, Hashable, Decodable, Sendable {
     let block = "s=\(scale):w=\(columns / scale)"
     return denominator == 0 ? block : block + ":n=\(numerator):d=\(denominator):v=\(vertical):h=\(horizontal)"
   }
+  /// The OSC 66 keys for drawing a sub-rectangle of this block. Omits `x`, `y`,
+  /// `c`, `r` when they cover the full block, or when `c`/`r` reach the edge.
+  func keys(x: Int, y: Int, columns partColumns: Int, rows partRows: Int) -> String {
+    var result = keys
+    if x == 0 && y == 0 && partColumns == columns && partRows == scale { return result }
+    if x > 0 { result += ":x=\(x)" }
+    if y > 0 { result += ":y=\(y)" }
+    if x + partColumns < columns { result += ":c=\(partColumns)" }
+    if y + partRows < scale { result += ":r=\(partRows)" }
+    return result
+  }
+  /// Whether `other` belongs to the same logical scaled block parameters
+  /// (ignoring cell position `column`/`row`).
+  package func hasSameBlock(as other: TextScale) -> Bool {
+    (raw & 0x3ffff) == (other.raw & 0x3ffff)
+  }
   /// Where smaller text sits in the block: 0 top, 1 bottom, 2 centered.
   package var vertical: Int { Int(raw >> 14 & 3) }
   /// 0 left, 1 right, 2 centered.
@@ -48,4 +64,12 @@ package struct TextScale: Equatable, Hashable, Decodable, Sendable {
   package func at(column: Int, row: Int) -> TextScale {
     TextScale(raw: raw & 0x3ffff | UInt32(column) << 18 | UInt32(row) << 24)!
   }
+}
+
+/// A sub-rectangle of a scaled block selected by OSC 66's `x`, `y`, `c`, `r` keys.
+package struct TextScalePart: Equatable, Hashable, Sendable {
+  package let x: Int
+  package let y: Int
+  package let columns: Int
+  package let rows: Int
 }

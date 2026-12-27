@@ -427,7 +427,7 @@ final class DocumentReflowTransaction {
       var height = 0
       for column in 0..<first.count {
         guard let scale = first.scale(at: column), scale.scale > 1 else { continue }
-        guard scale.row == 0, scale.columns <= geometry.columns else { return nil }
+        guard scale.row == 0, let run = first.scaledRun(at: column), run.count <= geometry.columns else { return nil }
         height = max(height, scale.scale)
       }
       guard height > 1, head + height <= sourceCount else { return nil }
@@ -439,7 +439,11 @@ final class DocumentReflowTransaction {
           let above = column < first.count ? first.scale(at: column) : nil
           let expected = above.flatMap { $0.scale > line ? $0.at(column: $0.column, row: line) : nil }
           if item.scale(at: column) != expected { return nil }
-          if expected == nil, item.kind(at: column) != 0 || item.style(at: column) != TerminalStyle() { return nil }
+          if expected != nil {
+            if item.hasScaledText(at: column) != first.hasScaledText(at: column) { return nil }
+            if item.hasScaledText(at: column) && item.scaledText(at: column) != first.scaledText(at: column) { return nil }
+            if item.style(at: column) != first.style(at: column) || item.isProtected(at: column) != first.isProtected(at: column) { return nil }
+          } else if item.kind(at: column) != 0 || item.style(at: column) != TerminalStyle() { return nil }
         }
         for column in item.count..<max(item.count, first.count) where (first.scale(at: column)?.scale ?? 0) > line { return nil }
       }
@@ -584,6 +588,7 @@ final class DocumentReflowTransaction {
             }
             if atEnd { break }
             if kind == 3 || kind == 4 { cell += 1; continue }
+            if sized, item.scale(at: cell) != nil, (item.scaledRun(at: cell)?.count ?? 1) > geometry.columns { cell += 1; continue }
             if kind != 0 {
               let storage = item.reflowCellStorage(at: cell)
               plannedPayloadBytes += storage.textBytes + storage.linkBytes
@@ -719,6 +724,9 @@ final class DocumentReflowTransaction {
           }
         }
         if kind == 3 || kind == 4 { sourceColumn += 1; work += 1; return nil }
+        if sized, item.scale(at: sourceColumn) != nil, (item.scaledRun(at: sourceColumn)?.count ?? 1) > geometry.columns {
+          sourceColumn += 1; work += 1; return nil
+        }
         if role != nil, role != .fixed, let scale = item.scale(at: sourceColumn), scale.row == 0 { packedBand = max(packedBand, scale.scale) }
         if occupied == 2, let current {
           for anchor in graphicsAnchors[item.id] ?? [] where anchor.column == sourceColumn + 1 {

@@ -188,9 +188,31 @@ package struct VisibleLinkProjection {
     }
     for (rowIndex, row) in snapshot.rows.enumerated() {
       for (column, cell) in row.cells.enumerated() {
-        guard cell.kind != .continuation && cell.kind != .wrapSpacer else { continue }
+        if let scale = cell.scale {
+          guard !cell.text.isEmpty else { continue }
+          if scale.row > 0, rowIndex > 0 {
+            let above = snapshot.rows[rowIndex - 1].cells
+            if column < above.count, above[column].scale == scale.at(column: scale.column, row: scale.row - 1) {
+              var head = column
+              while above[head].text.isEmpty, head > 0, scale.column - (column - head) > 0,
+                    above[head - 1].scale == scale.at(column: scale.column - (column - head) - 1, row: scale.row - 1) { head -= 1 }
+              if above[head].text == cell.text { continue }
+            }
+          }
+        } else {
+          guard cell.kind != .continuation && cell.kind != .wrapSpacer else { continue }
+        }
         let text = cell.kind == .empty ? " " : cell.text
-        let width = cell.scale?.columns ?? (cell.kind == .lead2 ? 2 : 1)
+        let width: Int
+        if let scale = cell.scale {
+          var run = 1
+          while scale.column + run < scale.columns, column + run < row.cells.count,
+                row.cells[column + run].text.isEmpty,
+                row.cells[column + run].scale == scale.at(column: scale.column + run, row: scale.row) { run += 1 }
+          width = run
+        } else {
+          width = cell.kind == .lead2 ? 2 : 1
+        }
         let start = rowIndex * snapshot.cols + column
         let part = CellPart(text: text, grid: start..<(start + width), explicit: cell.link,
           linkID: cell.linkID.flatMap { $0.isEmpty ? nil : $0 })
