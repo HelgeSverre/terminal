@@ -4,6 +4,7 @@ import ImageIO
 import Testing
 import UniformTypeIdentifiers
 @testable import TerminalEngine
+@testable import TerminalHost
 @testable import TerminalUI
 import TerminalInterop
 
@@ -18,6 +19,17 @@ import TerminalInterop
     private var value: [UInt8]?
     var pixels: [UInt8]? { lock.lock(); defer { lock.unlock() }; return value }
     func set(_ pixels: [UInt8]?) { lock.lock(); value = pixels; lock.unlock() }
+  }
+
+  private func render(_ snapshot: TerminalSnapshot, with renderer: TerminalRendering,
+                      width: Int, height: Int, cellWidth: Int = 8, cellHeight: Int = 8) async throws -> [UInt8] {
+    let captured = Captured()
+    renderer.renderPixelsForTesting(RenderRequest(snapshot: snapshot, width: width, height: height, inset: 0,
+      cellWidth: cellWidth, cellHeight: cellHeight, fontSize: CGFloat(cellHeight), focused: false, linkUnderline: [])) {
+      captured.set($0)
+    }
+    #expect(await TestEnvironment.wait { captured.pixels != nil })
+    return try #require(captured.pixels)
   }
 
   private func render(_ core: OpaquePointer, with renderer: TerminalRendering,
@@ -252,6 +264,139 @@ import TerminalInterop
     let gen1Yellow = try #require(tick2Repainted.snapshot.images.first?.generation)
     #expect(gen1Yellow != gen1 && gen1Yellow != gen2Blue, "looping back renders re-baked indexed root frame")
     #expect(bgra(tick2Repainted.pixels, 4, 4) == [0, 255, 255, 255], "indexed root frame renders yellow after OSC 4 update")
+  }
+
+  @Test func sessionImageCachePopulatesRefreshesAndEvictsThroughMetal() async throws {
+    let transport = RecordingTransport()
+    let session = TerminalSession(transport: transport, initialColumns: 4, initialRows: 2)
+    var latestSnapshot: TerminalSnapshot?
+    session.onSnapshot = { latestSnapshot = $0 }
+    defer {
+      session.onSnapshot = nil
+      session.close()
+    }
+
+    // Set exact 8x8 cell geometry before streaming graphics so pixel coordinates are deterministic.
+    session.resize(columns: 4, rows: 2, cellWidth: 8, cellHeight: 8)
+    try #require(await TestEnvironment.wait {
+      transport.connection != nil
+        && transport.sizes.last == [4, 2, 32, 16]
+        && latestSnapshot?.cols == 4
+        && latestSnapshot?.rows.count == 2
+    })
+    let connection = try #require(transport.connection)
+
+    // Stream Kitty solid red at col 0, row 0 and SIXEL solid green (8x6) at col 2, row 0.
+    let initialStream = "\(esc)[?25l\(esc)]11;#000000\(esc)\\"
+      + "\(esc)[1;1H" + Oracle.command("a=T,f=32,s=1,v=1,i=1,p=1,c=1,r=1,C=1,q=2", [255, 0, 0, 255])
+      + "\(esc)[1;3H\(esc)P7;1q\"1;1;8;6#1;2;0;100;0#1!8~\(esc)\\"
+    connection.receive(Data(initialStream.utf8))
+    try #require(await TestEnvironment.wait {
+      guard let snapshot = latestSnapshot else { return false }
+      return snapshot.default_bg == [0, 0, 0] && !snapshot.cursor.visible && snapshot.images.count == 2
+    })
+    let initialSnapshot = try #require(latestSnapshot)
+    let redPlacement = try #require(initialSnapshot.images.first { $0.image == 1 })
+    let sixelPlacement = try #require(initialSnapshot.images.first { $0.image != 1 })
+    #expect(redPlacement.col == 0 && redPlacement.row == 0)
+    #expect(sixelPlacement.col == 2 && sixelPlacement.row == 0)
+    #expect(Set(initialSnapshot.imagePixels.keys) == Set([redPlacement.key, sixelPlacement.key]),
+      "TerminalSession.publish populates imagePixels for both Kitty and SIXEL keys")
+    let initialRedPixels = try #require(initialSnapshot.imagePixels[redPlacement.key])
+    let initialSixelPixels = try #require(initialSnapshot.imagePixels[sixelPlacement.key])
+    #expect(initialRedPixels.data == Data([255, 0, 0, 255]))
+    #expect(initialSixelPixels.data.count == 8 * 6 * 4)
+
+    let renderer = try TerminalRendering()
+    func bgra(_ pixels: [UInt8], _ x: Int, _ y: Int) -> [UInt8] {
+      Array(pixels[((y * 32 + x) * 4)..<((y * 32 + x) * 4 + 4)])
+    }
+
+    let initialRendered = try await render(initialSnapshot, with: renderer, width: 32, height: 16)
+    #expect(bgra(initialRendered, 4, 4) == [0, 0, 255, 255], "Kitty i=1 renders opaque red from session imageCache")
+    #expect(bgra(initialRendered, 12, 4) == [0, 0, 0, 255], "empty cell between placements renders background")
+    #expect(bgra(initialRendered, 20, 3) == [0, 255, 0, 255], "SIXEL renders opaque green from session imageCache")
+    #expect(bgra(initialRendered, 20, 7) == [0, 0, 0, 255], "pixels below 6px SIXEL remain background")
+
+    // Re-upload the same Kitty image ID with solid blue to verify generation bump refreshes imageCache.
+    let replaceStream = "\(esc)[1;1H"
+      + Oracle.command("a=T,f=32,s=1,v=1,i=1,p=1,c=1,r=1,C=1,q=2", [0, 0, 255, 255])
+    connection.receive(Data(replaceStream.utf8))
+    try #require(await TestEnvironment.wait {
+      guard let snapshot = latestSnapshot else { return false }
+      return snapshot.images.count == 2
+        && snapshot.images.contains { $0.image == 1 && $0.generation != redPlacement.generation }
+    })
+    let replacedSnapshot = try #require(latestSnapshot)
+    let bluePlacement = try #require(replacedSnapshot.images.first { $0.image == 1 })
+    let retainedSixel = try #require(replacedSnapshot.images.first { $0.image != 1 })
+    #expect(bluePlacement.key != redPlacement.key)
+    #expect(retainedSixel.key == sixelPlacement.key)
+    #expect(replacedSnapshot.imagePixels[redPlacement.key] == nil, "stale red generation is evicted from imageCache")
+    #expect(replacedSnapshot.imagePixels[bluePlacement.key]?.data == Data([0, 0, 255, 255]))
+    #expect(replacedSnapshot.imagePixels[retainedSixel.key] === initialSixelPixels,
+      "unchanged SIXEL entry reuses cached ImagePixels")
+    #expect(Set(replacedSnapshot.imagePixels.keys) == Set([bluePlacement.key, retainedSixel.key]))
+
+    let replacedRendered = try await render(replacedSnapshot, with: renderer, width: 32, height: 16)
+    #expect(bgra(replacedRendered, 4, 4) == [255, 0, 0, 255],
+      "re-uploaded Kitty i=1 renders opaque blue instead of stale red")
+    #expect(bgra(replacedRendered, 12, 4) == [0, 0, 0, 255], "empty cell remains background")
+    #expect(bgra(replacedRendered, 20, 3) == [0, 255, 0, 255], "SIXEL image stays green after Kitty replacement")
+
+    // Delete all visible placements via Kitty protocol and confirm imageCache eviction and background pixels.
+    connection.receive(Data(Oracle.command("a=d,d=a,q=2").utf8))
+    try #require(await TestEnvironment.wait {
+      guard let snapshot = latestSnapshot else { return false }
+      return snapshot.revision != replacedSnapshot.revision && snapshot.images.isEmpty
+    })
+    let deletedSnapshot = try #require(latestSnapshot)
+    #expect(deletedSnapshot.images.isEmpty)
+    #expect(deletedSnapshot.imagePixels.isEmpty, "a=d,d=a evicts all keys from session imageCache")
+
+    let deletedRendered = try await render(deletedSnapshot, with: renderer, width: 32, height: 16)
+    #expect(bgra(deletedRendered, 4, 4) == [0, 0, 0, 255], "deleted Kitty placement returns to background")
+    #expect(bgra(deletedRendered, 20, 3) == [0, 0, 0, 255], "deleted SIXEL placement returns to background")
+
+    // Stream an iTerm2 inline PNG and verify session.clearDisplay() also evicts imageCache and clears Metal output.
+    let png = NSMutableData()
+    let destination = try #require(CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil))
+    let provider = try #require(CGDataProvider(data: Data([255, 255, 0, 255]) as CFData))
+    let colorSpace = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    let yellow = try #require(CGImage(width: 1, height: 1, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4,
+      space: colorSpace, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+      provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+    CGImageDestinationAddImage(destination, yellow, nil)
+    #expect(CGImageDestinationFinalize(destination))
+    let inlineStream = "\(esc)[1;1H\(esc)]1337;File=inline=1;width=1;height=1;preserveAspectRatio=0:"
+      + "\((png as Data).base64EncodedString())\u{7}"
+    connection.receive(Data(inlineStream.utf8))
+    try #require(await TestEnvironment.wait {
+      guard let snapshot = latestSnapshot else { return false }
+      return snapshot.revision != deletedSnapshot.revision && snapshot.images.count == 1
+    })
+    let inlineSnapshot = try #require(latestSnapshot)
+    let inlinePlacement = try #require(inlineSnapshot.images.first)
+    #expect(inlinePlacement.col == 0 && inlinePlacement.row == 0)
+    #expect(Set(inlineSnapshot.imagePixels.keys) == Set([inlinePlacement.key]),
+      "TerminalSession.publish populates imagePixels for iTerm2 inline PNG")
+    #expect(inlineSnapshot.imagePixels[inlinePlacement.key]?.data == Data([255, 255, 0, 255]))
+
+    let inlineRendered = try await render(inlineSnapshot, with: renderer, width: 32, height: 16)
+    #expect(bgra(inlineRendered, 4, 4) == [0, 255, 255, 255],
+      "iTerm2 inline PNG renders opaque yellow from session imageCache")
+
+    session.clearDisplay()
+    try #require(await TestEnvironment.wait {
+      guard let snapshot = latestSnapshot else { return false }
+      return snapshot.revision != inlineSnapshot.revision && snapshot.images.isEmpty
+    })
+    let clearedSnapshot = try #require(latestSnapshot)
+    #expect(clearedSnapshot.images.isEmpty)
+    #expect(clearedSnapshot.imagePixels.isEmpty, "clearDisplay evicts all keys from session imageCache")
+
+    let clearedRendered = try await render(clearedSnapshot, with: renderer, width: 32, height: 16)
+    #expect(bgra(clearedRendered, 4, 4) == [0, 0, 0, 255], "cleared display returns to background")
   }
 }
 #endif
