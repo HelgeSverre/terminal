@@ -1,0 +1,131 @@
+{
+  "apps": {
+    "alacritty": {
+      "key_to_photon": {
+        "attempts": 50,
+        "p50_ms": 11.072333,
+        "p95_ms": 28.265625,
+        "samples": 44
+      },
+      "resize_reflow": {
+        "p50_ms": 45.145791,
+        "p95_ms": 55.51825,
+        "samples": 6
+      },
+      "scroll_smoothness": {
+        "cpu_percent": 10.0,
+        "distinct_frames": 477,
+        "dropped_over_16_7ms": 3,
+        "effective_fps": 119.25,
+        "p50_delta_ms": 8.30675,
+        "p95_delta_ms": 9.825
+      }
+    },
+    "ghostty": {
+      "key_to_photon": {
+        "attempts": 50,
+        "p50_ms": 10.356292,
+        "p95_ms": 16.166042,
+        "samples": 50
+      },
+      "resize_reflow": {
+        "p50_ms": 41.746,
+        "p95_ms": 51.666375,
+        "samples": 6
+      },
+      "scroll_smoothness": {
+        "cpu_percent": 15.749999999999996,
+        "distinct_frames": 479,
+        "dropped_over_16_7ms": 0,
+        "effective_fps": 119.75,
+        "p50_delta_ms": 8.202917,
+        "p95_delta_ms": 10.18875
+      }
+    },
+    "iterm2": {
+      "key_to_photon": {
+        "attempts": 50,
+        "p50_ms": 17.443916,
+        "p95_ms": 31.560083,
+        "samples": 50
+      },
+      "resize_reflow": {
+        "p50_ms": 0.0,
+        "p95_ms": 0.0,
+        "samples": 0
+      },
+      "scroll_smoothness": {
+        "cpu_percent": 29.500000000000004,
+        "distinct_frames": 308,
+        "dropped_over_16_7ms": 13,
+        "effective_fps": 77.0,
+        "p50_delta_ms": 8.4095,
+        "p95_delta_ms": 16.66275
+      }
+    },
+    "kitty": {
+      "key_to_photon": {
+        "attempts": 50,
+        "p50_ms": 9.981709,
+        "p95_ms": 16.312792,
+        "samples": 50
+      },
+      "resize_reflow": {
+        "p50_ms": 164.342583,
+        "p95_ms": 172.09475,
+        "samples": 6
+      },
+      "scroll_smoothness": {
+        "cpu_percent": 19.25,
+        "distinct_frames": 340,
+        "dropped_over_16_7ms": 114,
+        "effective_fps": 85.0,
+        "p50_delta_ms": 8.539416,
+        "p95_delta_ms": 19.368792
+      }
+    },
+    "terminal": {
+      "key_to_photon": {
+        "attempts": 50,
+        "p50_ms": 11.493542,
+        "p95_ms": 21.137166,
+        "samples": 50
+      },
+      "resize_reflow": {
+        "p50_ms": 24.64825,
+        "p95_ms": 25.138542,
+        "samples": 6
+      },
+      "scroll_smoothness": {
+        "cpu_percent": 23.75,
+        "distinct_frames": 478,
+        "dropped_over_16_7ms": 2,
+        "effective_fps": 119.5,
+        "p50_delta_ms": 8.327042,
+        "p95_delta_ms": 9.626708
+      }
+    },
+    "wezterm": {
+      "key_to_photon": {
+        "attempts": 50,
+        "p50_ms": 29.660709,
+        "p95_ms": 36.085542,
+        "samples": 50
+      },
+      "resize_reflow": {
+        "p50_ms": 185.368042,
+        "p95_ms": 193.596166,
+        "samples": 6
+      },
+      "scroll_smoothness": {
+        "cpu_percent": 11.25,
+        "distinct_frames": 161,
+        "dropped_over_16_7ms": 158,
+        "effective_fps": 40.25,
+        "p50_delta_ms": 24.923125,
+        "p95_delta_ms": 27.911792
+      }
+    }
+  },
+  "skipped": {}
+}

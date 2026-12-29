@@ -1,0 +1,176 @@
+{
+  "app" : "\/Users\/helge\/code\/terminal-warnings-bench\/dist\/Terminal.app",
+  "load_after" : [
+    3.6800000000000002,
+    5.04,
+    5.5099999999999998
+  ],
+  "load_before" : [
+    4.3099999999999996,
+    5.3799999999999999,
+    5.6600000000000001
+  ],
+  "method" : "fresh instance with its default shell, idle 1.5 s, then a quit request (NSRunningApplication.terminate)",
+  "rounds" : 5,
+  "samples" : {
+    "alacritty" : [
+      {
+        "process_gone_ms" : 30.688790999999998,
+        "window_gone_ms" : 24.91225
+      },
+      {
+        "process_gone_ms" : 28.297666,
+        "window_gone_ms" : 21.280833000000001
+      },
+      {
+        "process_gone_ms" : 21.977374999999999,
+        "window_gone_ms" : 18.908833000000001
+      },
+      {
+        "process_gone_ms" : 19.060959,
+        "window_gone_ms" : 10.035792000000001
+      },
+      {
+        "process_gone_ms" : 42.405042000000002,
+        "window_gone_ms" : 36.989916999999998
+      }
+    ],
+    "apple_terminal" : [
+      {
+        "process_gone_ms" : 113.701125,
+        "window_gone_ms" : 111.15154099999999
+      },
+      {
+        "process_gone_ms" : 109.69158400000001,
+        "window_gone_ms" : 105.099
+      },
+      {
+        "process_gone_ms" : 109.082875,
+        "window_gone_ms" : 106.925833
+      },
+      {
+        "process_gone_ms" : 109.724542,
+        "window_gone_ms" : 104.43991699999999
+      },
+      {
+        "process_gone_ms" : 110.98099999999999,
+        "window_gone_ms" : 107.540334
+      }
+    ],
+    "ghostty" : [
+      {
+        "process_gone_ms" : 10.343666000000001,
+        "window_gone_ms" : 5.6580830000000004
+      },
+      {
+        "process_gone_ms" : 9.5852079999999997,
+        "window_gone_ms" : 4.8277919999999996
+      },
+      {
+        "process_gone_ms" : 20.108792000000001,
+        "window_gone_ms" : 6.3403330000000002
+      },
+      {
+        "process_gone_ms" : 19.416625,
+        "window_gone_ms" : 8.2495840000000005
+      },
+      {
+        "process_gone_ms" : 19.197958,
+        "window_gone_ms" : 7.0126660000000003
+      }
+    ],
+    "iterm2" : [
+      {
+        "process_gone_ms" : 120.200833,
+        "window_gone_ms" : 111.822667
+      },
+      {
+        "process_gone_ms" : 81.907291999999998,
+        "window_gone_ms" : 76.511916999999997
+      },
+      {
+        "process_gone_ms" : 67.053957999999994,
+        "window_gone_ms" : 63.476083000000003
+      },
+      {
+        "process_gone_ms" : 60.539084000000003,
+        "window_gone_ms" : 55.690458999999997
+      },
+      {
+        "process_gone_ms" : 60.673665999999997,
+        "window_gone_ms" : 56.809291000000002
+      }
+    ],
+    "kitty" : [
+      {
+        "process_gone_ms" : 56.976500000000001,
+        "window_gone_ms" : 54.258541999999998
+      },
+      {
+        "process_gone_ms" : 56.713042000000002,
+        "window_gone_ms" : 49.141750000000002
+      },
+      {
+        "process_gone_ms" : 51.464540999999997,
+        "window_gone_ms" : 48.574207999999999
+      },
+      {
+        "process_gone_ms" : 55.872750000000003,
+        "window_gone_ms" : 37.080542000000001
+      },
+      {
+        "process_gone_ms" : 89.770916,
+        "window_gone_ms" : 50.073875000000001
+      }
+    ],
+    "terminal" : [
+      {
+        "process_gone_ms" : 68.050124999999994,
+        "window_gone_ms" : 55.188249999999996
+      },
+      {
+        "process_gone_ms" : 28.408709000000002,
+        "window_gone_ms" : 26.207750000000001
+      },
+      {
+        "process_gone_ms" : 50.918083000000003,
+        "window_gone_ms" : 47.785041999999997
+      },
+      {
+        "process_gone_ms" : 22.905875000000002,
+        "window_gone_ms" : 12.930042
+      },
+      {
+        "process_gone_ms" : 2116.2878329999999,
+        "window_gone_ms" : 42.822249999999997
+      }
+    ],
+    "wezterm" : [
+      {
+        "process_gone_ms" : 19.190124999999998,
+        "window_gone_ms" : 14.1915
+      },
+      {
+        "process_gone_ms" : 17.206666999999999,
+        "window_gone_ms" : 13.007125
+      },
+      {
+        "process_gone_ms" : 5.7859590000000001,
+        "window_gone_ms" : 3.6738339999999998
+      },
+      {
+        "process_gone_ms" : 18.355958000000001,
+        "window_gone_ms" : 12.178666
+      },
+      {
+        "process_gone_ms" : 14.842124999999999,
+        "window_gone_ms" : 8.0280830000000005
+      }
+    ]
+  },
+  "skipped" : {
+
+  },
+  "system" : "Version 15.6 (Build 24G84)",
+  "unit" : "milliseconds after the quit request"
+}
