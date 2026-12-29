@@ -6,6 +6,7 @@
       "label": "Claude Code",
       "match": { "argv0": "claude" },
       "session": { "json_file": "~/.claude/sessions/{pid}.json", "key": "sessionId" },
+      "argv_session": { "options": ["--resume", "-r"] },
       "session_pattern": "^[0-9a-f-]{36}$",
       "resume": ["claude", "--resume", "{session}"],
       "guess": ["claude", "--continue"],
@@ -15,10 +16,33 @@
       "id": "codex",
       "label": "Codex",
       "match": { "argv0": "codex" },
+      "argv_session": { "subcommands": ["resume"] },
       "session_pattern": "^[0-9a-f-]{36}$",
       "resume": ["codex", "resume", "{session}"],
       "guess": ["codex", "resume", "--last"],
       "warn_argv": ["--dangerously-bypass-approvals-and-sandbox", "--yolo", "danger-full-access"]
+    },
+    {
+      "id": "antigravity",
+      "label": "Antigravity",
+      "match": { "argv0": "agy" },
+      "open_file": { "directory": "~/.gemini/antigravity-cli/presence", "suffix": ".lock" },
+      "argv_session": { "options": ["--resume", "--conversation", "-r"] },
+      "session_pattern": "^[0-9a-f-]{36}$",
+      "resume": ["agy", "--resume", "{session}"],
+      "guess": ["agy", "--continue"],
+      "warn_argv": ["--dangerously-skip-permissions"]
+    },
+    {
+      "id": "glue",
+      "label": "Glue",
+      "match": { "argv0": "glue" },
+      "pid_lock": { "directory": "~/.glue/sessions", "file": ".lock" },
+      "argv_session": { "options": ["--resume", "-r"] },
+      "session_pattern": "^[0-9]+-[0-9]+-[a-z0-9]+$",
+      "resume": ["glue", "--resume", "{session}"],
+      "guess": ["glue", "--continue"],
+      "warn_argv": []
     }
   ]
 }

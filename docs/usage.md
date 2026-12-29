@@ -146,9 +146,15 @@ directories and session IDs in plain text; it does not contain the environment
 or unechoed input. History is bounded by the existing scrollback setting and
 the 16 MiB copy limit per pane. Idle panes schedule no checkpoint work.
 
-For an exact agent session ID, an optional agent `SessionStart` hook can write
-to the pane-specific `HELGE_TERMINAL_RESUME_FILE` path. Configure this command
-through the agent's hook mechanism; the terminal does not edit its settings:
+For an exact agent session ID, Terminal checks a pane's hook file first, then
+the rule's live process lookup (Claude Code's session PID file, Antigravity's
+open presence lock, or Glue's session PID lock), and finally an explicit
+session ID on the program's command line before falling back to a directory
+guess. Tools that do not expose a live PID-to-session mapping — such as Codex
+when running against its shared daemon — can report their exact session ID via
+an optional agent `SessionStart` hook writing to the pane-specific
+`HELGE_TERMINAL_RESUME_FILE` path. Configure this command through the agent's
+hook mechanism; the terminal does not edit its settings:
 
 ```sh
 [ -n "${HELGE_TERMINAL_RESUME_FILE:-}" ] || exit 0
@@ -157,11 +163,15 @@ jq -c '{rule: "claude-code", session: .session_id}' > "$HELGE_TERMINAL_RESUME_FI
   && mv "$HELGE_TERMINAL_RESUME_FILE.tmp" "$HELGE_TERMINAL_RESUME_FILE"
 ```
 
-For Codex, replace `claude-code` with `codex`. A hook can name only a shipped
-rule and a validated session ID. It cannot supply a command. The terminal
-offers the record only when that rule also matched the pane's foreground
-program at its last sample. Agent-specific hook inheritance and real-agent
-resume behavior are tracked separately in the [recovery plan](archive/session-recovery-plan.md).
+For Codex, replace `claude-code` with `codex`. For Antigravity, use
+`{rule: "antigravity", session: .conversationId}` if you also want hook-based
+reporting alongside live lock detection. Glue writes
+`HELGE_TERMINAL_RESUME_FILE` natively when present. A hook can name only a
+shipped rule and a validated session ID. It cannot supply a command. The
+terminal offers the record only when that rule also matched the pane's
+foreground program at its last sample. Agent-specific hook inheritance and
+real-agent resume behavior are tracked separately in the
+[recovery plan](archive/session-recovery-plan.md).
 
 ## Text and settings
 

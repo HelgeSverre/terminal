@@ -38,6 +38,46 @@ import Testing
     #expect(try rules(dir, text: fixture.replacingOccurrences(of: "\"version\":1", with: "\"version\":999")).rules.isEmpty)
     #expect(try rules(dir, text: fixture.replacingOccurrences(of: "\"{session}\"", with: "\"{command}\"")).rules.isEmpty)
   }
+  @Test func bundledResumeRulesLoadAndValidateAllShippedAgents() throws {
+    let url = TestEnvironment.repository.appendingPathComponent("Resources/Terminal/ResumeRules.json")
+    let table = ResumeRules.load(url)
+    #expect(Set(table.rules.map(\.id)) == ["claude-code", "codex", "antigravity", "glue"])
+
+    let agy = try #require(table.rule("antigravity"))
+    let agyID = "e98517c6-9323-486c-b3d2-2c7c13150331"
+    #expect(table.matching(arguments: ["/Users/test/.local/bin/agy"])?.id == "antigravity")
+    #expect(agy.arguments(for: ResumeRecord(rule: "antigravity", session: agyID, exact: true, warned: false)) == ["agy", "--resume", agyID])
+    #expect(agy.arguments(for: ResumeRecord(rule: "antigravity", session: nil, exact: false, warned: false)) == ["agy", "--continue"])
+    #expect(agy.sessionFromArguments(["agy", "--conversation", agyID]) == agyID)
+    #expect(agy.sessionFromArguments(["agy", "--resume=\(agyID)"]) == agyID)
+    #expect(agy.sessionFromArguments(["agy", "-r", agyID]) == agyID)
+    #expect(agy.sessionFromArguments(["agy", "--continue"]) == nil)
+    #expect(agy.warnArgv.contains("--dangerously-skip-permissions"))
+
+    let glue = try #require(table.rule("glue"))
+    let glueID = "1798512158819-39502-lor4ky"
+    #expect(table.matching(arguments: ["/Users/test/.local/bin/glue"])?.id == "glue")
+    #expect(glue.arguments(for: ResumeRecord(rule: "glue", session: glueID, exact: true, warned: false)) == ["glue", "--resume", glueID])
+    #expect(glue.arguments(for: ResumeRecord(rule: "glue", session: nil, exact: false, warned: false)) == ["glue", "--continue"])
+    #expect(glue.sessionFromArguments(["glue", "--resume", glueID]) == glueID)
+    #expect(glue.sessionFromArguments(["glue", "-r", glueID]) == glueID)
+    #expect(glue.sessionFromArguments(["glue", "--resume=\(glueID)"]) == glueID)
+    #expect(glue.sessionFromArguments(["glue", "-r", "not-a-session-id"]) == nil)
+    #expect(glue.warnArgv.isEmpty)
+
+    let codex = try #require(table.rule("codex"))
+    let codexID = "01a2bf23-3518-7e41-9255-b757b237ce80"
+    #expect(codex.sessionFromArguments(["codex", "resume", codexID]) == codexID)
+    #expect(codex.sessionFromArguments(["codex", "--sandbox", "danger-full-access", "resume", codexID]) == codexID)
+    #expect(codex.sessionFromArguments(["codex", "resume", "--sandbox", "danger-full-access", codexID]) == codexID)
+    #expect(codex.sessionFromArguments(["codex", "resume", "--last"]) == nil)
+    #expect(codex.sessionFromArguments(["codex", "please resume \(codexID)"]) == nil)
+
+    let claude = try #require(table.rule("claude-code"))
+    let claudeID = "0b6c1234-5678-90ab-cdef-1234567890ab"
+    #expect(claude.sessionFromArguments(["claude", "--resume", claudeID]) == claudeID)
+    #expect(claude.sessionFromArguments(["claude", "-r", claudeID]) == claudeID)
+  }
   @Test func exactHooksDisambiguateAndExitedAgentsAreNotOffered() async throws {
     let dir = try directory()
     defer { try? FileManager.default.removeItem(at: dir) }
@@ -82,6 +122,178 @@ import Testing
     #expect(records[second]?.exact == false)
     #expect(records[second]?.session == nil)
   }
+  @Test func openFileLookupSelectsUniqueMatchAndRejectsAmbiguousMatches() async throws {
+    let dir = try directory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let text = #"""
+      {"version":1,"rules":[{
+        "id":"open-agent","label":"Open Agent","match":{"argv0":"open-agent"},
+        "open_file":{"directory":"~/presence","suffix":".lock"},
+        "argv_session":{"options":["--resume","-r"]},
+        "session_pattern":"^[a-z0-9-]+$",
+        "resume":["open-agent","--resume","{session}"],
+        "guess":["open-agent","--continue"],
+        "warn_argv":["--yolo"]
+      }]}
+      """#
+    let table = try rules(dir, text: text)
+    let presence = dir.appendingPathComponent("presence").path
+    let other = dir.appendingPathComponent("conversations").path
+
+    let unique = PaneID(), duplicateFD = PaneID(), ambiguous = PaneID(), argvFallback = PaneID(), blank = PaneID()
+    let entries = [unique, duplicateFD, ambiguous, argvFallback, blank].enumerated().map { index, id in
+      ResumeSampler.Pane(id: id, pid: Int32(index + 100), hook: dir.appendingPathComponent(id.string + ".resume"))
+    }
+    let sampler = ResumeSampler(
+      rules: table,
+      home: dir,
+      argumentsForTesting: { pid in
+        switch pid {
+        case 103: return ["open-agent", "--resume", "from-argv", "--yolo"]
+        default: return ["open-agent"]
+        }
+      },
+      openFilesForTesting: { pid in
+        switch pid {
+        case 100:
+          return [
+            "\(other)/subagent-1.db",
+            "\(presence)/nested/ignored-1.lock",
+            "\(presence)/active-1.lock",
+          ]
+        case 101:
+          return ["\(presence)/same-id.lock", "\(presence)/same-id.lock"]
+        case 102:
+          return ["\(presence)/first-id.lock", "\(presence)/second-id.lock"]
+        default:
+          return []
+        }
+      }
+    )
+    let records = await withCheckedContinuation { continuation in
+      sampler.sample(entries) { continuation.resume(returning: $0) }
+    }
+    #expect(records[unique] == ResumeRecord(rule: "open-agent", session: "active-1", exact: true, warned: false))
+    #expect(records[duplicateFD] == ResumeRecord(rule: "open-agent", session: "same-id", exact: true, warned: false))
+    #expect(records[ambiguous] == ResumeRecord(rule: "open-agent", session: nil, exact: false, warned: false))
+    #expect(records[argvFallback] == ResumeRecord(rule: "open-agent", session: "from-argv", exact: true, warned: true))
+    #expect(records[blank] == ResumeRecord(rule: "open-agent", session: nil, exact: false, warned: false))
+  }
+  @Test func pidLockLookupMatchesLivePidIgnoresSymlinksAndPrefersNewest() async throws {
+    let dir = try directory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let text = #"""
+      {"version":1,"rules":[{
+        "id":"lock-agent","label":"Lock Agent","match":{"argv0":"lock-agent"},
+        "pid_lock":{"directory":"~/sessions","file":".lock"},
+        "argv_session":{"options":["--resume"]},
+        "session_pattern":"^[0-9]+-[0-9]+-[a-z0-9]+$",
+        "resume":["lock-agent","--resume","{session}"],
+        "guess":["lock-agent","--continue"],
+        "warn_argv":[]
+      }]}
+      """#
+    let table = try rules(dir, text: text)
+    let sessions = dir.appendingPathComponent("sessions")
+    try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+
+    let olderDir = sessions.appendingPathComponent("1000-200-old1")
+    let newerDir = sessions.appendingPathComponent("2000-200-new1")
+    let otherDir = sessions.appendingPathComponent("3000-201-oth1")
+    for sub in [olderDir, newerDir, otherDir] {
+      try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+    }
+    let olderLock = olderDir.appendingPathComponent(".lock")
+    let newerLock = newerDir.appendingPathComponent(".lock")
+    let otherLock = otherDir.appendingPathComponent(".lock")
+    try Data("200\n".utf8).write(to: olderLock)
+    try Data("200\n".utf8).write(to: newerLock)
+    try Data("201\n".utf8).write(to: otherLock)
+    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000)], ofItemAtPath: olderLock.path)
+    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2_000)], ofItemAtPath: newerLock.path)
+
+    // Symlinked lock file must never be followed.
+    let targetLock = dir.appendingPathComponent("outside.lock")
+    try Data("202\n".utf8).write(to: targetLock)
+    let symlinkDir = sessions.appendingPathComponent("4000-202-sym1")
+    try FileManager.default.createDirectory(at: symlinkDir, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: symlinkDir.appendingPathComponent(".lock"), withDestinationURL: targetLock)
+
+    let reusedPid = PaneID(), singlePid = PaneID(), symlinked = PaneID()
+    let entries = [
+      ResumeSampler.Pane(id: reusedPid, pid: 200, hook: dir.appendingPathComponent(reusedPid.string + ".resume")),
+      ResumeSampler.Pane(id: singlePid, pid: 201, hook: dir.appendingPathComponent(singlePid.string + ".resume")),
+      ResumeSampler.Pane(id: symlinked, pid: 202, hook: dir.appendingPathComponent(symlinked.string + ".resume")),
+    ]
+    let sampler = ResumeSampler(rules: table, home: dir, argumentsForTesting: { _ in ["lock-agent"] })
+    let records = await withCheckedContinuation { continuation in
+      sampler.sample(entries) { continuation.resume(returning: $0) }
+    }
+    #expect(records[reusedPid]?.session == "2000-200-new1")
+    #expect(records[singlePid]?.session == "3000-201-oth1")
+    #expect(records[symlinked]?.session == nil)
+    #expect(records[symlinked]?.exact == false)
+  }
+  @Test func lookupValidationRejectsMalformedLookupRules() throws {
+    let dir = try directory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let base = #"""
+      {"version":1,"rules":[{
+        "id":"bad-agent","label":"Bad","match":{"argv0":"bad"},
+        LOOKUP
+        "session_pattern":"^[a-z0-9-]+$",
+        "resume":["bad","--resume","{session}"],
+        "guess":["bad","--continue"],
+        "warn_argv":[]
+      }]}
+      """#
+    #expect(try rules(dir, text: base.replacingOccurrences(of: "LOOKUP", with: "\"open_file\":{\"directory\":\"~/p\",\"suffix\":\"../.lock\"},")).rules.isEmpty)
+    #expect(try rules(dir, text: base.replacingOccurrences(of: "LOOKUP", with: "\"pid_lock\":{\"directory\":\"~/s\",\"file\":\"..\"},")).rules.isEmpty)
+    #expect(try rules(dir, text: base.replacingOccurrences(of: "LOOKUP", with: "\"pid_lock\":{\"directory\":\"~/s\",\"file\":\"sub/.lock\"},")).rules.isEmpty)
+    #expect(try rules(dir, text: base.replacingOccurrences(of: "LOOKUP", with: "\"argv_session\":{},")).rules.isEmpty)
+    #expect(try rules(dir, text: base.replacingOccurrences(of: "LOOKUP", with: "\"argv_session\":{\"options\":[\"resume\"]},")).rules.isEmpty)
+    #expect(try rules(dir, text: base.replacingOccurrences(of: "LOOKUP", with: "\"argv_session\":{\"subcommands\":[\"--resume\"]},")).rules.isEmpty)
+  }
+  @Test func openVnodePathsListsCurrentlyOpenRegularFileForSelfAndRejectsInvalidPIDs() async throws {
+    let dir = try directory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let presence = dir.appendingPathComponent("presence")
+    try FileManager.default.createDirectory(at: presence, withIntermediateDirectories: true)
+    let sessionID = "e98517c6-9323-486c-b3d2-2c7c13150331"
+    let file = presence.appendingPathComponent("\(sessionID).lock")
+    let fd = Darwin.open(file.path, O_RDWR | O_CREAT | O_TRUNC, 0o600)
+    #expect(fd >= 0)
+    defer { Darwin.close(fd) }
+    let resolvedPtr = Darwin.realpath(file.path, nil)
+    let resolved = try #require(resolvedPtr)
+    let expected = String(cString: resolved)
+    free(resolved)
+    let paths = ResumeSampler.openVnodePaths(getpid())
+    #expect(paths.contains(expected))
+    #expect(ResumeSampler.openVnodePaths(0).isEmpty)
+    #expect(ResumeSampler.openVnodePaths(-1).isEmpty)
+
+    // End-to-end live open_file lookup through libproc without mocking FDs.
+    let text = #"""
+      {"version":1,"rules":[{
+        "id":"live-open","label":"Live Open","match":{"argv0":"live-open"},
+        "open_file":{"directory":"~/presence","suffix":".lock"},
+        "session_pattern":"^[0-9a-f-]{36}$",
+        "resume":["live-open","--resume","{session}"],
+        "guess":["live-open","--continue"],
+        "warn_argv":[]
+      }]}
+      """#
+    let table = try rules(dir, text: text)
+    let pane = PaneID()
+    let sampler = ResumeSampler(rules: table, home: dir, argumentsForTesting: { _ in ["live-open"] })
+    let records = await withCheckedContinuation { continuation in
+      sampler.sample([ResumeSampler.Pane(id: pane, pid: getpid(), hook: dir.appendingPathComponent("none.resume"))]) {
+        continuation.resume(returning: $0)
+      }
+    }
+    #expect(records[pane] == ResumeRecord(rule: "live-open", session: sessionID, exact: true, warned: false))
+  }
   @Test func offeringNeverRunsAndResumeIsConsumedOnce() {
     let strip = TerminalResumeStrip(frame: CGRect(x: 0, y: 0, width: 800, height: 28))
     var executions = 0
@@ -117,6 +329,8 @@ import Testing
 
     let parsed = Array(payload).withUnsafeBufferPointer { ResumeSampler.parseProcArgs2($0) }
     #expect(parsed == "/usr/local/bin/agent --flag")
+    let parsedArgv = Array(payload).withUnsafeBufferPointer { ResumeSampler.parseProcArgv2($0) }
+    #expect(parsedArgv == ["/usr/local/bin/agent", "--flag"])
 
     let empty = [UInt8]().withUnsafeBufferPointer { ResumeSampler.parseProcArgs2($0) }
     #expect(empty == nil)
