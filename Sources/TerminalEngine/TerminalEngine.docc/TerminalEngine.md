@@ -31,6 +31,7 @@ if let screen = terminal.screen() {
 ### Headless Emulation
 
 - ``HeadlessTerminal``
+- ``TerminalHistoryUsage``
 
 ### Configuration & Appearance
 

@@ -103,6 +103,16 @@ public final class HeadlessTerminal {
   /// Current grid height in rows.
   public private(set) var rows: Int
 
+  /// Current retained scrollback rows and accounted bytes after eviction.
+  public var historyUsage: TerminalHistoryUsage { core.historyUsage }
+
+  /// Applies both scrollback caps together, evicting the oldest rows first.
+  /// `rows` clamps to `0...50_000` and `bytes` clamps to `0...Int.max`; zero for
+  /// either disables scrollback retention.
+  public func setHistoryLimits(rows: Int, bytes: Int) {
+    core.setHistoryLimits(rows: rows, bytes: bytes)
+  }
+
   /// Fails for a grid outside 1 to 4,096 columns and rows, or of more than
   /// 1,048,576 cells.
   public init?(columns: Int = 80, rows: Int = 24, identity: TerminalIdentity = .helgeTerminal) {
@@ -111,6 +121,15 @@ public final class HeadlessTerminal {
     self.core.setIdentity(identity)
     self.columns = columns
     self.rows = rows
+  }
+
+  /// Creates a headless terminal with explicit scrollback row and byte limits.
+  /// Fails for a grid outside 1 to 4,096 columns and rows, or of more than
+  /// 1,048,576 cells.
+  public convenience init?(columns: Int = 80, rows: Int = 24, identity: TerminalIdentity = .helgeTerminal,
+                           historyRows: Int, historyBytes: Int) {
+    self.init(columns: columns, rows: rows, identity: identity)
+    core.setHistoryLimits(rows: historyRows, bytes: historyBytes)
   }
 
   /// Interprets bytes a program wrote to the terminal. Returns when all of

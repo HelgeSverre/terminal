@@ -55,7 +55,7 @@ struct StartupTerminalFileFilter {
   private static var optionValueCounts: [String: Int] {
     var options = ["--background": 0, "--working-directory": 1, "--state-directory": 1,
       "--handoff-directory": 1,
-      "--font-size": 1, "--history-limit": 1, "--columns": 1, "--rows": 1]
+      "--font-size": 1, "--history-limit": 1, "--history-byte-limit": 1, "--columns": 1, "--rows": 1]
     #if TERMINAL_DIAGNOSTICS
     for option in ["--self-test", "--editing-smoke", "--glyph-smoke", "--close-smoke", "--demo-smoke",
       "--resize-smoke", "--intense-resize-smoke", "--pane-drag-stress", "--selection-smoke",

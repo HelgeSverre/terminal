@@ -184,7 +184,10 @@ struct TerminalPreferences {
     return value
   }
   var session: TerminalSessionConfiguration {
-    var value = TerminalSessionConfiguration(historyRows: historyRows, followTailOnInput: followTailOnInput,
+    var value = TerminalSessionConfiguration(
+      historyRows: historyRows,
+      historyBytes: Self.launchInteger("--history-byte-limit", within: 0...Int.max) ?? 64 * 1024 * 1024,
+      followTailOnInput: followTailOnInput,
       selectionWordProfile: selectionWordProfile)
     value.identity = TerminalIdentity(name: "HelgeTerminal",
       version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)

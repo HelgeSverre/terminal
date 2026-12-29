@@ -696,3 +696,30 @@ snapshot paths.
 Declarations one target needs from another are `package`: visible inside this
 package, invisible to an embedding app. Only what this page describes is
 `public`.
+
+## Sizing scrollback
+
+Both `TerminalSessionConfiguration` and `HeadlessTerminal` default to 50,000
+scrollback rows and a 64 MiB logical byte budget (`historyBytes`). Because the
+accounting model charges `32 + 64 × columns` bytes per row plus text and link
+payloads, a 160-column grid retains roughly 6,533 rows under the default 64 MiB
+budget. Set both limits explicitly when you need deeper history:
+
+```swift
+let config = TerminalSessionConfiguration(
+  historyRows: 10_000,
+  historyBytes: 128 * 1024 * 1024)
+session.configure(config)
+session.historyUsage { usage in
+  print(usage?.rows ?? 0, usage?.bytes ?? 0)
+}
+```
+
+On `HeadlessTerminal`, pass `historyRows:` and `historyBytes:` to the
+initializer or call `setHistoryLimits(rows:bytes:)`, and inspect live retention
+with `terminal.historyUsage`. `historyRows` clamps to `0...50_000`,
+`historyBytes` clamps to `0...Int.max`, and whichever cap is reached first
+evicts the oldest rows (zero for either disables scrollback; raising a cap
+cannot restore evicted rows). Checkpoint I/O and inline image storage retain
+independent limits. The macOS app accepts `--history-limit` and
+`--history-byte-limit` on the command line for reproducible runs.

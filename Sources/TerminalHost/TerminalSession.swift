@@ -38,6 +38,7 @@ public final class TerminalSession: @unchecked Sendable {
     case accessibilityHistory(TerminalHistoryPageRequest, @MainActor (TerminalHistoryPage?) -> Void)
     case find(String, TerminalSearchOptions, SearchCompletion)
     case commandNavigate(Bool)
+    case historyUsage(@MainActor (TerminalHistoryUsage?) -> Void)
     case commandHistory(@MainActor ([TerminalCommandRecord]) -> Void)
     case searchAdvance
     case searchNavigate(Bool, @MainActor (HistorySearchPosition?) -> Void)
@@ -782,7 +783,7 @@ public final class TerminalSession: @unchecked Sendable {
         core?.setGraphemeClusteringDefault(value.graphemeClustering)
       }
       configuration = value
-      core?.setHistoryLimit(value.historyRows)
+      core?.setHistoryLimits(rows: value.historyRows, bytes: value.historyBytes)
       // Configuration is semantic FIFO state: a later word gesture observes
       // this profile, while an already captured gesture keeps its own value.
       if let core {
@@ -794,6 +795,10 @@ public final class TerminalSession: @unchecked Sendable {
       finishHistoryPage(core?.accessibilityHistoryPage(request), completion: completion)
     case .find(let query, let options, let completion): historySearch.start(query, options: options, completion: completion)
     case .commandNavigate(let older): core?.navigateCommand(older: older)
+    case .historyUsage(let completion):
+      let usage = core?.historyUsage
+      DispatchQueue.main.async { completion(usage) }
+      publishNeeded = false
     case .commandHistory(let completion):
       let commands = core?.commands() ?? []
       DispatchQueue.main.async { completion(commands) }
@@ -967,6 +972,14 @@ public final class TerminalSession: @unchecked Sendable {
       enqueue(.commandNavigate(older))
     }
   }
+  /// Samples live retained scrollback rows and accounted bytes in output order.
+  /// Calls `completion` with `nil` if the session is closed.
+  public func historyUsage(_ completion: @escaping @MainActor (TerminalHistoryUsage?) -> Void) {
+    readBroker.submit { [self] in
+      guard !closed else { DispatchQueue.main.async { completion(nil) }; return }
+      enqueue(.historyUsage(completion))
+    }
+  }
   /// Returns at most 512 command records in terminal output order. A record
   /// may outlive its scrollback row; navigation skips evicted row identities.
   public func commandHistory(_ completion: @escaping @MainActor ([TerminalCommandRecord]) -> Void) {
@@ -1058,6 +1071,7 @@ public final class TerminalSession: @unchecked Sendable {
         case .find(_, _, let completion): DispatchQueue.main.async { completion(.cancelled, nil) }
         case .searchNavigate(_, let completion): DispatchQueue.main.async { completion(nil) }
         case .accessibilityHistory(_, let completion): finishHistoryPage(nil, completion: completion)
+        case .historyUsage(let completion): DispatchQueue.main.async { completion(nil) }
         case .commandHistory(let completion): DispatchQueue.main.async { completion([]) }
         case .clipboardDecision(_, _, let completion): DispatchQueue.main.async { completion(false) }
         case .recoveryCheckpoint(_, let completion): DispatchQueue.main.async { completion(nil, 0, nil) }

@@ -93,12 +93,13 @@ enum BenchTarget {
   static func launchSpec(
     _ name: String, executable: String, configs: PreparedConfigs,
     columns: Int, rows: Int, historyLines: Int,
-    driver: [String], scratchDir: String
+    driver: [String], scratchDir: String, historyBytes: Int = 64 * 1024 * 1024
   ) throws -> (command: [String], environment: [String: String?]) {
     switch name {
     case "terminal":
       return ([executable, "--columns", "\(columns)", "--rows", "\(rows)", "--font-size", "13",
-               "--history-limit", "\(historyLines)", "--exit-after-command", "--execute"] + driver, [:])
+               "--history-limit", "\(historyLines)", "--history-byte-limit", "\(historyBytes)",
+               "--exit-after-command", "--execute"] + driver, [:])
     case "ghostty":
       return ([executable, "--config-default-files=false", "--config-file=\(configs.ghostty)", "-e"] + driver, [:])
     case "kitty":
