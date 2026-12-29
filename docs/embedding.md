@@ -578,11 +578,15 @@ let custom = ClipboardAccess(
 ```
 
 Write decisions run on the main thread for each write; Copy from the menu is
-the user's own act and is not asked about. Read decisions run on the main thread
-for data reads unless `allowsReads` is true or the request carries a valid
-one-time password from the session's latest mode 5522 paste event. Listing MIME
-types needs no prompt. [Clipboard protocol](osc52-clipboard.md) describes the
-rest of the policy.
+the user's own act and is not asked about. Read decisions are queued one at a
+time (up to four pending across `ClipboardAccess`) on the main thread for data
+reads unless `allowsReads` is true or the request carries a valid one-time
+password from the session's latest mode 5522 paste event. The built-in sheet
+silences further read prompts for a session after Deny and dismisses itself
+when the session closes; custom `decidingReads` closures are asked per read,
+matching `deciding`. Enabling `allowsReads` satisfies any waiting reads
+immediately. Listing MIME types needs no prompt.
+[Clipboard protocol](osc52-clipboard.md) describes the rest of the policy.
 
 ## Accessibility identifiers
 

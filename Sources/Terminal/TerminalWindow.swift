@@ -138,6 +138,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
     paneTitles[ObjectIdentifier(pane)] = state
     panePresentation(for: pane)?.setTitle(state.windowTitle)
     panePresentation(for: pane)?.downloadOffer.dismiss()
+    panePresentation(for: pane)?.clipboardReadStrip.dismiss()
     publishWindowTitle()
   }
 
@@ -504,6 +505,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
   private func close(_ pane: TerminalCanvasView) {
     endPaneZoom()
     panePresentation(for: pane)?.downloadOffer.dismiss()
+    panePresentation(for: pane)?.clipboardReadStrip.dismiss()
     guard panes.count > 1,
       let presentation = panePresentation(for: pane), let split = presentation.superview as? NSSplitView
     else {
@@ -543,6 +545,7 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
     paneDrag.cancel()
     panes.forEach {
       panePresentation(for: $0)?.downloadOffer.dismiss()
+      panePresentation(for: $0)?.clipboardReadStrip.dismiss()
       $0.session.close()
       $0.detachRenderingSurface()
     }

@@ -45,11 +45,21 @@ ordering as OSC 52 writes, carrying every MIME type the program sent; each
 becomes its pasteboard type (`text/plain` is the string type, others go
 through `UTType`). Unlike OSC 52, OSC 5522 can read. Listing the MIME types on
 the clipboard is allowed without asking, as the protocol intends; reading data
-asks the user (Deny, Allow Once or Always Allow), unless the request carries
-the one-time password the terminal sent with a paste event (mode 5522), which
-is scoped to the session, used up by one read and expires after 30 seconds.
-Always Allow is saved: later reads are not asked about, until "Programs read
-the clipboard without asking" is turned off in Settings → General (the
-`allowsClipboardReads` key of the desktop configuration). Reads return at most
+uses the same single-prompt-at-a-time queue and four-request cap as writes,
+unless the request carries the one-time password the terminal sent with a paste
+event (mode 5522), which is scoped to the session, used up by one read and
+expires after 30 seconds.
+
+In the app, each queued data read is presented as a non-blocking bar over the
+top of the requesting pane (`Deny`, `Allow Once`, or `Always Allow`) so other
+split panes remain interactive; detached panes and standalone `TerminalUI`
+hosts fall back to a cancellable window sheet. `Deny` refuses the request and
+silences further unauthenticated read prompts for that session (mode 5522 paste
+passwords still work). `Always Allow` is saved and satisfies waiting reads
+immediately; later reads are not asked about until "Programs read the clipboard
+without asking" is turned off in Settings → General (the
+`allowsClipboardReads` key of the desktop configuration). Closing a session
+dismisses its active prompt, refuses its queued reads, clears any pending paste
+password, and advances to the next waiting session. Reads return at most
 1 MiB in all.
 

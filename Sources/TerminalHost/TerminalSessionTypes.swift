@@ -168,11 +168,19 @@ package final class ClipboardReadRequest {
   package let types: [String]?
   /// The one-time password of a paste event the program sent, if any.
   package let password: String?
+  private let live: () -> Bool
   private let send: (Data) -> Void
   private var answered = false
-  package init(sessionID: UUID, read: KittyClipboard.Read, send: @escaping (Data) -> Void) {
-    self.sessionID = sessionID; types = read.types; password = read.password; self.send = send
+  package init(
+    sessionID: UUID,
+    read: KittyClipboard.Read,
+    live: @escaping () -> Bool = { true },
+    send: @escaping (Data) -> Void
+  ) {
+    self.sessionID = sessionID; types = read.types; password = read.password
+    self.live = live; self.send = send
   }
+  package var isLive: Bool { live() }
   deinit { if !answered { send(KittyClipboard.readReply(items: nil)) } }
   /// Answers a listing request with the MIME types on the clipboard.
   package func answer(types: [String]) { reply(KittyClipboard.readReply(types: types)) }

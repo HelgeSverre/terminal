@@ -66,10 +66,12 @@ let policy = ClipboardAccess(
   })
 ```
 
-All write and read decision closures run on the main thread. Explicit Copy from
-the Edit menu is user-initiated and never prompts. Listing MIME types under
-OSC 5522 does not require approval, and pastes under mode 5522 grant a
-one-time read password valid for 30 seconds.
+All write and read decision closures run on the main thread, one prompt at a
+time (at most four pending). Explicit Copy from the Edit menu is user-initiated
+and never prompts. Listing MIME types under OSC 5522 does not require approval,
+and pastes under mode 5522 grant a one-time read password valid for 30 seconds.
+The built-in read sheet dismisses when its session closes and silences that
+session after Deny; custom `decidingReads` closures are asked per read.
 
 ## Shaders and Font Resources
 

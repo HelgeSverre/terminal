@@ -24,6 +24,20 @@ public final class ClipboardAccess {
   package typealias DecisionHandler = (
     ClipboardWriteRequest, NSWindow?, @escaping (ClipboardAccessDecision) -> Void
   ) -> (() -> Void)?
+  package struct ReadPromptHandle {
+    package let dismiss: @MainActor () -> Void
+    package let updateWaiting: (@MainActor (Int) -> Void)?
+    package init(
+      dismiss: @escaping @MainActor () -> Void,
+      updateWaiting: (@MainActor (Int) -> Void)? = nil
+    ) {
+      self.dismiss = dismiss
+      self.updateWaiting = updateWaiting
+    }
+  }
+  package typealias ReadDecisionHandler = @MainActor (
+    UUID, [String], NSWindow?, Int, @escaping (ClipboardReadAnswer) -> Void
+  ) -> ReadPromptHandle?
   // Unchecked Sendable: mutable fields are confined to `MainActor` (`precondition(Thread.isMainThread)`).
   private final class Pending: @unchecked Sendable {
     package let request: ClipboardWriteRequest
@@ -37,6 +51,18 @@ public final class ClipboardAccess {
       self.window = window
     }
   }
+  private final class PendingRead {
+    let request: ClipboardReadRequest
+    let types: [String]
+    weak var window: NSWindow?
+    var cancelled = false
+    var handle: ReadPromptHandle?
+    init(_ request: ClipboardReadRequest, types: [String], window: NSWindow?) {
+      self.request = request
+      self.types = types
+      self.window = window
+    }
+  }
   package static let maximumPending = 4
   /// The pasteboard read from and written to by this clipboard policy.
   public let pasteboard: NSPasteboard
@@ -44,9 +70,15 @@ public final class ClipboardAccess {
   /// The app's rule: one refusal silences that session's later requests.
   /// A host that decides each write is asked every time.
   private let denialSilencesSession: Bool
+  /// The app's rule for OSC 5522 reads: one refusal silences that session's
+  /// later data reads. A host that supplies `decidingReads` is asked per read.
+  private let readDenialSilencesSession: Bool
   private var queued: [Pending] = []
   private var active: Pending?
   private var deniedSessions = Set<UUID>()
+  private var queuedReads: [PendingRead] = []
+  private var activeRead: PendingRead?
+  private var deniedReadSessions = Set<UUID>()
   /// The password of each session's latest paste event (mode 5522): it
   /// reads the clipboard once, unasked, within `pastePasswordLifetime`.
   private var pastePasswords: [UUID: (password: String, expires: TimeInterval)] = [:]
@@ -56,10 +88,17 @@ public final class ClipboardAccess {
   /// Asks whether a program may read the clipboard: the types it wants,
   /// the terminal's window, and the answer on the main thread.
   public typealias ReadDecision = @MainActor ([String], NSWindow?, @escaping (ClipboardReadAnswer) -> Void) -> Void
-  private let decideRead: ReadDecision
+  private let decideRead: ReadDecisionHandler
   /// Whether programs read the clipboard without asking: the user chose
   /// Always Allow. The host keeps the choice and sets it at launch.
-  public var allowsReads = false
+  public var allowsReads = false {
+    didSet {
+      guard allowsReads, !oldValue else { return }
+      precondition(Thread.isMainThread)
+      nonisolated(unsafe) let access = self
+      MainActor.assumeIsolated { access.fulfillPendingReadsIfAllowed() }
+    }
+  }
   /// Called when the user chooses Always Allow, for the host to remember.
   public var onAlwaysAllowReads: (@MainActor () -> Void)?
   /// Every accepted writer receives a monotonically newer permit. This is the
@@ -69,15 +108,18 @@ public final class ClipboardAccess {
   /// Clipboard access that lets programs write `pasteboard` without asking.
   public convenience init(writingTo pasteboard: NSPasteboard) {
     self.init(
-      pasteboard: pasteboard, denialSilencesSession: true,
-      decide: ClipboardAccess.allow, decideRead: ClipboardAccess.askToRead)
+      pasteboard: pasteboard, denialSilencesSession: true, readDenialSilencesSession: true,
+      decide: ClipboardAccess.allow, decideRead: ClipboardAccess.askToReadCancellable)
   }
   /// Clipboard access that lets programs write `pasteboard` without asking
   /// and asks `decideRead` when a program asks to read it.
   public convenience init(writingTo pasteboard: NSPasteboard, decidingReads decideRead: @escaping ReadDecision) {
     self.init(
-      pasteboard: pasteboard, denialSilencesSession: true,
-      decide: ClipboardAccess.allow, decideRead: decideRead)
+      pasteboard: pasteboard, denialSilencesSession: true, readDenialSilencesSession: false,
+      decide: ClipboardAccess.allow, decideRead: { _, types, window, _, answer in
+        decideRead(types, window, answer)
+        return nil
+      })
   }
   /// Clipboard access that asks the host about each write a program makes
   /// with OSC 52. `decide` gets the text and answers through its second
@@ -87,10 +129,10 @@ public final class ClipboardAccess {
   public convenience init(
     writingTo pasteboard: NSPasteboard, deciding decide: @escaping (String, @escaping (Bool) -> Void) -> Void
   ) {
-    self.init(pasteboard: pasteboard, denialSilencesSession: false, decide: { request, _, completion in
+    self.init(pasteboard: pasteboard, denialSilencesSession: false, readDenialSilencesSession: true, decide: { request, _, completion in
       decide(String(decoding: request.data, as: UTF8.self)) { completion($0 ? .allow : .deny) }
       return nil
-    }, decideRead: ClipboardAccess.askToRead)
+    }, decideRead: ClipboardAccess.askToReadCancellable)
   }
   /// Clipboard access that asks the host about each OSC 52 write through
   /// `decide` and each clipboard read through `decideRead`.
@@ -99,29 +141,36 @@ public final class ClipboardAccess {
     deciding decide: @escaping (String, @escaping (Bool) -> Void) -> Void,
     decidingReads decideRead: @escaping ReadDecision
   ) {
-    self.init(pasteboard: pasteboard, denialSilencesSession: false, decide: { request, _, completion in
+    self.init(pasteboard: pasteboard, denialSilencesSession: false, readDenialSilencesSession: false, decide: { request, _, completion in
       decide(String(decoding: request.data, as: UTF8.self)) { completion($0 ? .allow : .deny) }
       return nil
-    }, decideRead: decideRead)
+    }, decideRead: { _, types, window, _, answer in
+      decideRead(types, window, answer)
+      return nil
+    })
   }
   package init(
-    pasteboard: NSPasteboard = .general, denialSilencesSession: Bool = true,
+    pasteboard: NSPasteboard = .general,
+    denialSilencesSession: Bool = true,
+    readDenialSilencesSession: Bool = true,
     decide: @escaping DecisionHandler = ClipboardAccess.allow,
-    decideRead: @escaping ReadDecision = ClipboardAccess.askToRead
+    decideRead: @escaping ReadDecisionHandler = ClipboardAccess.askToReadCancellable
   ) {
     precondition(Thread.isMainThread)
     self.pasteboard = pasteboard
     self.decide = decide
     self.decideRead = decideRead
     self.denialSilencesSession = denialSilencesSession
+    self.readDenialSilencesSession = readDenialSilencesSession
   }
 
   /// A program's OSC 5522 read. Listing the MIME types needs no permission;
-  /// reading data needs the user's, once per request, unless the user
-  /// allowed every read or the request carries the password of the
-  /// session's latest paste event.
+  /// reading data is queued like writes (one prompt at a time, bounded by
+  /// `maximumPending`), unless the user allowed every read or the request
+  /// carries the password of the session's latest paste event.
   @MainActor package func read(_ read: ClipboardReadRequest, from window: NSWindow?) {
     precondition(Thread.isMainThread)
+    guard read.isLive else { read.answer(items: nil); return }
     guard let types = read.types else {
       read.answer(types: Self.mimeTypes(on: pasteboard))
       return
@@ -132,14 +181,24 @@ public final class ClipboardAccess {
       read.answer(items: items(types))
       return
     }
-    guard !allowsReads else { read.answer(items: items(types)); return }
-    decideRead(types, window) { [weak self] answer in
-      guard let self, answer != .deny else { read.answer(items: nil); return }
-      if answer == .alwaysAllow {
-        allowsReads = true
-        onAlwaysAllowReads?()
-      }
+    if allowsReads {
       read.answer(items: items(types))
+      return
+    }
+    guard !deniedReadSessions.contains(read.sessionID) else {
+      read.answer(items: nil)
+      return
+    }
+    let pendingCount = queuedReads.count + (activeRead == nil ? 0 : 1)
+    guard pendingCount < Self.maximumPending else {
+      read.answer(items: nil)
+      return
+    }
+    queuedReads.append(PendingRead(read, types: types, window: window))
+    if let activeRead {
+      activeRead.handle?.updateWaiting?(queuedReads.count)
+    } else {
+      presentNextRead()
     }
   }
 
@@ -183,9 +242,19 @@ public final class ClipboardAccess {
   @MainActor public static func askToRead(
     types: [String], window: NSWindow?, answer: @escaping (ClipboardReadAnswer) -> Void
   ) {
+    _ = askToReadCancellable(sessionID: UUID(), types: types, window: window, waitingCount: 0, answer: answer)
+  }
+
+  @MainActor package static func askToReadCancellable(
+    sessionID _: UUID, types: [String], window: NSWindow?, waitingCount: Int,
+    answer: @escaping (ClipboardReadAnswer) -> Void
+  ) -> ReadPromptHandle? {
     let alert = NSAlert()
     alert.messageText = "Let the program in this terminal read the clipboard?"
-    alert.informativeText = "It asks for \(types.joined(separator: ", ")). It will see what you copied."
+    let waitingNote = waitingCount > 0
+      ? " (\(waitingCount) more \(waitingCount == 1 ? "request" : "requests") waiting.)"
+      : ""
+    alert.informativeText = "It asks for \(types.joined(separator: ", ")). It will see what you copied.\(waitingNote)"
     alert.addButton(withTitle: "Deny")
     alert.addButton(withTitle: "Allow Once")
     alert.addButton(withTitle: "Always Allow")
@@ -198,9 +267,13 @@ public final class ClipboardAccess {
     }
     if let window {
       alert.beginSheetModal(for: window) { answer(choice($0)) }
-    } else {
-      answer(choice(alert.runModal()))
+      return ReadPromptHandle(dismiss: { [weak window, weak sheet = alert.window] in
+        guard let window, let sheet, sheet.sheetParent === window else { return }
+        window.endSheet(sheet, returnCode: .abort)
+      })
     }
+    answer(choice(alert.runModal()))
+    return nil
   }
 
   package func request(_ request: ClipboardWriteRequest, from window: NSWindow?) {
@@ -251,8 +324,9 @@ public final class ClipboardAccess {
     state.observedChangeCount = pasteboard.changeCount
   }
 
-  package func cancel(sessionID: UUID) {
+  @MainActor package func cancel(sessionID: UUID) {
     precondition(Thread.isMainThread)
+    pastePasswords.removeValue(forKey: sessionID)
     queued.removeAll { pending in
       guard pending.request.sessionID == sessionID else { return false }
       pending.cancelled = true
@@ -267,6 +341,96 @@ public final class ClipboardAccess {
       presentNext()
     }
     deniedSessions.remove(sessionID)
+
+    let beforeReads = queuedReads.count
+    queuedReads.removeAll { pending in
+      guard pending.request.sessionID == sessionID else { return false }
+      pending.cancelled = true
+      pending.request.answer(items: nil)
+      return true
+    }
+    deniedReadSessions.remove(sessionID)
+    if let activeRead, activeRead.request.sessionID == sessionID {
+      activeRead.cancelled = true
+      self.activeRead = nil
+      activeRead.handle?.dismiss()
+      activeRead.request.answer(items: nil)
+      presentNextRead()
+    } else if queuedReads.count != beforeReads {
+      activeRead?.handle?.updateWaiting?(queuedReads.count)
+    }
+  }
+
+  @MainActor private func flushDeniedQueuedReads(for sessionID: UUID) {
+    queuedReads.removeAll { pending in
+      guard pending.request.sessionID == sessionID else { return false }
+      pending.cancelled = true
+      pending.request.answer(items: nil)
+      return true
+    }
+  }
+
+  @MainActor private func fulfillPendingReadsIfAllowed() {
+    guard allowsReads else { return }
+    if let active = activeRead {
+      active.cancelled = true
+      activeRead = nil
+      active.handle?.dismiss()
+      if active.request.isLive {
+        active.request.answer(items: items(active.types))
+      } else {
+        active.request.answer(items: nil)
+      }
+    }
+    presentNextRead()
+  }
+
+  @MainActor private func presentNextRead() {
+    guard activeRead == nil else { return }
+    while !queuedReads.isEmpty {
+      let pending = queuedReads.removeFirst()
+      guard !pending.cancelled, pending.request.isLive else {
+        pending.request.answer(items: nil)
+        continue
+      }
+      if allowsReads {
+        pending.request.answer(items: items(pending.types))
+        continue
+      }
+      guard !deniedReadSessions.contains(pending.request.sessionID) else {
+        pending.request.answer(items: nil)
+        continue
+      }
+      activeRead = pending
+      let handle = decideRead(pending.request.sessionID, pending.types, pending.window, queuedReads.count) { [weak self, weak pending] answer in
+        guard let self, let pending, self.activeRead === pending else { return }
+        self.activeRead = nil
+        guard !pending.cancelled, pending.request.isLive else {
+          pending.request.answer(items: nil)
+          self.presentNextRead()
+          return
+        }
+        switch answer {
+        case .deny:
+          if self.readDenialSilencesSession {
+            self.deniedReadSessions.insert(pending.request.sessionID)
+            self.flushDeniedQueuedReads(for: pending.request.sessionID)
+          }
+          pending.request.answer(items: nil)
+        case .allowOnce:
+          pending.request.answer(items: self.items(pending.types))
+        case .alwaysAllow:
+          pending.request.answer(items: self.items(pending.types))
+          self.allowsReads = true
+          self.onAlwaysAllowReads?()
+        }
+        self.presentNextRead()
+      }
+      if activeRead === pending {
+        pending.handle = handle
+      }
+      return
+    }
   }
 
   private func presentNext() {

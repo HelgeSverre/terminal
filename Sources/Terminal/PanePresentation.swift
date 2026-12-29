@@ -11,6 +11,7 @@ final class TerminalPanePresentationView: NSView {
   /// bar must not resize the grid, which would reflow and drop the matches.
   let findBar = TerminalFindBar()
   let resumeStrip = TerminalResumeStrip(frame: .zero)
+  let clipboardReadStrip = TerminalClipboardReadStrip(frame: .zero)
   let downloadOffer = TerminalDownloadOfferView(frame: .zero)
   private let header = PaneHeaderView()
   /// Starts a move of this pane within its window. With a header showing,
@@ -76,6 +77,8 @@ final class TerminalPanePresentationView: NSView {
     addSubview(header)
     addSubview(resumeStrip)
     resumeStrip.onDismiss = { [weak self] in self?.needsLayout = true }
+    addSubview(clipboardReadStrip)
+    clipboardReadStrip.onVisibilityChange = { [weak self] in self?.needsLayout = true }
     addSubview(downloadOffer)
     addSubview(grabHandle)
     grabHandle.onPress = { [weak self] event in self?.onGripPress?(event) }
@@ -186,7 +189,13 @@ final class TerminalPanePresentationView: NSView {
     canvas.frame = NSRect(x: 0, y: height, width: bounds.width, height: max(0, bounds.height - height))
     resumeStrip.frame = NSRect(x: 0, y: height, width: bounds.width, height: TerminalResumeStrip.height)
     let resumeHeight = resumeStrip.isOffered ? TerminalResumeStrip.height : 0
-    findBar.frame = NSRect(x: 0, y: height + resumeHeight, width: bounds.width, height: TerminalFindBar.height)
+    clipboardReadStrip.frame = NSRect(
+      x: 0, y: height + resumeHeight, width: bounds.width, height: TerminalClipboardReadStrip.height
+    )
+    let clipboardHeight = clipboardReadStrip.isOffered ? TerminalClipboardReadStrip.height : 0
+    findBar.frame = NSRect(
+      x: 0, y: height + resumeHeight + clipboardHeight, width: bounds.width, height: TerminalFindBar.height
+    )
     downloadOffer.frame = NSRect(x: 0, y: max(height, bounds.height - TerminalDownloadOfferView.height),
       width: bounds.width, height: TerminalDownloadOfferView.height)
     grabHandle.frame = NSRect(

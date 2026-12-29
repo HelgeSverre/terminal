@@ -155,4 +155,38 @@ import TerminalUI
     #expect(await TestEnvironment.wait { pb.string(forType: .string) == "trailing ok" })
     #expect(seen == ["trailing ok"])
   }
+
+  @Test func customReadDecisionQueuesOneAtATimeAndDrainsOnAlwaysAllow() async {
+    let pb = Self.pasteboard("queued-reads")
+    defer { pb.releaseGlobally() }
+    pb.clearContents()
+    pb.setString("shared", forType: .string)
+
+    var pendingReplies: [(ClipboardReadAnswer) -> Void] = []
+    let clipboard = ClipboardAccess(writingTo: pb, decidingReads: { _, _, reply in
+      pendingReplies.append(reply)
+    })
+
+    let line = RecordingTransport()
+    let session = TerminalSession(transport: line)
+    defer { session.close() }
+    let view = TerminalCanvasView(frame: .zero, session: session, rendering: nil, clipboard: clipboard)
+    _ = view
+    #expect(await TestEnvironment.wait { line.connection != nil })
+
+    let oneRead = Self.osc5522("type=read;\(Self.b64("text/plain"))")
+    line.connection?.receive(oneRead + oneRead + oneRead)
+    #expect(await TestEnvironment.wait { pendingReplies.count == 1 })
+
+    // Answering Allow Once advances to the second queued read.
+    pendingReplies.removeFirst()(.allowOnce)
+    #expect(await TestEnvironment.wait { pendingReplies.count == 1 })
+
+    // Answering Always Allow satisfies the second and third queued reads without a third prompt.
+    pendingReplies.removeFirst()(.alwaysAllow)
+    #expect(await TestEnvironment.wait {
+      line.sent.components(separatedBy: Self.status("read", "DONE")).count == 4
+    })
+    #expect(pendingReplies.isEmpty && clipboard.allowsReads)
+  }
 }

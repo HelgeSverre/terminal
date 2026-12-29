@@ -37,7 +37,11 @@ extension TerminalSession {
   }
   func drainClipboardWrites() {
     for read in core?.takeClipboardReads() ?? [] {
-      let request = ClipboardReadRequest(sessionID: clipboardSessionID, read: read) { [weak self] reply in
+      let request = ClipboardReadRequest(
+        sessionID: clipboardSessionID,
+        read: read,
+        live: { [weak self] in self?.acceptingClipboardRequests == true }
+      ) { [weak self] reply in
         self?.rawInput(reply)
       }
       DispatchQueue.main.async { [weak self, request] in

@@ -51,7 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     if case .failure(let error) = renderingOutcome { return String(describing: error) }
     return nil
   }
-  let clipboardAccess: ClipboardAccess
+  private(set) lazy var clipboardAccess: ClipboardAccess = makeClipboardAccess()
   private var preferencesWindow: TerminalSettingsWindow?
   private weak var lastFocusedPane: TerminalCanvasView?
   private var terminationRequested = false
@@ -93,24 +93,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     claimedLayout = handoff?.layout
     adoptions = handoff?.adoptions ?? [:]
     initialPaneID = handoff == nil ? paneID : nil
-    #if TERMINAL_DIAGNOSTICS
-    if let path = selectionSmokeReportPath() {
-      let pasteboard = NSPasteboard(name: selectionSmokePasteboardName(reportPath: path))
-      clipboardAccess = ClipboardAccess(pasteboard: pasteboard)
-    } else {
-      clipboardAccess = ClipboardAccess()
-    }
-    #else
-    clipboardAccess = ClipboardAccess()
-    #endif
     renderingSetup = setup
     super.init()
-    clipboardAccess.allowsReads = TerminalPreferences.current.desktop.allowsClipboardReads
-    clipboardAccess.onAlwaysAllowReads = { [weak self] in
+    _ = clipboardAccess
+  }
+
+  private func makeClipboardAccess() -> ClipboardAccess {
+    let pasteboard: NSPasteboard
+    #if TERMINAL_DIAGNOSTICS
+    if let path = selectionSmokeReportPath() {
+      pasteboard = NSPasteboard(name: selectionSmokePasteboardName(reportPath: path))
+    } else {
+      pasteboard = .general
+    }
+    #else
+    pasteboard = .general
+    #endif
+    let access = ClipboardAccess(pasteboard: pasteboard, decideRead: { [weak self] sessionID, types, window, waitingCount, answer in
+      guard let self else {
+        return ClipboardAccess.askToReadCancellable(
+          sessionID: sessionID, types: types, window: window, waitingCount: waitingCount, answer: answer
+        )
+      }
+      return self.presentClipboardRead(
+        sessionID: sessionID, types: types, window: window, waitingCount: waitingCount, answer: answer
+      )
+    })
+    access.allowsReads = TerminalPreferences.current.desktop.allowsClipboardReads
+    access.onAlwaysAllowReads = { [weak self] in
       var preferences = TerminalPreferences.current
       preferences.desktop.allowsClipboardReads = true
       self?.applyPreferences(preferences)
     }
+    return access
+  }
+
+  private func presentClipboardRead(
+    sessionID: UUID, types: [String], window: NSWindow?, waitingCount: Int,
+    answer: @escaping (ClipboardReadAnswer) -> Void
+  ) -> ClipboardAccess.ReadPromptHandle? {
+    if let presentation = panePresentation(forClipboardSessionID: sessionID) {
+      let token = presentation.clipboardReadStrip.present(
+        types: types, waitingCount: waitingCount, answer: answer
+      )
+      return ClipboardAccess.ReadPromptHandle(
+        dismiss: { [weak presentation] in presentation?.clipboardReadStrip.dismiss(token: token) },
+        updateWaiting: { [weak presentation] count in presentation?.clipboardReadStrip.updateWaiting(count, token: token) }
+      )
+    }
+    return ClipboardAccess.askToReadCancellable(
+      sessionID: sessionID, types: types, window: window, waitingCount: waitingCount, answer: answer
+    )
+  }
+
+  private func panePresentation(forClipboardSessionID sessionID: UUID) -> TerminalPanePresentationView? {
+    for controller in windows {
+      if let pane = controller.panes.first(where: { $0.session.clipboardSessionID == sessionID }),
+         let presentation = controller.panePresentation(for: pane),
+         presentation.window != nil {
+        return presentation
+      }
+    }
+    return nil
   }
   var acceptsAutomation: Bool { !terminationRequested }
   /// The login shell the first window will run, when it is safe to start it
