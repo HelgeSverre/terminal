@@ -3,12 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="dark light">
+  <link rel="icon" type="image/png" href="./AppIcon.png">
   <script>
     try {
       const saved = localStorage.getItem("color-scheme");
       if (saved === "light" || saved === "dark") {
         document.querySelector('meta[name="color-scheme"]').content = saved;
+      } else {
+        document.querySelector('meta[name="color-scheme"]').content = "dark";
       }
     } catch {}
   </script>
@@ -19,10 +22,10 @@
   <div class="app-shell">
     <header class="topbar">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">&gt;_</span>
+        <img src="./AppIcon.png" alt="Helge Terminal" class="brand-icon" width="34" height="34">
         <div class="brand-copy">
           <h1>Helge Terminal <span class="badge">WASM</span></h1>
-          <p class="subtitle">Real Swift <code>TerminalEngine</code> compiled to <code>wasm32-unknown-wasip1</code></p>
+          <p class="subtitle">Swift <code>TerminalEngine</code> · <code>wasm32-unknown-wasip1</code> · Obel Mono</p>
         </div>
       </div>
 
@@ -186,7 +189,7 @@
           <h2>Raw Escape Injector</h2>
           <form id="inject-form" class="inject-form">
             <label for="inject-input" class="sr-only">Escape sequence to feed into Wasm engine</label>
-            <input id="inject-input" type="text" value="\x1b[1;38;2;90;230;180mInjected via tw_feed()\x1b[0m\r\n" spellcheck="false">
+            <input id="inject-input" type="text" value="\x1b[1;38;2;250;204;21mInjected via tw_feed()\x1b[0m\r\n" spellcheck="false">
             <button type="submit" class="btn btn-sm">Feed</button>
           </form>
         </section>

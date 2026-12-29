@@ -4,25 +4,28 @@ import { WasmTerminalModule } from "./wasm-terminal.js";
 import { TerminalCanvasView } from "./renderer.js";
 import { WasmVirtualShell } from "./scenarios.js";
 
+// Exact color palettes matching TerminalColorScheme.swift (.standard and .light) + companion themes.
 const THEMES = {
   "helge-dark": {
     pageScheme: "dark",
-    foreground: 0xe6edf7,
-    background: 0x10131a,
-    cursor: 0x5ea2ff,
+    foreground: 0xe6e6e6,
+    background: 0x0a0a0b,
+    cursor: 0xfacc15,
+    selectionBackground: "#463b0e",
     ansi: [
-      0x1e2430, 0xf87171, 0x4ade80, 0xfacc15, 0x60a5fa, 0xc084fc, 0x22d3ee, 0xe2e8f0,
-      0x64748b, 0xfca5a5, 0x86efac, 0xfde047, 0x93c5fd, 0xd8b4fe, 0x67e8f9, 0xffffff,
+      0x1b1c1f, 0xef4444, 0x22c55e, 0xfacc15, 0x60a5fa, 0xc084fc, 0x22d3ee, 0xd4d4d8,
+      0x6b6f76, 0xf87171, 0x4ade80, 0xfde047, 0x93c5fd, 0xd8b4fe, 0x67e8f9, 0xfafafa,
     ],
   },
   "helge-light": {
     pageScheme: "light",
-    foreground: 0x1e293b,
-    background: 0xfafbfc,
-    cursor: 0x2563eb,
+    foreground: 0x18181b,
+    background: 0xfafafa,
+    cursor: 0xca8a04,
+    selectionBackground: "rgba(250, 204, 21, 0.35)",
     ansi: [
-      0x1e293b, 0xdc2626, 0x16a34a, 0xca8a04, 0x2563eb, 0x9333ea, 0x0891b2, 0xcbd5e1,
-      0x64748b, 0xef4444, 0x22c55e, 0xeab308, 0x3b82f6, 0xa855f7, 0x06b6d4, 0x0f172a,
+      0x18181b, 0xdc2626, 0x15803d, 0xa16207, 0x2563eb, 0x9333ea, 0x0e7490, 0xd4d4d8,
+      0x52525b, 0xef4444, 0x16a34a, 0xca8a04, 0x3b82f6, 0xa855f7, 0x0891b2, 0xf4f4f5,
     ],
   },
   "tokyo-night": {
@@ -30,6 +33,7 @@ const THEMES = {
     foreground: 0xc0caf5,
     background: 0x1a1b26,
     cursor: 0x7aa2f7,
+    selectionBackground: "rgba(122, 162, 247, 0.32)",
     ansi: [
       0x15161e, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xa9b1d6,
       0x414868, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xc0caf5,
@@ -40,6 +44,7 @@ const THEMES = {
     foreground: 0xebdbb2,
     background: 0x1d2021,
     cursor: 0xfe8019,
+    selectionBackground: "rgba(254, 128, 25, 0.28)",
     ansi: [
       0x282828, 0xcc241d, 0x98971a, 0xd79921, 0x458588, 0xb16286, 0x689d6a, 0xa89984,
       0x928374, 0xfb4934, 0xb8bb26, 0xfabd2f, 0x83a598, 0xd3869b, 0x8ec07c, 0xebdbb2,
@@ -50,6 +55,7 @@ const THEMES = {
     foreground: 0x586e75,
     background: 0xfdf6e3,
     cursor: 0x268bd2,
+    selectionBackground: "rgba(38, 139, 210, 0.25)",
     ansi: [
       0x073642, 0xdc322f, 0x859900, 0xb58900, 0x268bd2, 0xd33682, 0x2aa198, 0xeee8d5,
       0x657b83, 0xcb4b16, 0x586e75, 0x839496, 0x268bd2, 0x6c71c4, 0x2aa198, 0x002b36,
@@ -263,6 +269,7 @@ function applyTheme(name) {
   setPageColorScheme(theme.pageScheme);
   els.stage.style.background = "#" + theme.background.toString(16).padStart(6, "0");
   term.setTheme(theme);
+  view.setSelectionColor(theme.selectionBackground || "#463b0e");
   view.requestRender();
 }
 
@@ -402,8 +409,17 @@ function closeFind() {
 
 async function boot() {
   try {
-    els.loadingStatus.textContent = "Fetching & compiling TerminalWasm.wasm…";
-    wasmMod = await WasmTerminalModule.load("./TerminalWasm.wasm");
+    els.loadingStatus.textContent = "Loading Obel Mono & TerminalWasm.wasm…";
+    const fontLoad = Promise.allSettled([
+      document.fonts.load('400 14px "Obel Mono"'),
+      document.fonts.load('700 14px "Obel Mono"'),
+      document.fonts.load('400 14px "Symbols Nerd Font Mono"'),
+    ]);
+    const [loadedMod] = await Promise.all([
+      WasmTerminalModule.load("./TerminalWasm.wasm"),
+      Promise.race([fontLoad, new Promise((r) => setTimeout(r, 1500))]),
+    ]);
+    wasmMod = loadedMod;
     const wasmMB = (wasmMod.stats.byteLength / 1048576).toFixed(2);
     els.infoWasmSize.textContent = `${wasmMB} MB`;
     els.infoInitMs.textContent = `${wasmMod.stats.initMs.toFixed(1)} ms`;
@@ -450,14 +466,13 @@ async function boot() {
       onFrameMetrics: updateInspector,
     });
 
-    // Respect initial theme from OS or saved preference
-    const prefersLight = window.matchMedia("(prefers-color-scheme: light)").matches;
+    // Default to Helge Terminal's signature charcoal + yellow dark palette unless light was explicitly saved
     const saved = (() => { try { return localStorage.getItem("color-scheme"); } catch { return null; } })();
-    const initialTheme = saved === "light" || (!saved && prefersLight) ? "helge-light" : "helge-dark";
+    const initialTheme = saved === "light" ? "helge-light" : "helge-dark";
     els.themeSelect.value = initialTheme;
     applyTheme(initialTheme);
 
-    view.fitToContainer();
+    view.remeasureFont();
     els.loadingOverlay.hidden = true;
     shell.welcome();
     view.focus();

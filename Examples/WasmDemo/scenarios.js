@@ -193,23 +193,24 @@ function makeMandelbrotRGBA(w, h) {
 }
 
 function makeBadgeRGBA(w, h) {
+  // Charcoal + warm yellow (#facc15) geometric Helge Terminal emblem
   const rgba = new Uint8Array(w * h * 4);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const idx = (y * w + x) * 4;
-      const u = x / w, v = y / h;
-      const dist = Math.hypot((u - 0.5) * 1.4, v - 0.5);
-      const ring = Math.abs(dist - 0.36) < 0.05;
       const border = x < 3 || y < 3 || x >= w - 3 || y >= h - 3;
+      const u = x / w, v = y / h;
+      // Draw stylized ">_" mark in #facc15 on #111113 charcoal
+      const chevronTop = Math.abs((v - 0.28) - (u - 0.24) * 1.1) < 0.055 && u >= 0.22 && u <= 0.44 && v <= 0.52;
+      const chevronBot = Math.abs((0.72 - v) - (u - 0.24) * 1.1) < 0.055 && u >= 0.22 && u <= 0.44 && v >= 0.48;
+      const underscore = v >= 0.62 && v <= 0.72 && u >= 0.52 && u <= 0.78;
       if (border) {
-        rgba[idx] = 94; rgba[idx + 1] = 162; rgba[idx + 2] = 255; rgba[idx + 3] = 255;
-      } else if (ring) {
+        rgba[idx] = 250; rgba[idx + 1] = 204; rgba[idx + 2] = 21; rgba[idx + 3] = 255;
+      } else if (chevronTop || chevronBot || underscore) {
         rgba[idx] = 250; rgba[idx + 1] = 204; rgba[idx + 2] = 21; rgba[idx + 3] = 255;
       } else {
-        rgba[idx] = Math.round(28 + u * 85);
-        rgba[idx + 1] = Math.round(45 + v * 150);
-        rgba[idx + 2] = Math.round(120 + (1 - u) * 130);
-        rgba[idx + 3] = 255;
+        const shade = Math.round(14 + v * 12);
+        rgba[idx] = shade; rgba[idx + 1] = shade; rgba[idx + 2] = shade + 2; rgba[idx + 3] = 255;
       }
     }
   }
@@ -307,6 +308,7 @@ export function buildUnicodeScenario() {
     ["ZWJ Emoji", "👨‍👩‍👧‍👦 👩🏽‍🔬 🏳️‍🌈 🐻‍❄️ 🧑‍🚀", "single clusters"],
     ["Flags", "🇳🇴 🇯🇵 🇺🇸 🇩🇪 🇬🇧 🇺🇳", "regional pairs"],
     ["Combining", "e\u0301 a\u0308 n\u0303 Z\u0336\u0308 o\u0302\u0323", "zero-width marks"],
+    ["Nerd Font", "\uf07b src/  \ue755 Swift  \ue0a0 main  \uf013", "Symbols Nerd Mono"],
     ["Box Draw", "┌───┬───┐  ╔═══╦═══╗  ╭───╮", "aligned columns"],
     ["Blocks", "▁▂▃▄▅▆▇█ ░▒▓█ ▀▄▌▐", "sparklines & shade"],
   ];
@@ -543,28 +545,28 @@ class InteractiveTUI {
 
     // Synchronized Output (DEC mode 2026) prevents half-painted frames!
     let out = `${ESC}[?2026h${ESC}[H${ESC}[0m`;
-    out += `${ESC}[38;2;94;162;255m╭${"─".repeat(inner)}╮${ESC}[0m\r\n`;
+    out += `${ESC}[38;2;250;204;21m╭${"─".repeat(inner)}╮${ESC}[0m\r\n`;
     const header = ` HELGE TERMINAL WASM — INTERACTIVE TUI (ALT-SCREEN + SGR MOUSE + SYNC 2026)`;
-    out += `${ESC}[38;2;94;162;255m│${ESC}[1;38;2;226;232;240m${header.slice(0, inner).padEnd(inner)}${ESC}[0;38;2;94;162;255m│${ESC}[0m\r\n`;
+    out += `${ESC}[38;2;250;204;21m│${ESC}[1;38;2;230;230;230m${header.slice(0, inner).padEnd(inner)}${ESC}[0;38;2;250;204;21m│${ESC}[0m\r\n`;
 
     // Row 3: Tabs
     let tabLine = " ";
     this.tabs.forEach((name, idx) => {
       const label = ` ${idx + 1}. ${name} `;
       tabLine += idx === this.tab
-        ? `${ESC}[1;48;2;37;99;235;38;2;255;255;255m${label}${ESC}[0m `
-        : `${ESC}[48;2;30;41;59;38;2;148;163;184m${label}${ESC}[0m `;
+        ? `${ESC}[1;48;2;250;204;21;38;2;10;10;11m${label}${ESC}[0m `
+        : `${ESC}[48;2;27;28;31;38;2;180;181;186m${label}${ESC}[0m `;
     });
-    out += `${ESC}[38;2;94;162;255m│${ESC}[0m${tabLine}${ESC}[${cols}G${ESC}[38;2;94;162;255m│${ESC}[0m\r\n`;
-    out += `${ESC}[38;2;94;162;255m├${"─".repeat(inner)}┤${ESC}[0m\r\n`;
+    out += `${ESC}[38;2;250;204;21m│${ESC}[0m${tabLine}${ESC}[${cols}G${ESC}[38;2;250;204;21m│${ESC}[0m\r\n`;
+    out += `${ESC}[38;2;250;204;21m├${"─".repeat(inner)}┤${ESC}[0m\r\n`;
 
     // Body rows 5..17
     for (let r = 5; r <= rows - 2; r++) {
-      out += `${ESC}[${r};1H${ESC}[38;2;94;162;255m│${ESC}[0m${" ".repeat(inner)}${ESC}[${r};${cols}H${ESC}[38;2;94;162;255m│${ESC}[0m`;
+      out += `${ESC}[${r};1H${ESC}[38;2;250;204;21m│${ESC}[0m${" ".repeat(inner)}${ESC}[${r};${cols}H${ESC}[38;2;250;204;21m│${ESC}[0m`;
     }
 
     if (this.tab === 0) {
-      out += `${ESC}[6;4H${ESC}[1;38;2;74;222;128mLive Sparkline (Mode 2026 Atomic Frames)${ESC}[0m`;
+      out += `${ESC}[6;4H${ESC}[1;38;2;250;204;21mLive Sparkline (Mode 2026 Atomic Frames)${ESC}[0m`;
       let graph = "";
       for (const s of this.samples) {
         const ch = sparks[Math.min(7, Math.floor((s / 100) * 8))];
@@ -574,17 +576,17 @@ class InteractiveTUI {
       out += `${ESC}[8;4H[${graph}${ESC}[0m]  latest=${String(this.samples[this.samples.length - 1]).padStart(2)}%`;
       out += `${ESC}[10;4H${ESC}[2mClick or scroll wheel on the bar below (or press ↑/↓):${ESC}[0m`;
       const filled = Math.round((this.slider / 100) * 40);
-      out += `${ESC}[12;4HLoad:  [${ESC}[38;2;94;162;255m${"█".repeat(filled)}${ESC}[38;2;51;65;85m${"░".repeat(40 - filled)}${ESC}[0m] ${String(this.slider).padStart(3)}%`;
+      out += `${ESC}[12;4HLoad:  [${ESC}[38;2;250;204;21m${"█".repeat(filled)}${ESC}[38;2;34;35;38m${"░".repeat(40 - filled)}${ESC}[0m] ${String(this.slider).padStart(3)}%`;
     } else if (this.tab === 1) {
-      out += `${ESC}[6;4H${ESC}[1;38;2;251;191;36mSGR Mouse Tracking Lab (?1000h + ?1003h + ?1006h)${ESC}[0m`;
+      out += `${ESC}[6;4H${ESC}[1;38;2;250;204;21mSGR Mouse Tracking Lab (?1000h + ?1003h + ?1006h)${ESC}[0m`;
       out += `${ESC}[8;4HPointer: ${this.hover ? `col=${this.hover.col}, row=${this.hover.row}` : "Move mouse across canvas"}`;
-      out += `${ESC}[9;4HTotal clicks: ${ESC}[1;36m${this.clicks}${ESC}[0m   (Hold Shift to bypass mouse reporting for text selection)`;
+      out += `${ESC}[9;4HTotal clicks: ${ESC}[1;33m${this.clicks}${ESC}[0m   (Hold Shift to bypass mouse reporting for text selection)`;
       if (this.hover && this.hover.row >= 6 && this.hover.row <= rows - 3 && this.hover.col >= 3 && this.hover.col <= cols - 2) {
-        out += `${ESC}[${this.hover.row};${this.hover.col}H${ESC}[48;2;236;72;153;38;2;255;255;255m+${ESC}[0m`;
+        out += `${ESC}[${this.hover.row};${this.hover.col}H${ESC}[48;2;250;204;21;38;2;10;10;11m+${ESC}[0m`;
       }
     } else {
-      out += `${ESC}[6;4H${ESC}[1;38;2;192;132;252mSynchronized Output (DEC Private Mode 2026)${ESC}[0m`;
-      out += `${ESC}[8;4HEvery frame of this TUI is wrapped in ${ESC}[36mCSI ? 2026 h ... CSI ? 2026 l${ESC}[0m.`;
+      out += `${ESC}[6;4H${ESC}[1;38;2;250;204;21mSynchronized Output (DEC Private Mode 2026)${ESC}[0m`;
+      out += `${ESC}[8;4HEvery frame of this TUI is wrapped in ${ESC}[33mCSI ? 2026 h ... CSI ? 2026 l${ESC}[0m.`;
       out += `${ESC}[9;4HWhile 2026 is active, ${ESC}[33mtw_snapshot()${ESC}[0m returns 0 so the canvas never tears.`;
       out += `${ESC}[11;4HGrid: ${cols}×${rows}   Tabs: ←/→ or click   Quit: q / Esc`;
     }
@@ -593,13 +595,13 @@ class InteractiveTUI {
     const hoverBtn1 = this.hover?.row === 15 && this.hover.col >= 4 && this.hover.col <= 21;
     const hoverBtn2 = this.hover?.row === 15 && this.hover.col >= 24 && this.hover.col <= 38;
     const hoverBtn3 = this.hover?.row === 15 && this.hover.col >= 41 && this.hover.col <= 54;
-    out += `${ESC}[15;4H${hoverBtn1 ? `${ESC}[48;2;37;99;235;38;2;255;255;255m` : `${ESC}[48;2;30;41;59;38;2;226;232;240m`} [ Notify OSC99 ] ${ESC}[0m`;
-    out += `  ${hoverBtn2 ? `${ESC}[48;2;217;119;6;38;2;255;255;255m` : `${ESC}[48;2;30;41;59;38;2;226;232;240m`} [ Ring Bell ] ${ESC}[0m`;
-    out += `  ${hoverBtn3 ? `${ESC}[48;2;220;38;38;38;2;255;255;255m` : `${ESC}[48;2;30;41;59;38;2;248;113;113m`} [ Exit TUI ] ${ESC}[0m`;
+    out += `${ESC}[15;4H${hoverBtn1 ? `${ESC}[48;2;250;204;21;38;2;10;10;11m` : `${ESC}[48;2;27;28;31;38;2;230;230;230m`} [ Notify OSC99 ] ${ESC}[0m`;
+    out += `  ${hoverBtn2 ? `${ESC}[48;2;250;204;21;38;2;10;10;11m` : `${ESC}[48;2;27;28;31;38;2;250;204;21m`} [ Ring Bell ] ${ESC}[0m`;
+    out += `  ${hoverBtn3 ? `${ESC}[48;2;239;68;68;38;2;255;255;255m` : `${ESC}[48;2;27;28;31;38;2;248;113;113m`} [ Exit TUI ] ${ESC}[0m`;
 
     // Footer status
     out += `${ESC}[${rows - 1};4H${ESC}[2mEvent: ${this.lastEvent.slice(0, inner - 10)}${ESC}[0m`;
-    out += `${ESC}[${rows};1H${ESC}[38;2;94;162;255m╰${"─".repeat(inner)}╯${ESC}[0m`;
+    out += `${ESC}[${rows};1H${ESC}[38;2;250;204;21m╰${"─".repeat(inner)}╯${ESC}[0m`;
     out += `${ESC}[?2026l`;
     this.shell.emit(out);
   }
@@ -776,11 +778,11 @@ export class WasmVirtualShell {
     const initLabel = stats.initMs ? `${stats.initMs.toFixed(0)} ms` : "ready";
     let out = `${ESC}[2J${ESC}[H${ESC}]2;Helge Terminal (Wasm Shell)${ESC}\\`;
     out += `${ESC}]7;file://wasm.local/Users/demo/wasm-terminal${ESC}\\`;
-    out += `${ESC}[1;38;2;94;162;255m╭────────────────────────────────────────────────────────────────────╮${ESC}[0m\r\n`;
-    out += `${ESC}[1;38;2;94;162;255m│${ESC}[0m  ${ESC}[1;38;2;248;250;252mHelge Terminal — Swift TerminalEngine in WebAssembly${ESC}[0m              ${ESC}[1;38;2;94;162;255m│${ESC}[0m\r\n`;
-    out += `${ESC}[1;38;2;94;162;255m│${ESC}[0m  ${ESC}[2mTarget: wasm32-unknown-wasip1 · Binary: ${sizeLabel} · Init: ${initLabel}${ESC}[0m${ESC}[70G${ESC}[1;38;2;94;162;255m│${ESC}[0m\r\n`;
-    out += `${ESC}[1;38;2;94;162;255m╰────────────────────────────────────────────────────────────────────╯${ESC}[0m\r\n\r\n`;
-    out += `  Type ${ESC}[1;36mhelp${ESC}[0m, ${ESC}[1;36mneofetch${ESC}[0m, ${ESC}[1;36mgraphics${ESC}[0m, ${ESC}[1;36mtui${ESC}[0m, ${ESC}[1;36msnake${ESC}[0m, ${ESC}[1;36mbench${ESC}[0m — or click any scenario pill above.\r\n\r\n`;
+    out += `${ESC}[1;38;2;250;204;21m╭────────────────────────────────────────────────────────────────────╮${ESC}[0m\r\n`;
+    out += `${ESC}[1;38;2;250;204;21m│${ESC}[0m  ${ESC}[1;38;2;250;204;21m>_${ESC}[0m  ${ESC}[1;38;2;230;230;230mHelge Terminal — Swift TerminalEngine in WebAssembly${ESC}[0m          ${ESC}[1;38;2;250;204;21m│${ESC}[0m\r\n`;
+    out += `${ESC}[1;38;2;250;204;21m│${ESC}[0m      ${ESC}[2mObel Mono · wasm32-unknown-wasip1 · ${sizeLabel} · Init: ${initLabel}${ESC}[0m${ESC}[70G${ESC}[1;38;2;250;204;21m│${ESC}[0m\r\n`;
+    out += `${ESC}[1;38;2;250;204;21m╰────────────────────────────────────────────────────────────────────╯${ESC}[0m\r\n\r\n`;
+    out += `  Type ${ESC}[1;38;2;250;204;21mhelp${ESC}[0m, ${ESC}[1;38;2;250;204;21mneofetch${ESC}[0m, ${ESC}[1;38;2;250;204;21mgraphics${ESC}[0m, ${ESC}[1;38;2;250;204;21mtui${ESC}[0m, ${ESC}[1;38;2;250;204;21msnake${ESC}[0m, ${ESC}[1;38;2;250;204;21mbench${ESC}[0m — or click a scenario above.\r\n\r\n`;
     this.emit(out);
     this.prompt();
   }
@@ -789,7 +791,7 @@ export class WasmVirtualShell {
     let seq = "";
     if (exitCode !== null) seq += `${ESC}]133;D;${exitCode}${ESC}\\`;
     seq += `${ESC}]133;A${ESC}\\`;
-    seq += `${ESC}[1;38;2;74;222;128mhelge@wasm${ESC}[0m:${ESC}[1;38;2;96;165;250m${this.cwd}${ESC}[0m$ `;
+    seq += `${ESC}[1;38;2;250;204;21mhelge@wasm${ESC}[0m ${ESC}[38;2;142;143;150m\uf07b${ESC}[0m ${ESC}[38;2;96;165;250m${this.cwd}${ESC}[0m ${ESC}[1;38;2;250;204;21m❯${ESC}[0m `;
     seq += `${ESC}]133;B${ESC}\\`;
     this.line = "";
     this.cursor = 0;
@@ -798,13 +800,10 @@ export class WasmVirtualShell {
   }
 
   _redrawLine() {
-    // Clear from prompt start? Use CR + redraw prompt + line + reposition cursor
-    const promptPlain = `helge@wasm:${this.cwd}$ `;
-    let out = `\r${ESC}[K${ESC}[1;38;2;74;222;128mhelge@wasm${ESC}[0m:${ESC}[1;38;2;96;165;250m${this.cwd}${ESC}[0m$ ${this.line}`;
+    let out = `\r${ESC}[K${ESC}[1;38;2;250;204;21mhelge@wasm${ESC}[0m ${ESC}[38;2;142;143;150m\uf07b${ESC}[0m ${ESC}[38;2;96;165;250m${this.cwd}${ESC}[0m ${ESC}[1;38;2;250;204;21m❯${ESC}[0m ${this.line}`;
     const back = this.line.length - this.cursor;
     if (back > 0) out += `${ESC}[${back}D`;
     this.emit(out);
-    void promptPlain;
   }
 
   onInputBytes(bytes) {
@@ -965,12 +964,12 @@ export class WasmVirtualShell {
         const badge = await encodePNG(128, 96, makeBadgeRGBA(128, 96));
         let out = "\r\n  " + kittyChunks("a=T,f=100,c=16,r=6,q=2", toBase64(badge));
         const info = [
-          `${ESC}[1;38;2;94;162;255mhelge${ESC}[0m@${ESC}[1;38;2;167;139;250mterminal-wasm${ESC}[0m`,
+          `${ESC}[1;38;2;250;204;21mhelge${ESC}[0m@${ESC}[1;38;2;230;230;230mterminal-wasm${ESC}[0m`,
           `─────────────────────────────`,
-          `${ESC}[1;36mEngine:${ESC}[0m   Swift 6.4.4 TerminalEngine`,
-          `${ESC}[1;36mTarget:${ESC}[0m   wasm32-unknown-wasip1`,
-          `${ESC}[1;36mRuntime:${ESC}[0m  ${stats.wasmMB || "?"} MB binary · ${stats.memMB || "?"} MB heap`,
-          `${ESC}[1;36mGrid:${ESC}[0m     ${this.cols}×${this.rows} · Unicode 18.0.0`,
+          `${ESC}[1;38;2;250;204;21mEngine:${ESC}[0m   Swift 6.4.4 TerminalEngine`,
+          `${ESC}[1;38;2;250;204;21mFont:${ESC}[0m     Obel Mono + Symbols Nerd Mono`,
+          `${ESC}[1;38;2;250;204;21mRuntime:${ESC}[0m  ${stats.wasmMB || "?"} MB binary · ${stats.memMB || "?"} MB heap`,
+          `${ESC}[1;38;2;250;204;21mGrid:${ESC}[0m     ${this.cols}×${this.rows} · Unicode 18.0.0`,
         ];
         out += `${ESC}[5A`;
         info.forEach((line) => { out += `${ESC}[21G${line}\r\n`; });

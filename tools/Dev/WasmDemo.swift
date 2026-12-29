@@ -178,6 +178,22 @@ enum WasmDemo {
       resolvedPath = demoDir + "/index.html"
     } else if path == "/TerminalWasm.wasm" {
       resolvedPath = wasmPath
+    } else if path == "/AppIcon.png" {
+      resolvedPath = Repository.root + "/assets/AppIcon.png"
+    } else if path.hasPrefix("/fonts/") {
+      let fontName = String(path.dropFirst("/fonts/".count))
+      let fontMap: [String: String] = [
+        "ObelMono-Regular.ttf": "Sources/TerminalFonts/Resources/Fonts/obel-mono/ObelMono-Regular.ttf",
+        "ObelMono-Bold.ttf": "Sources/TerminalFonts/Resources/Fonts/obel-mono/ObelMono-Bold.ttf",
+        "ObelMono-Italic.ttf": "Sources/TerminalFonts/Resources/Fonts/obel-mono/ObelMono-Italic.ttf",
+        "ObelMono-BoldItalic.ttf": "Sources/TerminalFonts/Resources/Fonts/obel-mono/ObelMono-BoldItalic.ttf",
+        "SymbolsNerdFontMono-Regular.ttf": "Sources/TerminalFonts/Resources/Fonts/nerd-symbols/SymbolsNerdFontMono-Regular.ttf",
+      ]
+      guard let relative = fontMap[fontName] else {
+        sendHTTP(fd: fd, status: "404 Not Found", contentType: "text/plain", body: Data("Font not found: \(fontName)".utf8))
+        return
+      }
+      resolvedPath = Repository.root + "/" + relative
     } else {
       let clean = path.hasPrefix("/") ? String(path.dropFirst()) : path
       guard !clean.contains(".."), !clean.contains("\\"), !clean.contains("\0") else {
@@ -217,6 +233,8 @@ enum WasmDemo {
     if path.hasSuffix(".json") { return "application/json; charset=utf-8" }
     if path.hasSuffix(".svg") { return "image/svg+xml" }
     if path.hasSuffix(".png") { return "image/png" }
+    if path.hasSuffix(".ttf") { return "font/ttf" }
+    if path.hasSuffix(".woff2") { return "font/woff2" }
     return "application/octet-stream"
   }
 

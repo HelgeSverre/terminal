@@ -346,6 +346,11 @@ gallery-panes: build _dev
 @compare-unicode *args: build _dev
     target/native/dev compare-unicode dist/Terminal.app "${1:-reports/unicode-comparison}" "${2:-30}"
 
+# Benchmark TerminalWasm.wasm against ghostty-web, @wterm/ghostty, and @xterm/headless
+[group('bench')]
+@benchmark-wasm *args: _dev
+    target/native/dev compare-wasm "$@"
+
 [private]
 @benchmarks-page report: _dev
     target/native/dev benchmarks-page "$1"

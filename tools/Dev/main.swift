@@ -62,6 +62,7 @@ let commands = [
   EmbeddingCheck.command,
   CITiming.command,
   WasmDemo.command,
+  CompareWasm.command,
 ]
 
 func printUsage() {

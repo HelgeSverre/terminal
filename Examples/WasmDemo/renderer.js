@@ -1,6 +1,6 @@
 // HiDPI Canvas 2D renderer + keyboard/mouse/selection controller for WasmTerminal.
 
-const MONO_STACK = '"SF Mono", "JetBrains Mono", "Fira Code", ui-monospace, Menlo, Monaco, Consolas, monospace';
+const MONO_STACK = '"Obel Mono", "Symbols Nerd Font Mono", ui-monospace, "SF Mono", Menlo, monospace';
 
 const hexCache = new Map();
 function rgbHex(rgb) {
@@ -65,6 +65,7 @@ export class TerminalCanvasView {
     this.onHoverLink = onHoverLink;
 
     this.fontSize = 14;
+    this.selectionColor = "rgba(250, 204, 21, 0.28)";
     this.paddingX = 12;
     this.paddingY = 10;
     this.autoFit = true;
@@ -112,6 +113,23 @@ export class TerminalCanvasView {
     if (this.animTimer) clearTimeout(this.animTimer);
     if (this.blinkTimer) clearInterval(this.blinkTimer);
     this._resizeObserver.disconnect();
+  }
+
+  setSelectionColor(hex) {
+    this.selectionColor = hex;
+    this.requestRender();
+  }
+
+  remeasureFont() {
+    this._measureFont();
+    if (this.autoFit) {
+      this.fitToContainer();
+    } else {
+      this.terminal.resize(this.cols, this.rows, Math.round(this.cellW), Math.round(this.cellH));
+      this._syncCanvasSize();
+      this.onResize?.(this.cols, this.rows, Math.round(this.cellW), Math.round(this.cellH));
+    }
+    this.requestRender();
   }
 
   setFontSize(px) {
@@ -384,7 +402,7 @@ export class TerminalCanvasView {
     // 5. Selection highlights
     if (snap.selectionCount > 0) {
       const selOff = snap.selectionOffset;
-      ctx.fillStyle = "rgba(96, 165, 250, 0.34)";
+      ctx.fillStyle = this.selectionColor;
       for (let i = 0; i < snap.selectionCount; i++) {
         const base = selOff + i * 12;
         const row = dv.getInt32(base, true);
