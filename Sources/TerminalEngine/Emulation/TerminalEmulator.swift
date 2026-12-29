@@ -50,32 +50,32 @@ package final class TerminalEmulator {
   private enum DisplayClearAction: UInt32 {
     case ignoredAlternate = 0, cleared = 1, redrawPrompt = 2
   }
-  @exclusivity(unchecked) private(set) var columns: Int
-  @exclusivity(unchecked) private(set) var rowCount: Int
+  @exclusivity(unchecked) var columns: Int
+  @exclusivity(unchecked) var rowCount: Int
   @exclusivity(unchecked) var document: TerminalDocument
   let selection = TerminalSelection()
   @exclusivity(unchecked) var selectionDocumentGeneration = UUID()
   @exclusivity(unchecked) var selectionSnapshotID: UInt64 = 0
-  @exclusivity(unchecked) private var pendingSelectionRevision: UInt64?
-  private struct PendingPresentedContent {
+  @exclusivity(unchecked) var pendingSelectionRevision: UInt64?
+  struct PendingPresentedContent {
     var revision: UInt64
     let historyEpoch: UInt64
     let validator: TerminalPresentedContentValidator
   }
-  @exclusivity(unchecked) private var pendingPresentedContent: PendingPresentedContent?
-  private struct PendingResize {
+  @exclusivity(unchecked) var pendingPresentedContent: PendingPresentedContent?
+  struct PendingResize {
     let geometry: TerminalResizeGeometry
     var revision: UInt64
     var transaction: DocumentReflowTransaction
     var relievingPressure = false
   }
-  @exclusivity(unchecked) private var pendingResize: PendingResize?
+  @exclusivity(unchecked) var pendingResize: PendingResize?
   var primary: TerminalScreen { get { document.primary } set { document.primary = newValue } }
   var alternate: TerminalScreen { get { document.alternate } set { document.alternate = newValue } }
   @exclusivity(unchecked) var usingAlternate = false
   var history: TerminalHistory { document.history }
   @exclusivity(unchecked) var historyLimit = 50_000
-  @exclusivity(unchecked) private var historyByteLimit = 64 * 1024 * 1024
+  @exclusivity(unchecked) var historyByteLimit = 64 * 1024 * 1024
   @exclusivity(unchecked) var viewOffset = 0
   // Nil means follow-tail. A retained row identity keeps a viewport stable as
   // output appends history and is remapped during document reflow.
@@ -1208,175 +1208,6 @@ package final class TerminalEmulator {
   }
   var colorSchemeReply: String { "\u{1b}[?997;\(palette.schemeIsDark ? 1 : 2)n" }
   package func setIdentity(_ value: TerminalIdentity) { identity = value }
-  var selectionScreen: TerminalSelectionScreen { usingAlternate ? .alternate : .primary }
-  func validatedSelection() {
-    if selection.hasPendingWork {
-      if pendingSelectionRevision != revision { selection.cancel(in: &document, preservePrevious: false); pendingSelectionRevision = nil }
-      else { return }
-    }
-    if selection.hasSelection { selection.validate(in: document, lookup: TerminalSelectionLookup(document)) }
-  }
-  private func selectionFailure(_ reason: TerminalSelectionFailure) -> TerminalSelectionProgress {
-    selection.report(reason); selectionViewChanged()
-    return .rejected(reason)
-  }
-  private func selectionViewChanged() {
-    let previous = revision
-    revision &+= 1
-    if pendingResize?.revision == previous { pendingResize?.revision = revision }
-    if pendingSelectionRevision == previous { pendingSelectionRevision = revision }
-  }
-  package var hasActiveSelection: Bool { selection.hasSelection(selectionScreen) }
-  package func beginSelection(_ action: TerminalSelectionAction) -> TerminalSelectionProgress {
-    guard pendingPresentedContent == nil else { return .rejected(.busy) }
-    guard pendingResize == nil else { return selectionFailure(.busy) }
-    if let error = selection.begin(action, in: &document, screen: selectionScreen,
-      documentGeneration: selectionDocumentGeneration, geometryEpoch: geometryEpoch, snapshotID: selectionSnapshotID) {
-      return selectionFailure(error)
-    }
-    if selection.hasPendingWork { pendingSelectionRevision = revision; return .pending }
-    selectionViewChanged()
-    return .completed(copiedText: nil)
-  }
-  package func advanceSelection() -> TerminalSelectionProgress {
-    guard let expected = pendingSelectionRevision else { return selectionFailure(.noSelection) }
-    guard expected == revision else { selection.cancel(in: &document, preservePrevious: false); pendingSelectionRevision = nil; return selectionFailure(.staleTarget) }
-    guard let result = selection.advance(in: &document) else { return .pending }
-    pendingSelectionRevision = nil
-    switch result {
-    case .failure(let error): return selectionFailure(error)
-    case .success(let text): selectionViewChanged(); return .completed(copiedText: text)
-    }
-  }
-  package func cancelSelection() { selection.cancel(in: &document, preservePrevious: pendingSelectionRevision == revision); pendingSelectionRevision = nil }
-  package func beginPresentedContent(_ content: TerminalPresentedContent) -> TerminalPresentedContentProgress {
-    guard pendingPresentedContent == nil, pendingResize == nil, !selection.hasPendingWork else { return .rejected(.busy) }
-    let context = TerminalPresentationContext(documentGeneration: selectionDocumentGeneration,
-      screen: selectionScreen, geometryEpoch: geometryEpoch, snapshotID: selectionSnapshotID, columns: columns)
-    switch TerminalPresentedContentValidator.begin(content, context: context) {
-    case .failure(let error): return .rejected(error)
-    case .success(let validator):
-      pendingPresentedContent = PendingPresentedContent(revision: revision, historyEpoch: historyEpoch, validator: validator)
-      return .pending
-    }
-  }
-  package func advancePresentedContent() -> TerminalPresentedContentProgress {
-    guard let pending = pendingPresentedContent else { return .rejected(.cancelled) }
-    guard pending.revision == revision, pending.historyEpoch == historyEpoch else {
-      pendingPresentedContent = nil; return .rejected(.staleTarget)
-    }
-    let result = pending.validator.advance(in: document)
-    if case .pending = result {} else { pendingPresentedContent = nil }
-    return result
-  }
-  package func cancelPresentedContent() { pendingPresentedContent = nil }
-  private var resizeGeometry: TerminalResizeGeometry {
-    TerminalResizeGeometry(columns: columns, rows: rowCount, cellWidth: cellPixelWidth, cellHeight: cellPixelHeight)
-  }
-  package func beginResize(_ geometry: TerminalResizeGeometry) -> TerminalResizeProgress {
-    guard geometry.isValid else { return .rejected(.invalidGeometry, retained: resizeGeometry) }
-    guard pendingResize == nil, !selection.hasPendingWork, pendingPresentedContent == nil else { return .rejected(.resizeInProgress, retained: resizeGeometry) }
-    if geometry.columns == columns && geometry.rows == rowCount {
-      let changed = geometry.cellWidth != cellPixelWidth || geometry.cellHeight != cellPixelHeight
-      cellPixelWidth = geometry.cellWidth; cellPixelHeight = geometry.cellHeight
-      if changed { reportSizeInBand() }
-      return .committed(resizeGeometry)
-    }
-    pendingResize = PendingResize(geometry: geometry, revision: revision,
-      transaction: makeResizeTransaction(geometry))
-    return .pending
-  }
-  private func makeResizeTransaction(_ geometry: TerminalResizeGeometry) -> DocumentReflowTransaction {
-    validatedSelection()
-    let promptStyle = !usingAlternate && geometry.columns != columns && primary.atPrompt && primary.promptRedraw
-      ? eraseStyle() : nil
-    return DocumentReflowTransaction(source: document, geometry: geometry,
-      anchor: viewAnchor, promptEraseStyle: promptStyle, historyRows: historyLimit, historyBytes: historyByteLimit,
-      primarySelection: selection.reflowInput(.primary), alternateSelection: selection.reflowInput(.alternate),
-      graphicsAnchors: graphics.reflowAnchors, trackedRows: commandHistory.rowIDs)
-  }
-  package func advanceResize() -> TerminalResizeProgress {
-    guard var pending = pendingResize else { return .rejected(.noOperation, retained: resizeGeometry) }
-    guard pending.revision == revision else {
-      pending.transaction.retire()
-      pendingResize = nil
-      return .rejected(.staleInput, retained: resizeGeometry)
-    }
-    if pending.relievingPressure {
-      switch pending.transaction.relieveHistoryPressure(in: &document) {
-      case .pending: return .pending
-      case .rejected(let reason):
-        pendingResize = nil
-        return .rejected(reason, retained: resizeGeometry)
-      case .evicted:
-        didEvictHistory()
-        changed(history: true, screen: false)
-        pending.revision = revision
-      case .ready:
-        pending.transaction = makeResizeTransaction(pending.geometry)
-        pending.relievingPressure = false
-      }
-      pendingResize = pending
-      return .pending
-    }
-    let replacement: DocumentReflowTransaction.Replacement
-    switch pending.transaction.advance() {
-    case .pending: return .pending
-    case .pressure:
-      pending.relievingPressure = true
-      pendingResize = pending
-      return .pending
-    case .rejected(let reason):
-      pending.transaction.retire()
-      pendingResize = nil
-      return .rejected(reason, retained: resizeGeometry)
-    case .ready(let value): replacement = value
-    }
-    let oldColumns = columns
-    let geometry = pending.geometry
-    document = replacement.document
-    resetClusterBoundary()
-    syncDeadline = nil
-    columns = geometry.columns; rowCount = geometry.rows
-    cellPixelWidth = geometry.cellWidth; cellPixelHeight = geometry.cellHeight
-    if columns != oldColumns {
-      graphics.applyReflow(replacement.mapping.graphics)
-      commandHistory.remap(replacement.mapping.rows)
-      tabs = Array(tabs.prefix(columns))
-      if columns > oldColumns {
-        tabs.append(contentsOf: (oldColumns..<columns).map { !tabsCleared && $0 > 0 && $0.isMultiple(of: 8) })
-      }
-    }
-    if replacement.evictedHistory { didEvictHistory() }
-    viewAnchor = replacement.mapping.anchor ?? viewAnchor
-    resolveViewportAnchor(clamp: true)
-    graphics.pruneAnchors(retaining: replacement.retainedRowIDs)
-    changed(geometry: true)
-    selection.applyReflow(replacement.selection, document: document,
-      documentGeneration: selectionDocumentGeneration, geometryEpoch: geometryEpoch, snapshotID: selectionSnapshotID)
-    pending.transaction.retire()
-    pendingResize = nil
-    reportSizeInBand()
-    return .committed(resizeGeometry)
-  }
-  /// The in-band resize report of mode 2048, `CSI 48 ; rows ; columns ;
-  /// height ; width t`, with the text area in pixels as XTWINOPS 14 gives it.
-  func reportSizeInBand() {
-    guard inBandResize else { return }
-    replies.append(contentsOf:
-      "\u{1b}[48;\(rowCount);\(columns);\(rowCount * cellPixelHeight);\(columns * cellPixelWidth)t".utf8)
-  }
-  package func cancelResize() { pendingResize?.transaction.retire(); pendingResize = nil }
-  package func resize(columns nextColumns: Int, rows nextRows: Int) -> Bool {
-    resize(columns: nextColumns, rows: nextRows, cellWidth: cellPixelWidth, cellHeight: cellPixelHeight)
-  }
-  package func resize(columns nextColumns: Int, rows nextRows: Int, cellWidth: Int, cellHeight: Int) -> Bool {
-    var progress = beginResize(TerminalResizeGeometry(columns: nextColumns, rows: nextRows,
-      cellWidth: cellWidth, cellHeight: cellHeight))
-    while case .pending = progress { progress = advanceResize() }
-    if case .committed = progress { return true }
-    return false
-  }
   package func scroll(_ amount: Int) {
     guard !usingAlternate, amount != 0 else { return }
     let current = resolveViewportAnchor(clamp: true)
@@ -1427,7 +1258,7 @@ package final class TerminalEmulator {
   func enforceHistoryLimits() {
     if document.trimHistory(rowLimit: historyLimit, byteLimit: historyByteLimit) > 0 { didEvictHistory() }
   }
-  private func didEvictHistory() {
+  func didEvictHistory() {
     if let retainedAnchor = viewAnchor,
        history.index(ofRowID: retainedAnchor) == nil,
        !primary.rows.contains(where: { $0.id == retainedAnchor }) {
@@ -1531,42 +1362,6 @@ package final class TerminalEmulator {
     syncDeadline = nil
     changed(history: true, document: false)
     return action.rawValue
-  }
-  package func input(_ text: String, key: UInt32, modifiers: UInt32, event: UInt32,
-             metadata: TerminalInputEncoder.KeyMetadata? = nil) -> Data? {
-    let modes = TerminalInputEncoder.Modes(
-      applicationCursor: applicationCursor, applicationKeypad: applicationKeypad, newline: newlineMode,
-      bracketedPaste: bracketedPaste, focusReporting: focusReporting, kittyFlags: screen.keyboardFlags,
-      modifyOtherKeys: modifyOtherKeys)
-    // The C ABI's key=0 path represents committed text, not a physical key.
-    // It must retain every scalar (automation, IME commits, and multi-scalar
-    // insertText: calls), so it is passed through as its UTF-8 bytes.
-    if key == 0 { return Data(text.utf8) }
-    if key == 1 { return TerminalInputEncoder.paste(text, modes: modes) }
-    if key == 2 { return TerminalInputEncoder.focus(event == 1, modes: modes) }
-    let modifier = TerminalInputEncoder.Modifiers(
-      shift: modifiers & 1 != 0, option: modifiers & 2 != 0,
-      control: modifiers & 4 != 0, command: modifiers & 8 != 0,
-      capsLock: modifiers & 64 != 0, numLock: modifiers & 128 != 0)
-    let phase: TerminalInputEncoder.Event = event == 1 ? .repeatKey : event == 2 ? .release : .press
-    guard let semantic = inputKey(key, text: text) else { return Data() }
-    return TerminalInputEncoder.key(semantic, modifiers: modifier, event: phase, modes: modes, metadata: metadata)
-  }
-  private func inputKey(_ code: UInt32, text: String) -> TerminalInputEncoder.Key? {
-    let navigation: [UInt32: TerminalInputEncoder.Key] = [
-      10: .up, 11: .down, 12: .right, 13: .left, 14: .home, 15: .end,
-      16: .pageUp, 17: .pageDown, 18: .insert, 19: .delete, 20: .backspace,
-      21: .tab, 22: .enter, 23: .escape]
-    if let value = navigation[code] { return value }
-    if (100...111).contains(code) { return .function(Int(code - 99)) }
-    if (300...317).contains(code), let keypad = TerminalInputEncoder.KeypadKey(rawValue: Int(code - 300)) {
-      return .keypad(keypad, nativeText: text.unicodeScalars.first.map(Character.init))
-    }
-    if (400...411).contains(code) { return .modifier(57441 + code - 400) }
-    if code == 412 { return .modifier(57358) }
-    if code >= 50_000 { return .modifier(code) }
-    if code == 0 || code == 200 { return text.unicodeScalars.first.map { .character(Character($0)) } }
-    return nil
   }
   /// When the next animation frame on screen is due, in the emulator's
   /// milliseconds, or nil when nothing on screen is animating.
