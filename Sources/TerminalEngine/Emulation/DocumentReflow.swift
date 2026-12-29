@@ -587,7 +587,7 @@ final class DocumentReflowTransaction {
           let sized = !scaledRows.isEmpty && scaledRows.contains(index)
           let role = sized ? tallRow(index) : nil
           if role == .later { work += 1; index += 1; return nil }
-          if !sized && index != cursorSource && index != savedSource
+          if !sized && plannedBand == 0 && index != cursorSource && index != savedSource
             && primarySelection == nil && source.primary.promptAnchor?.row != item.id {
             var col = plannedColumn
             var bytes = plannedPayloadBytes
