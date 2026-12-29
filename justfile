@@ -130,6 +130,11 @@ fmt: _dev
 @wasm-check *args: _dev
     target/native/dev wasm-demo --check "$@"
 
+# Assemble and verify the @helgesverre/terminal-wasm npm package and release archive
+[group('release')]
+@wasm-package *args: _dev
+    target/native/dev wasm-package "$@"
+
 # Verify bundle plist, terminfo, and signature
 [group('check')]
 verify: build _verify-bundle

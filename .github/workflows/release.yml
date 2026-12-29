@@ -185,3 +185,117 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: target/native/dev release-publisher publish --metadata dist/release/release-metadata.json
+
+  build-wasm:
+    name: Build & package WebAssembly
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    container:
+      image: swift:6.4.4-noble
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - uses: ./.github/actions/wasm-toolchain
+      - name: Build, optimize, verify, and package @helgesverre/terminal-wasm
+        env:
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          map_path="$PWD/target/swiftpm/wasm/release/TerminalWasm.map"
+          raw_path="$PWD/target/swiftpm/wasm/release/TerminalWasm.wasm"
+          out_dir="$PWD/dist/wasm-package"
+          pkg_dir="$out_dir/package"
+
+          swift build -c release \
+            --swift-sdk swift-6.4.4-RELEASE_wasm \
+            --target TerminalWasm \
+            --scratch-path target/swiftpm/wasm \
+            --jobs 3 \
+            -Xswiftc -Xfrontend -Xswiftc -disable-reflection-metadata \
+            -Xswiftc -Xfrontend -Xswiftc -disable-implicit-string-processing-module-import \
+            -Xlinker --strip-all \
+            -Xlinker --gc-sections \
+            -Xlinker "--Map=$map_path"
+
+          for lib in libFoundationEssentials.a lib_FoundationCollections.a libswift_RegexParser.a libswift_StringProcessing.a libswift_Concurrency.a libswiftObservation.a; do
+            if grep -qF "$lib" "$map_path"; then
+              echo "::error::TerminalWasm.wasm linked forbidden static library $lib"
+              exit 1
+            fi
+          done
+
+          mkdir -p "$pkg_dir/dist"
+          wasm-opt -O3 \
+            --enable-bulk-memory \
+            --enable-sign-ext \
+            --enable-mutable-globals \
+            --enable-nontrapping-float-to-int \
+            --enable-simd \
+            --strip-debug \
+            --strip-producers \
+            "$raw_path" -o "$pkg_dir/dist/TerminalWasm.wasm"
+
+          cp Packages/terminal-wasm/README.md LICENSE "$pkg_dir/"
+          cp Packages/terminal-wasm/src/index.js Packages/terminal-wasm/src/index.d.ts \
+             Packages/terminal-wasm/src/canvas.js Packages/terminal-wasm/src/canvas.d.ts \
+             "$pkg_dir/dist/"
+
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("Packages/terminal-wasm/package.json", "utf8"));
+            pkg.version = process.env.RELEASE_VERSION;
+            fs.writeFileSync(process.argv[1], JSON.stringify(pkg, null, 2) + "\n");
+          ' "$pkg_dir/package.json"
+
+          node Packages/terminal-wasm/test/smoke.mjs "$pkg_dir"
+
+          archive="HelgeTerminal-Wasm-$RELEASE_VERSION.tar.gz"
+          tar -czf "$out_dir/$archive" -C "$pkg_dir" dist README.md LICENSE package.json
+          (cd "$pkg_dir" && npm pack --pack-destination "$out_dir")
+          (cd "$out_dir" && sha256sum "$archive" *.tgz > wasm-SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wasm-release
+          if-no-files-found: error
+          retention-days: 14
+          path: dist/wasm-package
+
+  publish-wasm:
+    name: Publish Wasm release & npm package
+    needs: [build, publish, build-wasm]
+    if: github.event_name == 'push' && needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: wasm-release
+          path: dist/wasm-package
+      - name: Attach Wasm release archive to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release upload "v$RELEASE_VERSION" \
+            "dist/wasm-package/HelgeTerminal-Wasm-$RELEASE_VERSION.tar.gz" \
+            "dist/wasm-package/wasm-SHA256SUMS" \
+            --clobber
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: vars.ENABLE_NPM_PUBLISH == 'true'
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+      - name: Publish @helgesverre/terminal-wasm to npm (OIDC Trusted Publishing -> jsDelivr / esm.sh)
+        if: vars.ENABLE_NPM_PUBLISH == 'true'
+        working-directory: dist/wasm-package/package
+        run: npm publish --provenance --access public

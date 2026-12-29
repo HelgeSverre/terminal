@@ -157,11 +157,82 @@ jobs:
             reports/esctest.log
             reports/esctest-ci.txt
 
+  # WebAssembly engine build, bloat guard, size budget, and Node export verification.
+  # Runs on Linux using the official Swift 6.4.4 container to avoid extra macOS runner minutes.
+  wasm:
+    name: WebAssembly · Build & check
+    if: ${{ !github.event.inputs.test_target || github.event.inputs.test_target == 'test' }}
+    runs-on: ubuntu-latest
+    container:
+      image: swift:6.4.4-noble
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.swiftpm/swift-sdks
+            target/swiftpm/wasm
+          key: wasm-v1-swift6.4.4-${{ hashFiles('Sources/TerminalEngine/**', 'Sources/TerminalInterop/**', 'Sources/TerminalWasm/**', 'Package.swift', 'Package.resolved') }}
+          restore-keys: |
+            wasm-v1-swift6.4.4-
+      - uses: ./.github/actions/wasm-toolchain
+      - name: Build, guard, optimize, and verify TerminalWasm.wasm
+        run: |
+          set -euo pipefail
+          map_path="$PWD/target/swiftpm/wasm/release/TerminalWasm.map"
+          raw_path="$PWD/target/swiftpm/wasm/release/TerminalWasm.wasm"
+          out_path="$PWD/dist/wasm/TerminalWasm.wasm"
+
+          swift build -c release \
+            --swift-sdk swift-6.4.4-RELEASE_wasm \
+            --target TerminalWasm \
+            --scratch-path target/swiftpm/wasm \
+            --jobs 3 \
+            -Xswiftc -Xfrontend -Xswiftc -disable-reflection-metadata \
+            -Xswiftc -Xfrontend -Xswiftc -disable-implicit-string-processing-module-import \
+            -Xlinker --strip-all \
+            -Xlinker --gc-sections \
+            -Xlinker "--Map=$map_path"
+
+          for lib in libFoundationEssentials.a lib_FoundationCollections.a libswift_RegexParser.a libswift_StringProcessing.a libswift_Concurrency.a libswiftObservation.a; do
+            if grep -qF "$lib" "$map_path"; then
+              echo "::error::TerminalWasm.wasm linked forbidden static library $lib (see $map_path)"
+              exit 1
+            fi
+          done
+
+          mkdir -p dist/wasm
+          wasm-opt -O3 \
+            --enable-bulk-memory \
+            --enable-sign-ext \
+            --enable-mutable-globals \
+            --enable-nontrapping-float-to-int \
+            --enable-simd \
+            --strip-debug \
+            --strip-producers \
+            "$raw_path" -o "$out_path"
+
+          mkdir -p dist/wasm-ci-pkg/dist
+          cp Packages/terminal-wasm/src/index.js Packages/terminal-wasm/src/index.d.ts \
+             Packages/terminal-wasm/src/canvas.js Packages/terminal-wasm/src/canvas.d.ts \
+             dist/wasm-ci-pkg/dist/
+          cp "$out_path" dist/wasm-ci-pkg/dist/TerminalWasm.wasm
+          node Packages/terminal-wasm/test/smoke.mjs dist/wasm-ci-pkg
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wasm-build
+          retention-days: 7
+          path: dist/wasm/TerminalWasm.wasm
+
   # Preserve the existing required-check name: a passing headless job alone
-  # must not hide a failed conformance check.
+  # must not hide a failed conformance or Wasm check.
   macos:
     name: macOS · Swift native tests
-    needs: [headless, release, conformance]
+    needs: [headless, release, conformance, wasm]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -170,10 +241,12 @@ jobs:
           HEADLESS_RESULT: ${{ needs.headless.result }}
           RELEASE_RESULT: ${{ needs.release.result }}
           CONFORMANCE_RESULT: ${{ needs.conformance.result }}
+          WASM_RESULT: ${{ needs.wasm.result }}
           TEST_TARGET: ${{ github.event.inputs.test_target || 'test' }}
         run: |
           test "$HEADLESS_RESULT" = success
           if [ "$TEST_TARGET" = test ]; then
             test "$RELEASE_RESULT" = success
             test "$CONFORMANCE_RESULT" = success
+            test "$WASM_RESULT" = success
           fi

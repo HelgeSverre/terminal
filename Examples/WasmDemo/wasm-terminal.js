@@ -113,22 +113,42 @@ export class WasmTerminalModule {
     if (!response.ok) {
       throw new Error(`Failed to fetch ${url} (${response.status} ${response.statusText})`);
     }
-    const bytes = await response.arrayBuffer();
-    const tFetch = performance.now();
+    const lenHeader = Number(response.headers.get("content-length") || 0);
+    let byteLength = Number.isFinite(lenHeader) ? lenHeader : 0;
 
     let memoryRef = null;
     const wasi = createWasiImports(() => memoryRef);
-    const { instance } = await WebAssembly.instantiate(bytes, {
-      wasi_snapshot_preview1: wasi,
-    });
+    const imports = { wasi_snapshot_preview1: wasi };
+    let instance;
+    let tFetch;
+    const contentType = response.headers.get("content-type") || "";
+    if (typeof WebAssembly.instantiateStreaming === "function" && contentType.includes("application/wasm")) {
+      try {
+        const res = await WebAssembly.instantiateStreaming(response.clone(), imports);
+        instance = res.instance;
+        tFetch = performance.now();
+      } catch {
+        const bytes = await response.arrayBuffer();
+        byteLength = bytes.byteLength;
+        tFetch = performance.now();
+        instance = (await WebAssembly.instantiate(bytes, imports)).instance;
+      }
+    } else {
+      const bytes = await response.arrayBuffer();
+      byteLength = bytes.byteLength;
+      tFetch = performance.now();
+      instance = (await WebAssembly.instantiate(bytes, imports)).instance;
+    }
+
     memoryRef = instance.exports.memory;
+    const tInit0 = performance.now();
     instance.exports._initialize();
     const tReady = performance.now();
 
     return new WasmTerminalModule(instance, {
-      byteLength: bytes.byteLength,
+      byteLength,
       fetchMs: tFetch - t0,
-      initMs: tReady - tFetch,
+      initMs: tReady - tInit0,
       totalMs: tReady - t0,
     });
   }
