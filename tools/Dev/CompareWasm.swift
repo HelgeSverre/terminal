@@ -353,7 +353,7 @@ function makeHelgeEngine(wasmBytes) {
   let sharedInst = null;
   return {
     name: "Helge Terminal (Wasm)",
-    version: "0.8.2-wasm",
+    version: "0.8.3-wasm",
     language: "Swift 6.4 -> WASI",
     size: measureSizes(wasmPath),
     async coldInit() {

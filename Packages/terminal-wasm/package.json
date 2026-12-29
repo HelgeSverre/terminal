@@ -1,6 +1,6 @@
 {
   "name": "@helgesverre/terminal-wasm",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "description": "Swift TerminalEngine compiled to WebAssembly (VT/CSI/OSC/DCS, Unicode 18, reflow, Kitty/Sixel/iTerm2 graphics, NFA search) with zero-dependency WASI host and optional Canvas 2D renderer.",
   "license": "MIT",
   "author": "Helge Sverre",

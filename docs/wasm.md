@@ -11,7 +11,7 @@ shells directly, so connecting to a real PTY requires a transport such as a
 WebSocket bridge (included in [`just wasm-demo`](#build-verify-and-package-from-source)
 for local development). Because the module ships the Swift 6.4.4 standard
 library and Unicode 18 tables, the optimized binary is larger than Zig or JS
-emulators (`4.47 MB` raw, `1.44 MB` Brotli Q6, `1.23 MB` Brotli Q11).
+emulators (`4.48 MB` raw, `1.44 MB` Brotli Q6, `1.23 MB` Brotli Q11).
 
 ## Quick start
 
@@ -67,8 +67,8 @@ first-party CDN.
 
 ```html
 <script type="module">
-  import { WasmTerminalModule } from "https://cdn.jsdelivr.net/npm/@helgesverre/terminal-wasm@0.8.2-beta.1/dist/index.js";
-  import { TerminalCanvasView } from "https://cdn.jsdelivr.net/npm/@helgesverre/terminal-wasm@0.8.2-beta.1/dist/canvas.js";
+  import { WasmTerminalModule } from "https://cdn.jsdelivr.net/npm/@helgesverre/terminal-wasm@0.8.3/dist/index.js";
+  import { TerminalCanvasView } from "https://cdn.jsdelivr.net/npm/@helgesverre/terminal-wasm@0.8.3/dist/canvas.js";
 
   const mod = await WasmTerminalModule.load();
   const term = mod.createTerminal(80, 24);
@@ -76,8 +76,7 @@ first-party CDN.
 </script>
 ```
 
-Pin an exact version in production URLs (substitute the latest release tag once
-published, e.g. `@0.8.3`).
+Pin an exact version in production URLs.
 
 ### Try the interactive browser demo locally
 
@@ -126,7 +125,7 @@ In browsers it uses `WebAssembly.instantiateStreaming` and falls back to
 | Foundation & Concurrency | Excluded | `#if os(WASI)` uses `WasmFoundationShim.swift` and `EnginePlatform.swift` to avoid linking Foundation or Concurrency |
 | PTY / child processes | Host-side | WebAssembly has no OS PTY; bridge stdin/stdout/resize over WebSocket or another transport |
 | GPU rendering & fonts | Host-side | `TerminalCanvasView` draws on Canvas 2D with whatever monospace web fonts the page loads; Metal stays native-only |
-| Download size | `4.47 MB` raw / `1.44 MB` br Q6 / `1.23 MB` br Q11 | Floor is dominated by the Swift 6.4.4 standard library and Unicode tables; Embedded Swift is not yet viable for `TerminalEngine` |
+| Download size | `4.48 MB` raw / `1.44 MB` br Q6 / `1.23 MB` br Q11 | Floor is dominated by the Swift 6.4.4 standard library and Unicode tables; Embedded Swift is not yet viable for `TerminalEngine` |
 
 ## Binary snapshot format (`TWB1` v2)
 
@@ -185,7 +184,7 @@ flags and regression checks automatically:
    `libswift_Concurrency.a`, or `libswiftObservation.a`.
 3. **Binaryen pass:** runs `wasm-opt -O3` with bulk-memory, sign-ext,
    mutable-globals, nontrapping-float-to-int, and SIMD enabled while stripping
-   debug and producer sections (`6.89 MB -> 4.47 MB`, `-35.1%`).
+   debug and producer sections (`6.89 MB -> 4.48 MB`, `-35.1%`).
 4. **Size budgets & smoke test:** `just wasm-check` fails if raw size exceeds
    `5.50 MB` or Brotli Q6 exceeds `1.80 MB`, then exercises the compiled reactor
    in Node.

@@ -18,7 +18,7 @@ private final class WasmTerminalInstance {
 
   init(columns: Int, rows: Int) {
     self.core = TerminalEmulator(columns: columns, rows: rows)
-    self.core.setIdentity(TerminalIdentity(name: "HelgeTerminal-Wasm", version: "0.8.2-wasm"))
+    self.core.setIdentity(TerminalIdentity(name: "HelgeTerminal-Wasm", version: "0.8.3-wasm"))
     self.core.notificationsAvailable = true
   }
 

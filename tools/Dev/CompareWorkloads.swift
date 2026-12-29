@@ -90,15 +90,23 @@ enum BenchTarget {
     ]
   }
 
+  /// Logical scrollback byte cap large enough that Helge Terminal retains all
+  /// `historyLines` rows at `columns` (accounting charge is 32 + 64 * columns
+  /// bytes/row plus styled text payloads) instead of evicting at the default 64 MiB.
+  static func sufficientHistoryBytes(columns: Int, historyLines: Int) -> Int {
+    max(64 * 1024 * 1024, historyLines * (32 + 64 * columns + 512))
+  }
+
   static func launchSpec(
     _ name: String, executable: String, configs: PreparedConfigs,
     columns: Int, rows: Int, historyLines: Int,
-    driver: [String], scratchDir: String, historyBytes: Int = 64 * 1024 * 1024
+    driver: [String], scratchDir: String, historyBytes: Int? = nil
   ) throws -> (command: [String], environment: [String: String?]) {
     switch name {
     case "terminal":
+      let bytes = historyBytes ?? sufficientHistoryBytes(columns: columns, historyLines: historyLines)
       return ([executable, "--columns", "\(columns)", "--rows", "\(rows)", "--font-size", "13",
-               "--history-limit", "\(historyLines)", "--history-byte-limit", "\(historyBytes)",
+               "--history-limit", "\(historyLines)", "--history-byte-limit", "\(bytes)",
                "--exit-after-command", "--execute"] + driver, [:])
     case "ghostty":
       return ([executable, "--config-default-files=false", "--config-file=\(configs.ghostty)", "-e"] + driver, [:])

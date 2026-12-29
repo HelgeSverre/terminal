@@ -300,8 +300,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: vars.ENABLE_NPM_PUBLISH == 'true'
         with:
-          node-version: "22"
-          registry-url: "https://registry.npmjs.org"
+          node-version: "24"
+      - name: Ensure npm >= 11.5.1 for OIDC Trusted Publishing
+        if: vars.ENABLE_NPM_PUBLISH == 'true'
+        run: |
+          npm install -g npm@latest
+          npm --version
       - name: Publish @helgesverre/terminal-wasm to npm (OIDC Trusted Publishing -> jsDelivr / esm.sh)
         if: vars.ENABLE_NPM_PUBLISH == 'true'
         working-directory: dist/wasm-package/package

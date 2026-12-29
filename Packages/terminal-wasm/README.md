@@ -33,8 +33,8 @@ Every published npm version is mirrored automatically by **jsDelivr** and **esm.
 
 ```html
 <script type="module">
-  import { WasmTerminalModule } from "https://cdn.jsdelivr.net/npm/@helgesverre/terminal-wasm@0.8.2/dist/index.js";
-  import { TerminalCanvasView } from "https://cdn.jsdelivr.net/npm/@helgesverre/terminal-wasm@0.8.2/dist/canvas.js";
+  import { WasmTerminalModule } from "https://cdn.jsdelivr.net/npm/@helgesverre/terminal-wasm@0.8.3/dist/index.js";
+  import { TerminalCanvasView } from "https://cdn.jsdelivr.net/npm/@helgesverre/terminal-wasm@0.8.3/dist/canvas.js";
 
   const mod = await WasmTerminalModule.load();
   const term = mod.createTerminal(80, 24);
@@ -46,4 +46,4 @@ You can also pass a custom URL, `Response`, `Uint8Array`, or pre-compiled `WebAs
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](https://github.com/HelgeSverre/terminal/blob/main/LICENSE).
