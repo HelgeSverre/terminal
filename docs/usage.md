@@ -133,10 +133,10 @@ the last window discard saved sessions.
 
 A recognised program has a `Resume` and `Dismiss` strip. `Shell > Resume All`
 accepts every current offer. Nothing runs until one of these actions is used.
-An offer without an exact session ID says `most recent in this directory`;
-two programs sharing a directory can select the same conversation with this
-fallback. A previous broad-permissions flag is labelled on the strip and is
-not copied into the resume command.
+Hovering the strip shows the exact command `Resume` will run. An offer without
+an exact session ID says `resumes latest session`; two programs sharing a
+directory can select the same conversation with this fallback. Original launch
+flags are not copied into the resume command.
 
 Installed copies under `/Applications` or `~/Applications` keep state in
 `~/Library/Application Support/no.helgesverre.terminal/Sessions`. Other copies

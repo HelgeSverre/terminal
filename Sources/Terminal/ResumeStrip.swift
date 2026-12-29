@@ -9,6 +9,8 @@ final class TerminalResumeStrip: NSView {
   private let dismiss = NSButton(title: "Dismiss", target: nil, action: nil)
   private var action: (() -> Bool)?
   var isOffered: Bool { action != nil && !isHidden }
+  var offeredText: String { label.stringValue }
+  var offeredToolTip: String? { label.toolTip }
   var onDismiss: (() -> Void)?
 
   override init(frame: NSRect) {
@@ -41,21 +43,40 @@ final class TerminalResumeStrip: NSView {
     setAccessibilityLabel("Recovered program")
   }
   required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
-  func offer(label name: String, exact: Bool, warned: Bool, action: @escaping () -> Bool) {
-    let guess = exact ? "" : " · most recent in this directory"
-    let warning = warned ? " · previously requested broad permissions" : ""
-    label.stringValue = "Was running: \(name)\(guess)\(warning)"
-    label.toolTip = label.stringValue
-    resume.setAccessibilityLabel(exact ? "Resume \(name)" : "Resume most recent \(name) in this directory")
+  func offer(label name: String, exact: Bool, command: String = "", action: @escaping () -> Bool) {
+    let guess = exact ? "" : " · resumes latest session"
+    label.stringValue = "Was running \(name)\(guess)"
+    let tip = Self.tooltipText(exact: exact, command: command) ?? label.stringValue
+    label.toolTip = tip
+    resume.toolTip = tip
+    toolTip = tip
+    resume.setAccessibilityLabel(exact ? "Resume \(name)" : "Resume latest \(name) session")
     self.action = action
     isHidden = false
+  }
+  private static func tooltipText(exact: Bool, command: String) -> String? {
+    var lines: [String] = []
+    if !command.isEmpty {
+      lines.append("Resume runs: \(command)")
+    }
+    if !exact {
+      lines.append("Exact session ID was not recorded, so Resume opens the most recent session.")
+    }
+    return lines.isEmpty ? nil : lines.joined(separator: "\n")
   }
   @discardableResult func resumeIfOffered() -> Bool {
     guard isOffered, let action, action() else { return false }
     clear()
     return true
   }
-  private func clear() { action = nil; isHidden = true; onDismiss?() }
+  private func clear() {
+    action = nil
+    label.toolTip = nil
+    resume.toolTip = nil
+    toolTip = nil
+    isHidden = true
+    onDismiss?()
+  }
   @objc private func resumeClicked(_ sender: Any?) { resumeIfOffered() }
   @objc private func dismissClicked(_ sender: Any?) { clear() }
 }

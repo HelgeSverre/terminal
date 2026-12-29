@@ -297,14 +297,23 @@ import Testing
   @Test func offeringNeverRunsAndResumeIsConsumedOnce() {
     let strip = TerminalResumeStrip(frame: CGRect(x: 0, y: 0, width: 800, height: 28))
     var executions = 0
-    strip.offer(label: "Fake Agent", exact: false, warned: true) { executions += 1; return true }
+    strip.offer(label: "Fake Agent", exact: false, command: "fake-agent resume --last") {
+      executions += 1; return true
+    }
     strip.layoutSubtreeIfNeeded()
     #expect(executions == 0)
     #expect(strip.isOffered)
+    #expect(strip.offeredText == "Was running Fake Agent · resumes latest session")
+    #expect(strip.offeredToolTip == "Resume runs: fake-agent resume --last\nExact session ID was not recorded, so Resume opens the most recent session.")
     #expect(strip.resumeIfOffered())
     #expect(executions == 1)
     #expect(!strip.resumeIfOffered())
     #expect(executions == 1)
+    #expect(strip.offeredToolTip == nil)
+
+    strip.offer(label: "Fake Agent", exact: true, command: "fake-agent resume abc-123") { true }
+    #expect(strip.offeredText == "Was running Fake Agent")
+    #expect(strip.offeredToolTip == "Resume runs: fake-agent resume abc-123")
   }
   @Test func foregroundCommandReadsCurrentProcessViaSysctlAndRejectsInvalidPIDs() throws {
     let command = try #require(ResumeSampler.foregroundCommand(getpid()))

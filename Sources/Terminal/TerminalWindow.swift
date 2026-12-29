@@ -240,7 +240,8 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
       paneTitles[ObjectIdentifier(pane)] = PaneTitle(reported: state.title)
       if let record = state.resume, let rule = delegate?.resumeRules.rule(record.rule),
         let arguments = rule.arguments(for: record) {
-        presentation.resumeStrip.offer(label: rule.label, exact: record.session != nil, warned: record.warned) { [weak pane] in
+        let command = arguments.joined(separator: " ")
+        presentation.resumeStrip.offer(label: rule.label, exact: record.session != nil, command: command) { [weak pane] in
           guard let pane else { return false }
           let accepted = pane.session.send(text: ResumeRules.shellCommand(arguments) + "\r")
           if accepted {
