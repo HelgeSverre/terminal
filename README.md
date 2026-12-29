@@ -92,10 +92,6 @@ just open
 Quit the installed app before replacing it. `just reinstall` builds and replaces
 it; `just uninstall` removes the app and preserves preferences.
 
-Terminal is under active development. [Protocol coverage](docs/protocol-coverage.md)
-and [qualification](docs/qualification.md) track supported protocols, known limits,
-and open validation gates.
-
 ## Everyday use
 
 New panes inherit the active shell's working directory. Settings covers the
@@ -246,7 +242,7 @@ The bundle identifier is `no.helgesverre.terminal`.
 | [Protocol coverage](docs/protocol-coverage.md) · [conformance](docs/conformance.md) | Image, input and query protocols, their tests and limits; esctest and fuzzing |
 | [Desktop controls](docs/desktop-controls.md) | Profiles, shortcuts, themes, cursor, Option keys and pane commands |
 | [Search](docs/search.md) | Find options, the bounded regex dialect and headless search |
-| [Session handoff](docs/session-handoff.md) | Experimental: relaunch or update the app while its programs keep running |
+| [Session handoff](docs/session-handoff.md) | Relaunch or update the app while its programs keep running |
 | [Qualification](docs/qualification.md) | CI, distribution, platform, and SSH validation boundaries |
 | [Input and accessibility validation](docs/native-input-accessibility-validation.md) | Manual checks for input methods and VoiceOver |
 | [Clipboard protocol](docs/osc52-clipboard.md) | OSC 52 behavior and policy |

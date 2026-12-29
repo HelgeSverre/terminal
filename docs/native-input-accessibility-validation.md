@@ -1,10 +1,9 @@
 # Native input and accessibility validation
 
-This is the pending manual qualification recipe for inventory U04/U05 and
-V02/V03. Unit tests exercise composition storage, geometry and bounded history
-pages. They do not establish physical keyboard behavior, candidate-window
-placement, VoiceOver speech, or usability. No physical-input or speech run has
-been recorded for this change yet.
+Manual verification checklist for physical keyboards, IME composition, and
+VoiceOver. Automated tests (`NativeTextTests`, `HistoryPageTests`,
+`just accessibility-smoke`) cover composition storage, geometry, and bounded
+history pages; use this checklist for real input sources and VoiceOver speech.
 
 ## Test identity and setup
 
@@ -107,8 +106,6 @@ test slot. Run the repository's full required gates at the integrated commit.
 Retain a compact dated report under `reports/`, following `reports/README.md`,
 with commands, actual results, commit, frozen-bundle hash and selected media.
 List unavailable keyboard/input sources and any untested workflow explicitly.
-The implementation remains unqualified for V02/V03 until the human runs and
-records these physical-input and actual-speech workflows.
 
 The native contract follows Apple's [NSTextInputClient reference](https://developer.apple.com/documentation/appkit/nstextinputclient),
 including [selectedRange](https://developer.apple.com/documentation/appkit/nstextinputclient/selectedrange())

@@ -9,8 +9,7 @@ existing sections.
 
 Keyboard has independent Left Option and Right Option choices. Each can follow
 the original Option setting, compose native characters, or send Escape. Option
-arrows continue moving by word. Physical keyboard/input-source qualification is
-separate from these saved policy choices.
+arrows continue moving by word.
 
 Appearance can follow the application's cursor requests, or choose a blinking
 or steady block, underline or bar. Applications still control cursor visibility.

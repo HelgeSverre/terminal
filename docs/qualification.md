@@ -1,9 +1,9 @@
 # Distribution, platforms and CI qualification
 
-These procedures cover inventory V07–V09. They define repeatable acceptance
-work; a procedure's existence does not certify a platform or artifact. Record
-the tested commit, exact commands, host/OS/architecture, results and skips in a
-compact dated summary following [reports/README.md](../reports/README.md).
+Procedures for measuring CI latency, verifying platform targets, and testing
+signed releases. Record the tested commit, exact commands, host/OS/architecture,
+results and skips in a compact dated summary following
+[reports/README.md](../reports/README.md).
 
 ## CI latency
 
@@ -123,7 +123,7 @@ claims; the following rows require evidence at the candidate commit.
 | Intel, macOS 14 | Run universal app's x86_64 slice on actual Intel hardware; PTY/input/resize and discrete/shared-heap Metal checks; cross-compilation alone is insufficient |
 | iOS 17 minimum and newest available simulator | Build/test the embedding example; transport/input/selection/find/accessibility; record simulator/runtime/toolchain |
 | Physical iOS device | Same interaction checks on the device; simulator results do not certify device GPU, input or accessibility |
-| Swift 6 embedding host | Both examples/consumer-package checks from [embedding](embedding.md); no accidental app/updater dependency |
+| Swift 6 embedding host | All three examples and consumer-package checks from [embedding](embedding.md); no accidental app/updater dependency |
 | SSH to macOS and a representative Linux host | Default TERM and terminfo lookup, tmux, shell editing, full-screen Neovim, colors, resize and reconnect |
 
 Use an isolated detached checkout and a copied/frozen bundle. On a free build

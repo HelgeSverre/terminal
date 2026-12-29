@@ -226,8 +226,7 @@ Three image protocols are shown, all within one 64 MiB budget and up to
   that pane; Dismiss refuses all of them.
 
 Support is bounded rather than complete. The [protocol coverage audit](protocol-coverage.md)
-records the tests and the limits: indexed animation edits, budgets and client
-combinations that are not yet qualified.
+lists each protocol's tests, memory budgets, and unsupported extensions.
 
 OSC 52 clipboard writes are allowed without asking and have payload limits;
 clipboard reads are denied. See the [clipboard policy](osc52-clipboard.md).

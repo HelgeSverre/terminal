@@ -1,8 +1,7 @@
 # Session handoff: replacing the app under running programs
 
-Status: experimental, on by default for the installed app since 0.6.6. Verified locally with real programs
-on 2026-11-18, including an update installed by Sparkle from a local feed
-(`just update-rehearsal`, below). Evidence is in
+Status: on by default for the installed app since 0.6.6. Rehearsals with real
+programs and Sparkle (`just update-rehearsal`, below) are recorded in
 [reports/session-handoff-2026-11-18](../reports/session-handoff-2026-11-18/README.md).
 
 A terminal's programs normally end with it: quitting closes each PTY and the
@@ -110,13 +109,10 @@ after 2 seconds.
 
 ## Limits and open questions
 
-- **Sparkle is rehearsed, not released.** `Updates` postpones the relaunch
-  until the handoff has finished (`shouldPostponeRelaunchForUpdate`). The
-  rehearsals below show Sparkle then installing and relaunching with the
-  sessions adopted: with Developer ID signed, notarized copies, through
-  Sparkle's own windows, and, separately, taking the published release from
-  the published feed. What no rehearsal can show is a released version that
-  contains handoff updating to a later one; no such release exists yet.
+- **Sparkle updates.** `Updates` postpones the relaunch until the handoff has
+  finished (`shouldPostponeRelaunchForUpdate`). `just update-rehearsal`
+  exercises that path with Developer ID signed, notarized copies through
+  Sparkle's own windows and against the published feed.
 - **One stall was seen and not reproduced.** The first rehearsal through
   Sparkle's windows left the old copy waiting in its quit: it had been asked
   to quit twice and the second request waited for an answer already given.

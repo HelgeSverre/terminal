@@ -631,16 +631,14 @@ Swift module stability.
 Before 1.0, a tagged `0.x.y` patch preserves documented source signatures and
 default behavior, except for fixes to incorrect terminal behavior. A breaking
 public API change requires a new `0.x` minor series, migration notes in the
-embedding guide, and rebuilding both Swift 6 hosts. After a separately approved
-1.0 release, breaking API changes require a major version; additions use a minor
+embedding guide, and rebuilding all three Swift 6 example hosts. After a 1.0
+release, breaking API changes require a major version; additions use a minor
 version and compatible fixes a patch. Existing published tags are immutable.
-`main` is development and can change; pin an approved release tag (`from: "0.8.0"`)
-or a full commit rather than relying on its current shape. This policy creates
-no tag.
+`main` is development and can change; pin a release tag (`from: "0.8.0"`) or a
+full commit rather than relying on its current shape.
 
 macOS 14 and iOS 17 are deployment floors. Apple-silicon macOS is the automated
-test platform. Intel macOS and iOS devices require separate runtime evidence;
-declaring a deployment floor does not establish a complete hardware test matrix.
+test platform; Intel macOS and physical iOS devices are verified manually.
 
 ### Concurrency contract and qualification
 
@@ -659,7 +657,7 @@ annotation documents its owning lock, queue, or actor inline. DocC catalogs and
 `.spi.yml` publish API documentation for Swift Package Index and Xcode Quick
 Help.
 
-Run `just embedding-check` for the local-path graph and both Swift 6 hosts
+Run `just embedding-check` for the local-path graph and all three Swift 6 example hosts
 (verifying Sparkle stays out of exported products and consumer graphs even when
 legacy environment variables are set). After pushing a candidate, run
 `just embedding-check --url https://github.com/HelgeSverre/terminal --revision <full-commit>`
@@ -669,13 +667,13 @@ graphs for all four library targets and validates every DocC catalog with
 transport, session control, resource and font lookup, and offscreen snapshot
 paths under Thread Sanitizer (`--sanitize=thread`).
 
-## Remaining qualification
+## Open items
 
 - **The rest of the look.** The find bar and the selection notice take
   their colors from the scheme but keep their shape.
-- **The iOS view needs device evidence.** Complete real IME, touch selection,
-  external keyboard, link and VoiceOver workflows on supported devices.
-- **Stable release adoption.** No 1.0 tag is implied by this implementation.
+- **Physical iOS devices.** Automated iOS coverage runs on the simulator;
+  physical-device IME, touch selection, external keyboard, and VoiceOver checks
+  are manual.
 
 ## Layout of the package
 

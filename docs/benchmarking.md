@@ -137,12 +137,13 @@ avoid declaring a winner from a single workload.
 
 ## Render stress test
 
-`just stress-render NEW_OUTPUT_DIRECTORY [text|scaled|images]` floods the app
+`just stress-render NEW_OUTPUT_DIRECTORY [text|scaled|partial|images]` floods the app
 with a seeded random stream and reports, per pane, frames displayed per second,
 time from render request to display, waits for a drawable, CPU and GPU time per
 frame, glyphs not loaded yet and images drawn. `text` mixes scripts, colors in
 every palette and all attributes; `scaled` adds OSC 66 blocks of every size,
-fraction and alignment; `images` adds Kitty, iTerm2 and Sixel pictures.
+fraction and alignment; `partial` exercises OSC 66 partial blocks (`x`, `y`,
+`c`, `r`); `images` adds Kitty, iTerm2 and Sixel pictures.
 
 By default three panes flood beside one that prints 20 lines a second;
 `--panes 1` floods a single pane. `--pace MS` pauses between lines, `--seed N`
@@ -209,12 +210,13 @@ and `reports/emulator-comparison-ef3b625-b5a9fea/`. Each has its own source,
 corpus and measurement contract; use its accompanying limitations when quoting
 numbers instead of combining separate runs into a single speedup claim.
 
-## Swift replacement target
+## Historical Swift cutover target
 
-Swift must reach at least **70% of Rust's median throughput on each** shared
-app workload: short ASCII, long ASCII, ANSI truecolor and Unicode. Do not
-average the workloads together to hide a failing case. Correctness, snapshot
-ownership and clean process shutdown must pass alongside performance.
+During the Rust-to-Swift cutover (completed in November 2026), Swift had to
+reach at least **70% of Rust's median throughput on each** shared app workload:
+short ASCII, long ASCII, ANSI truecolor and Unicode. Do not average the
+workloads together to hide a failing case. Correctness, snapshot ownership and
+clean process shutdown had to pass alongside performance.
 
 Helge lowered the performance threshold from 90% to 70% on 2026-11-08.
 80% per workload is a stretch target where practical, not an acceptance

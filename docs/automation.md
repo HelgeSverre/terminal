@@ -102,8 +102,8 @@ end tell
 as committed terminal text. Append `return` to submit a shell command. Acceptance
 means the input was queued, not that the shell command finished. It does not
 change focus; `focus pane`, splitting, and closing explicitly focus their target.
-Pane focus is separate from selecting terminal text: the dictionary has no text
-selection command.
+Pane focus is separate from selecting terminal text (use `select text` to set a
+selection).
 
 ## Create tabs and splits
 
@@ -218,7 +218,9 @@ Its bounded UTF-16 projection supplies text, character geometry, fonts, colors,
 underline, and strikethrough attributes. Visible links expose AX link elements
 with a URL, frame, and Press action. Press revalidates the displayed content
 before opening an HTTP, HTTPS, or mailto URL. Synthetic line separators carry no
-cell styling. Real VoiceOver behavior still needs validation.
+cell styling. See
+[input and accessibility validation](native-input-accessibility-validation.md)
+for manual VoiceOver checks.
 
 Run the separate-client accessibility check with:
 

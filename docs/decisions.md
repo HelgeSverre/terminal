@@ -1,9 +1,8 @@
 # Implementation decisions
 
-Current source decisions below were reconciled against integration commit
-`8f9f235` on 2026-11-17. Historical measurements retain their original revisions;
-see the [gap inventory](archive/gap-inventory.md) and [implementation plan](archive/gap-implementation-plan.md)
-for current acceptance work.
+Architectural tradeoffs behind the current Swift/Metal implementation. Historical
+measurements retain their original revisions; archived planning notes live in
+[docs/archive/](archive/README.md).
 
 ## macOS 14 minimum and Metal
 
@@ -12,9 +11,8 @@ runs macOS 15.6, Apple Silicon. During implementation Helge explicitly required
 that the app work on this Mac and authorized lowering requirements or using an
 alternative renderer. Metal replaced Vulkan; the package now declares macOS 14
 and iOS 17 minimums. The desktop app is AppKit/Metal; UIKit embedding uses a
-transport without local PTY processes. Declared minimums and universal release
-architectures still require the [platform qualification matrix](qualification.md).
-The original spec remains preserved in `spec.md` for reference.
+transport without local PTY processes. The original spec remains preserved in
+`spec.md` for reference.
 
 This removes the need to bundle Vulkan Loader/ICD libraries, query Vulkan WSI
 maintenance extensions, or maintain Vulkan presentation tickets. Metal owns
@@ -52,8 +50,7 @@ the smaller bound keeps overlap while limiting queued predecessor work. The
 throughput, latency, ordering, and descriptor-retirement evidence. Dispatch
 sources use native kernel readiness; no dedicated OS thread is created per pane.
 Each pane owns a Metal layer. A shared rendering service owns glyph residency,
-bounded raster work and the process-wide glyph budget; broader rendering and
-resource-recovery gates remain open.
+bounded raster work and the process-wide glyph budget.
 
 ## Unicode and resource identity
 
@@ -148,9 +145,7 @@ cancellation clears marked storage under a reentrancy guard before discarding
 the input context's composition; an external unmark callback still commits once.
 Viewport anchors and selection are owner-confined, with indexed identity
 lookups. AppKit fractional scrolling translates presentation and hit geometry
-together; it does not move document ownership into the view. Unseen-output
-counts and broader long-lived/multi-display interaction qualification remain
-separate work.
+together; it does not move document ownership into the view.
 
 ## Native screen clearing and shell integration
 
@@ -177,12 +172,13 @@ limits; it does not place an uninterruptible backtracking engine on the session
 owner. Public headless selection/copy/search uses the same proof validation and
 bounded work model. Syntax and limits are documented in [search](search.md).
 
-Recovery applies to unclean exits of ordinary installed-app launches, or an
-explicit isolated state directory. A locked running sentinel, validated layout
-generations and bounded literal scrollback checkpoints retain recoverable state;
-normal quit removes it. Restoring history feeds literal text rather than replaying
+Recovery applies to unclean exits, logouts, restarts, and shutdowns of ordinary
+installed-app launches, or an explicit isolated state directory. A locked
+running sentinel, validated layout generations and bounded literal scrollback
+checkpoints retain recoverable state; normal quit (⌘Q or closing the last
+window) removes it. Restoring history feeds literal text rather than replaying
 terminal escapes. Fresh shells replace dead processes. Bundled, validated agent
 resume rules may offer a command, but execution requires an explicit Resume or
 Resume All action. Saved state/hook files cannot supply executable templates.
-This is not process reattachment or normal-quit restore. Source and authored
-tests exist; crash/update/hardware qualification remains separately tracked.
+This is separate from [session handoff](session-handoff.md), which keeps
+processes alive across relaunches and updates.

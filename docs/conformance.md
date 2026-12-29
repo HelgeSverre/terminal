@@ -1,6 +1,7 @@
 # Conformance and fuzzing
 
-Two checks run in CI on every push to `main`, besides the test suite.
+On every push to `main`, CI runs `just esctest`, `just embedding-check`, and
+`just docc-check` alongside the headless test and release-build jobs.
 The [protocol coverage audit](protocol-coverage.md) maps image, input and related
 protocol features to implementation, regression tests and known limitations.
 
@@ -149,8 +150,7 @@ the emulator's invariants must hold and the step must make progress.
 | Where | What runs |
 | --- | --- |
 | The test suite | 150 fixed cases |
-| CI | Two minutes of random cases |
-| `just fuzz SECONDS` | Random cases for as long as asked |
+| `just fuzz SECONDS` | Local ASan fuzzing for as long as asked |
 
 `just fuzz` builds the emulator with Address Sanitizer and exclusivity
 checks. A failure prints its seed; `just fuzz-replay SEED` runs it again and

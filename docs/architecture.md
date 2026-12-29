@@ -1,6 +1,6 @@
 # Runtime architecture
 
-Each pane owns a `Session`, a `TerminalCanvasView`, and a `CAMetalLayer`.
+Each pane owns a `TerminalSession`, a `TerminalCanvasView`, and a `CAMetalLayer`.
 The application shares `TerminalRendering`, glyph residency, and its glyph
 memory budget across panes. The [README diagram](../README.md#architecture)
 shows the main input and display path.
@@ -100,25 +100,26 @@ led to these rules.
 | App lifecycle, recovery scheduling | [AppDelegate.swift](../Sources/Terminal/AppDelegate.swift) |
 | Menu bar and remappable actions | [MainMenu.swift](../Sources/Terminal/MainMenu.swift) |
 | Native input and accessibility | [Canvas.swift](../Sources/TerminalUI/Canvas.swift) |
-| PTY and terminal-state ordering | [Session.swift](../Sources/TerminalHost/TerminalSession.swift) |
+| PTY and terminal-state ordering | [TerminalSession.swift](../Sources/TerminalHost/TerminalSession.swift) |
 | Read admission, readiness, and descriptor lifetime | [IO](../Sources/TerminalHost/IO) |
 | Emulation and document storage | [Emulation](../Sources/TerminalEngine/Emulation) |
 | Unicode decoding and text tables | [Text](../Sources/TerminalEngine/Text) |
 | Rendering and glyph resources | [Renderer.swift](../Sources/TerminalUI/Renderer.swift) |
 | Process setup | [Spawn.c](../Sources/TerminalInterop/Spawn.c) · [Launcher.c](../Sources/TerminalLauncher/Launcher.c) |
 
-The sources are four Swift modules, each importing the ones before it:
+The sources are five Swift targets, each importing the ones before it:
 `Sources/TerminalEngine` (emulator and text), `Sources/TerminalHost` (PTY
-session), `Sources/TerminalUI` (AppKit view and Metal renderer) and
-`Sources/Terminal` (the application: windows, panes, settings, automation).
-`Sources/TerminalInterop` holds the C declarations and the spawn. Another app
-can use the first three; see [embedding](embedding.md).
+session and transports), `Sources/TerminalUI` (AppKit/UIKit/SwiftUI views and
+Metal renderer), `Sources/TerminalFonts` (optional bundled monospace fonts and
+Nerd Font symbols), and `Sources/Terminal` (`TerminalApp`: windows, panes,
+settings, automation). `Sources/TerminalInterop` holds the C declarations and
+the spawn. Another app can embed the first four; see [embedding](embedding.md).
 `Tests/TerminalTests` holds the Swift Testing suites that `Package.swift`
 builds, `Tests/Programs` the few directly compiled probe and PTY programs, `Resources/Terminal`
 holds bundle inputs, and `Benchmarks/TerminalBench` holds the PTY driver.
 The small `Sources/TerminalLauncher` C executable sets up shell launches.
-`justfile` assembles the bundle; the source manifest lists canonical repository
-paths and verifies that every Swift source belongs to its declared group.
+`Package.swift` compiles every file under each target's directory, `just build`
+assembles the bundle, and `just lint` checks that every Swift source parses.
 [Decisions](decisions.md) records the
 tradeoffs, and the [glossary](../GLOSSARY.md) defines project terms.
 
