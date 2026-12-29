@@ -23,6 +23,10 @@ extension TerminalEmulator {
       let parts = decoded.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false)
       let command = parts.first.map(String.init) ?? ""
       let value = parts.count > 1 ? String(parts[1]) : ""
+      if command == "72", let dragControl {
+        dragControl(value)
+        return
+      }
       if command == "5113", let fileTransferControl {
         fileTransferControl(value)
         return

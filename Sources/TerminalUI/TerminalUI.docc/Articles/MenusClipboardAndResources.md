@@ -86,3 +86,13 @@ If you opt into `TerminalFonts` in a script-built `.app` bundle, copy
 into `Contents/Resources/Fonts/` and set ``TerminalResources/bundle`` to
 `.main`). When ``TerminalRendering`` fails to initialize, it throws
 ``TerminalRendering/RendererError`` (`.noDevice`, `.noShaders`, or `.noMemory`).
+
+## Scoped clipboard grants and drops
+
+Use ``ClipboardAccess/approveProgram`` to ask for permission by session, program
+name and direction. Only return true for an explicit grant. False continues the
+ordinary host policy. Replacing the callback clears existing grants.
+
+On macOS a canvas negotiates OSC 72 copies for registered terminal programs.
+It offers plain text and file URLs from local drops. It can start a native text
+drag only during a mouse gesture. Other shells keep the usual paste behavior.

@@ -107,12 +107,15 @@ public final class TerminalSession: @unchecked Sendable {
   private var ownerScheduled = false
   private var graphicsTransportWaiting = false
   var downloadRequests: [UInt64: TerminalDownloadRequest] = [:]
+  var dragHandler: (@MainActor @Sendable (TerminalDragCommand?) -> Void)?
+  var pendingDragBytes = 0
   var fileTransfer: FileTransferState?
   var filePumpScheduled = false
   @MainActor public var onFileTransfer: (@MainActor (TerminalFileOffer, @escaping @Sendable (URL?) -> Void) -> Void)?
   @MainActor public var onFileProgress: (@MainActor (String, Int) -> Void)?
   var core: TerminalEmulator? {
     didSet {
+      installDragControl()
       core?.fileTransferControl = { [weak self] value in self?.receiveFileControl(value) }
     }
   }
@@ -879,6 +882,7 @@ public final class TerminalSession: @unchecked Sendable {
       completeHandoff(completion)
       publishNeeded = false
     case .eof:
+      receiveDragControl(nil)
       fileTransfer = nil
       parserEnded = true
       core?.finish()
@@ -1061,6 +1065,8 @@ public final class TerminalSession: @unchecked Sendable {
       guard !closed else { return }
       notifyClipboardClosed()
       closed = true
+      receiveDragControl(nil)
+      dragHandler = nil
       fileTransfer = nil
       for request in downloadRequests.values { request.invalidate() }
       downloadRequests.removeAll()

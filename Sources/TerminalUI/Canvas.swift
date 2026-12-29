@@ -142,6 +142,7 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   /// `TerminalEditMenu.isTextOnlyKey`.
   public var shouldHandleKeyEquivalent: ((NSEvent) -> Bool)?
   private var detached = false
+  lazy var protocolDrag = CanvasDrag(view: self)
   package var onObservedSnapshot: ((TerminalSnapshot) -> Void)?
   package func refresh() { redraw() }
   /// Computes the view size in points required to fit `columns` by `rows` cells plus insets.
@@ -217,6 +218,10 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
       NSLog("Metal initialization failed: no Metal rendering service")
     }
     registerForDraggedTypes([.fileURL, .string])
+    session.setDragHandler { [weak self] command in
+      guard let self, !self.detached else { return }
+      self.protocolDrag.receive(command)
+    }
     setAccessibilityElement(true)
     setAccessibilityRole(.textArea)
     setAccessibilityLabel("Terminal pane")
@@ -286,6 +291,8 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
   public func detach() {
     guard !detached else { return }
     detached = true
+    protocolDrag.reset()
+    session.setDragHandler(nil)
     blinkWake.cancel()
     visibilityObservers.forEach { NotificationCenter.default.removeObserver($0) }
     visibilityObservers.removeAll()
@@ -803,9 +810,16 @@ public final class TerminalCanvasView: NSView, @preconcurrency NSTextInputClient
     }
   }
   /// Accepts dragged file URLs and text strings with copy semantics.
-  public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
+  public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    protocolDrag.enter(sender)
+  }
+  public override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+    protocolDrag.update(sender)
+  }
+  public override func draggingExited(_ sender: NSDraggingInfo?) { protocolDrag.leave() }
   /// Pastes shell-escaped dragged file paths or plain dragged text into the session.
   public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    if protocolDrag.negotiating { return protocolDrag.drop(sender) }
     if let urls = sender.draggingPasteboard.readObjects(
       forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty
     {

@@ -15,3 +15,20 @@ output a nil result leaves the old frame valid. Screens own immutable rows and
 can skip intermediate updates. Composite cursor, search, selection and images
 each time, even when changedRows is empty. Load image pixels on the terminal's
 queue while the image generation is live. Cache by ID and generation per terminal.
+
+## Session hooks
+
+```swift
+import TerminalHost
+
+@MainActor func installHooks(on session: TerminalSession) {
+    session.historyUsage { usage in
+        if let usage { print(usage.rows, usage.bytes) }
+    }
+}
+```
+
+Install the hooks on the main actor. For OSC 5113 set `session.onFileTransfer`
+and answer only with a file selected by the user. A nil answer declines.
+When opting into OSC 99 actions, track live identifiers separately per session.
+An attached macOS canvas negotiates OSC 72 drops automatically.

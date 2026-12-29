@@ -64,11 +64,18 @@ in.
 - ``TerminalSession/onWorkingDirectory`` fires when OSC 7 changes to a new local
   file `URL?`.
 - ``TerminalSession/onNotification`` receives OSC 9, 777, and 99 requests once
-  ``TerminalSession/setNotificationsAvailable(_:)`` is set to `true`.
+  ``TerminalSession/setNotificationsAvailable(_:actions:icons:)`` enables them.
+  Enable actions only when the host can answer alive queries, expire requests
+  and report activation to the same live session. Icon data is optional.
 - ``TerminalSession/onDownload`` receives completed OSC 1337 file offers as
   ``TerminalDownloadRequest`` instances; call
   ``TerminalDownloadRequest/takeData(_:)`` only after the user picks a
   destination, or ``TerminalDownloadRequest/dismiss()`` to drop the offer.
+- Set ``TerminalSession/onFileTransfer`` to offer one regular file over OSC 5113.
+  Present a fresh picker and answer with the user-selected URL or nil for denial.
+  Save requests require an unused destination. Open requests share the basename
+  and contents of the selected file. Use ``TerminalSession/onFileProgress`` for
+  byte counts and ``TerminalSession/cancelFileTransfer()`` to stop.
 - Call ``TerminalSession/close()`` to terminate a session explicitly, and use
   ``TerminalSession/whenNoChildrenRemain(_:)`` or
   ``TerminalSession/waitForChildrenToExit()`` during app shutdown.

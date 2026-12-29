@@ -65,3 +65,12 @@ pre-cleanup `3ad91fe` → `95c8aba` review) live in
 One explicitly selected regular file per transfer in either direction.
 The session handles status, progress, cancel and finish. See the
 [embedding guide](embedding.md#moving-one-file-over-the-terminal) for limits.
+
+### Kitty drag and drop (OSC 72)
+
+An attached macOS canvas answers queries and routes registration, movement,
+leave, copy acceptance, drops and indexed reads per pane. Incoming content is
+limited to 1 MiB of plain text and file URL lists. A registered client receives
+no fallback paste. A local left-button drag lets a client offer pre-sent plain
+text up to 64 MiB. The view never opens a client-supplied file URL. Remote
+file traversal, thumbnails, delayed providers, move and delete are unsupported.

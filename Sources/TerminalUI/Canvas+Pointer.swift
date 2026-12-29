@@ -240,12 +240,14 @@ extension TerminalCanvasView {
   public override func mouseDragged(with event: NSEvent) {
     if compositionMousePress { _ = inputContext?.handleEvent(event); return }
     if localLinkPress || activatingPress { return }
+    if protocolDrag.gesture(event) { return }
     if dragging {
       if let hit = selectionHit(event) { requestSelection(.extend(hit)) }
     } else { _ = reportMouse(event, button: 32, release: false) }
   }
   /// Commits an active selection drag or reports left-button release to the terminal program.
   public override func mouseUp(with event: NSEvent) {
+    protocolDrag.endGesture()
     if compositionMousePress {
       compositionMousePress = false
       _ = inputContext?.handleEvent(event)

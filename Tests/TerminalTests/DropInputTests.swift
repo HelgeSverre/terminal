@@ -26,6 +26,44 @@ import Testing
 }
 
 @Suite(.serialized) @MainActor struct DropInputTests {
+  @Test func negotiatedCopyRequestsDataWithoutPasting() async throws {
+    _ = NSApplication.shared
+    let transport = RecordingTransport()
+    let session = TerminalSession(transport: transport)
+    defer { session.close() }
+    let view = TerminalCanvasView(frame: NSRect(x: 0, y: 0, width: 600, height: 400),
+      session: session, rendering: nil, clipboard: nil)
+    defer { view.detach() }
+    try #require(await TestEnvironment.wait { transport.connection != nil })
+    let connection = try #require(transport.connection)
+    connection.receive(TerminalDragCommand.packet("t=q:i=probe"))
+    connection.receive(TerminalDragCommand.packet("t=a:i=pane", "text/plain"))
+    try #require(await TestEnvironment.wait { view.protocolDrag.negotiating && transport.sent.contains("t=q:i=probe;") })
+    let drop = FileDrop()
+    defer { drop.draggingPasteboard.releaseGlobally() }
+    drop.draggingPasteboard.clearContents()
+    drop.draggingPasteboard.setString("hello", forType: .string)
+    _ = view.draggingEntered(drop)
+    try #require(await TestEnvironment.wait { transport.sent.contains("t=m:i=pane:x=0:y=0:X=0:Y=0:o=1;text/plain") })
+    connection.receive(TerminalDragCommand.packet("t=m:i=other:o=1", "text/plain"))
+    #expect(view.draggingUpdated(drop).isEmpty)
+    connection.receive(TerminalDragCommand.packet("t=m:i=pane:o=1", "text/plain"))
+    try #require(await TestEnvironment.wait { view.draggingUpdated(drop) == .copy })
+    #expect(view.performDragOperation(drop))
+    connection.receive(TerminalDragCommand.packet("t=r:i=pane:x=1"))
+    #expect(await TestEnvironment.wait { transport.sent.contains("t=r:i=pane:x=1:m=0;aGVsbG8=") })
+    #expect(!transport.sent.contains("hello"))
+    connection.receive(TerminalDragCommand.packet("t=r:i=pane:o=1"))
+    connection.receive(TerminalDragCommand.packet("t=A:i=pane"))
+    #expect(await TestEnvironment.wait { !view.protocolDrag.negotiating })
+  }
+
+  @Test func dragBounds() {
+    #expect(TerminalDragCommand("t=q:i=bad id") == nil)
+    #expect(TerminalDragCommand("t=p:x=0;" + String(repeating: "a", count: 4097)) == nil)
+    #expect(TerminalDragCommand("t=q:i=a:i=b") == nil)
+  }
+
   @Test func fileDropIsBracketedAndTheFollowingMouseReportIsOutsideThePaste() async throws {
     _ = NSApplication.shared
     let transport = RecordingTransport()

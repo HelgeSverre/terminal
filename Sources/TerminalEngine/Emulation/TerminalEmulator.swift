@@ -189,6 +189,7 @@ package final class TerminalEmulator {
     return pendingCommandEvents
   }
   /// Synchronous owner callbacks. A nil payload invalidates outstanding work.
+  package var dragControl: ((String?) -> Void)?
   package var fileTransferControl: ((String?) -> Void)?
   @exclusivity(unchecked) var customOSC = TerminalCustomOSC()
   package func setObservedOSCCodes(_ codes: Set<Int>) { customOSC.setObservedCodes(codes) }
@@ -1263,6 +1264,7 @@ package final class TerminalEmulator {
     refreshGraphicsPalette()
     colorSchemeReports = false; inBandResize = false; titleStack.removeAll(keepingCapacity: true)
     primary.pointerShapes.removeAll(); alternate.pointerShapes.removeAll()
+    dragControl?(nil)
     fileTransferControl?(nil)
     kittyClipboard.reset(); pasteEvents = false
     notificationParser.reset()

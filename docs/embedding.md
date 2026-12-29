@@ -763,3 +763,11 @@ A received file stays private until finish and linking fails if the target
 already exists. Closing, reset, cancellation and EOF release incomplete data.
 Select simple uncompressed mode. Directories, links, quiet mode, compression,
 metadata restoration, password bypass and deltas are unsupported.
+
+## Dragging into a terminal
+
+TerminalCanvasView handles OSC 72 while attached. Registering a drop destination
+switches the pane from shell paste to MIME negotiation. Registration ends on
+unregister, reset or detach. Clipboard contents are read from the drag pasteboard
+only after a negotiated drop. A program can offer text back during a user drag.
+The [protocol guide](protocol-coverage.md) lists limits.
