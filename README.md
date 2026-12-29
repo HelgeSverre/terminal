@@ -71,11 +71,35 @@ also attaches signed universal macOS XCFrameworks
 (`HelgeTerminal-SDK-<version>.xcframework.zip`).
 
 See [the embedding guide](docs/embedding.md) for API usage, concurrency rules,
-XCFramework integration, and SwiftUI and iOS details,
+XCFramework integration, and SwiftUI and iOS details, and
 [`Examples/Embedding`](Examples/Embedding) for three complete Swift 6 host apps
-(`EmbeddingExample`, `ReplayExample`, and `SwiftUIExample`), and
-[the WebAssembly guide](docs/wasm.md) to run `TerminalEngine` in browsers or
-Node.js via `@helgesverre/terminal-wasm`.
+(`EmbeddingExample`, `ReplayExample`, and `SwiftUIExample`).
+
+### WebAssembly (npm and CDN)
+
+Run `TerminalEngine` in browsers, Web Workers, or Node.js via
+[`@helgesverre/terminal-wasm`](Packages/terminal-wasm):
+
+```shell
+npm install @helgesverre/terminal-wasm
+```
+
+Or import directly from [jsDelivr](https://www.jsdelivr.com/) or
+[esm.sh](https://esm.sh/) with no build step (served with edge Brotli
+compression and `application/wasm`):
+
+```html
+<script type="module">
+  import { WasmTerminalModule } from "https://cdn.jsdelivr.net/npm/@helgesverre/terminal-wasm@0.8.3/dist/index.js";
+  import { TerminalCanvasView } from "https://cdn.jsdelivr.net/npm/@helgesverre/terminal-wasm@0.8.3/dist/canvas.js";
+
+  const mod = await WasmTerminalModule.load();
+  const term = mod.createTerminal(80, 24);
+</script>
+```
+
+See [the WebAssembly & CDN guide](docs/wasm.md#using-from-a-cdn-zero-build-step)
+for standalone HTML, esm.sh, import map, Web Worker, and self-hosting examples.
 
 ## Build from source
 

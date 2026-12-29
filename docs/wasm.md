@@ -58,26 +58,6 @@ const view = new TerminalCanvasView({
 });
 ```
 
-### Zero-build CDN usage
-
-Every published npm version is served automatically by
-[jsDelivr](https://www.jsdelivr.com/) and [esm.sh](https://esm.sh/) with edge
-Brotli compression and immutable version caching. There is no separate
-first-party CDN.
-
-```html
-<script type="module">
-  import { WasmTerminalModule } from "https://cdn.jsdelivr.net/npm/@helgesverre/terminal-wasm@0.8.3/dist/index.js";
-  import { TerminalCanvasView } from "https://cdn.jsdelivr.net/npm/@helgesverre/terminal-wasm@0.8.3/dist/canvas.js";
-
-  const mod = await WasmTerminalModule.load();
-  const term = mod.createTerminal(80, 24);
-  // Mount TerminalCanvasView onto your stage/canvas/input elements.
-</script>
-```
-
-Pin an exact version in production URLs.
-
 ### Try the interactive browser demo locally
 
 ```shell
@@ -89,6 +69,150 @@ just wasm-demo
 exposes an optional loopback-only WebSocket PTY bridge at
 `ws://127.0.0.1:8787/pty` for testing a real local shell in the browser. Pass
 `--no-open` to skip opening a browser tab or `--port N` to choose another port.
+
+## Using from a CDN (zero build step)
+
+Every published npm version is mirrored automatically by
+[jsDelivr](https://www.jsdelivr.com/) and [esm.sh](https://esm.sh/) with edge
+Brotli compression (`~1.44 MB` over the wire), `Content-Type: application/wasm`,
+CORS (`Access-Control-Allow-Origin: *`), and immutable 1-year caching. There is
+no separate first-party CDN.
+
+### jsDelivr (recommended for standalone pages)
+
+Because `dist/index.js` and `dist/TerminalWasm.wasm` sit side by side in the
+package, `WasmTerminalModule.load()` resolves `./TerminalWasm.wasm` directly
+with no redirect and streams compilation via `WebAssembly.instantiateStreaming`.
+jsDelivr also sends `Cross-Origin-Resource-Policy: cross-origin`, so it works on
+cross-origin-isolated (`COOP`/`COEP`) pages.
+
+Drop this into a single `.html` file and serve it over HTTP(S):
+
+```html
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Helge Terminal (Wasm)</title>
+  <link
+    rel="preload"
+    href="https://cdn.jsdelivr.net/npm/@helgesverre/terminal-wasm@0.8.3/dist/TerminalWasm.wasm"
+    as="fetch"
+    crossorigin
+  >
+  <style>
+    html, body { margin: 0; height: 100%; background: #0a0a0b; }
+    #stage { position: relative; width: 100%; height: 100%; overflow: hidden; }
+    #canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+    #input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <div id="stage" tabindex="-1">
+    <canvas id="canvas"></canvas>
+    <textarea id="input" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+  </div>
+
+  <script type="module">
+    import { WasmTerminalModule } from "https://cdn.jsdelivr.net/npm/@helgesverre/terminal-wasm@0.8.3/dist/index.js";
+    import { TerminalCanvasView } from "https://cdn.jsdelivr.net/npm/@helgesverre/terminal-wasm@0.8.3/dist/canvas.js";
+
+    const mod = await WasmTerminalModule.load();
+    const term = mod.createTerminal(80, 24);
+    const view = new TerminalCanvasView({
+      stage: document.querySelector("#stage"),
+      canvas: document.querySelector("#canvas"),
+      input: document.querySelector("#input"),
+      terminal: term,
+      onInputBytes: (bytes) => {
+        // Send to your WebSocket PTY backend, or echo locally for a quick check:
+        term.feed(bytes);
+        view.requestRender();
+      },
+      onResize: (cols, rows) => {
+        // Forward { cols, rows } to your PTY backend when connected.
+      },
+    });
+
+    term.feed("\x1b[1;33mHelge Terminal\x1b[0m running in WebAssembly.\r\n");
+    view.renderNow();
+    view.focus();
+  </script>
+</body>
+</html>
+```
+
+### esm.sh
+
+If you prefer package-export URLs without `/dist/...` paths, import from esm.sh:
+
+```html
+<script type="module">
+  import { WasmTerminalModule } from "https://esm.sh/@helgesverre/terminal-wasm@0.8.3";
+  import { TerminalCanvasView } from "https://esm.sh/@helgesverre/terminal-wasm@0.8.3/canvas";
+
+  // Zero-arg load() works via esm.sh's automatic redirect to /dist/TerminalWasm.wasm.
+  // Pass the direct URL below to skip that single 301 redirect:
+  const mod = await WasmTerminalModule.load(
+    "https://esm.sh/@helgesverre/terminal-wasm@0.8.3/dist/TerminalWasm.wasm"
+  );
+  const term = mod.createTerminal(80, 24);
+  term.feed("Hello from esm.sh\r\n");
+</script>
+```
+
+### Import maps (no bundler, standard bare specifiers)
+
+Add an import map so your scripts can keep standard `@helgesverre/terminal-wasm`
+imports without a build step:
+
+```html
+<script type="importmap">
+  {
+    "imports": {
+      "@helgesverre/terminal-wasm": "https://cdn.jsdelivr.net/npm/@helgesverre/terminal-wasm@0.8.3/dist/index.js",
+      "@helgesverre/terminal-wasm/canvas": "https://cdn.jsdelivr.net/npm/@helgesverre/terminal-wasm@0.8.3/dist/canvas.js"
+    }
+  }
+</script>
+<script type="module">
+  import { WasmTerminalModule } from "@helgesverre/terminal-wasm";
+  import { TerminalCanvasView } from "@helgesverre/terminal-wasm/canvas";
+  // ...
+</script>
+```
+
+### Headless in a Web Worker
+
+`WasmTerminalModule` has no DOM dependencies and can run inside a module Web
+Worker (`new Worker("./worker.js", { type: "module" })`) to keep heavy VT stream
+parsing off the main thread:
+
+```js
+import { WasmTerminalModule } from "https://cdn.jsdelivr.net/npm/@helgesverre/terminal-wasm@0.8.3/dist/index.js";
+
+const mod = await WasmTerminalModule.load();
+const term = mod.createTerminal(120, 40);
+
+self.onmessage = ({ data }) => {
+  term.feed(data);
+  const snap = term.snapshot();
+  if (snap) self.postMessage({ revision: snap.revision, buffer: snap.buffer }, [snap.buffer]);
+};
+```
+
+### Pinning, preloading, and self-hosting
+
+- **Pin an exact version** (`@0.8.3`) in production URLs so browsers cache the
+  binary immutably (`max-age=31536000, immutable`) and never break across
+  releases. Avoid unpinned `@latest` URLs in production.
+- **Preload the binary** with `<link rel="preload" href=".../TerminalWasm.wasm" as="fetch" crossorigin>`
+  so the browser downloads the `.wasm` payload in parallel with JS parsing.
+- **Self-host from GitHub Releases** if you want zero third-party requests:
+  download `HelgeTerminal-Wasm-0.8.3.tar.gz` (and verify `wasm-SHA256SUMS`),
+  serve `dist/` with `Content-Type: application/wasm` and Brotli compression,
+  and either import `./dist/index.js` directly or pass
+  `WasmTerminalModule.load("/assets/TerminalWasm.wasm")`.
 
 ## Package exports and API
 
