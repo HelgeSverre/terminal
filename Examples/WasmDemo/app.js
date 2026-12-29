@@ -370,25 +370,50 @@ function toggleLocalPty() {
   });
 }
 
+function setFindStatus(text, { failed = false, navigable = false } = {}) {
+  els.findCount.textContent = text;
+  els.findCount.hidden = !text;
+  els.findCount.classList.toggle("is-empty", failed);
+  els.findPrev.disabled = !navigable;
+  els.findNext.disabled = !navigable;
+}
+
+function isToggleOn(btn) {
+  return btn.getAttribute("aria-pressed") === "true";
+}
+
 function runFind() {
   const query = els.findInput.value;
   if (!query) {
     term.searchClear();
-    els.findCount.textContent = "0 / 0";
+    setFindStatus("");
     view.requestRender();
     return;
   }
   const res = term.search(query, {
-    caseSensitive: els.findCase.checked,
-    regex: els.findRegex.checked,
-    wholeWord: els.findWord.checked,
+    caseSensitive: isToggleOn(els.findCase),
+    regex: isToggleOn(els.findRegex),
+    wholeWord: isToggleOn(els.findWord),
   });
   if (res.total === -1) {
-    els.findCount.textContent = "invalid";
+    setFindStatus("Invalid regex", { failed: true, navigable: false });
   } else if (res.total === -2) {
-    els.findCount.textContent = "limit";
+    setFindStatus("Search limit", { failed: true, navigable: false });
+  } else if (res.total === 0) {
+    setFindStatus("No matches", { failed: true, navigable: false });
   } else {
-    els.findCount.textContent = `${res.position} / ${res.total}`;
+    setFindStatus(`${res.position}/${res.total}`, { failed: false, navigable: true });
+  }
+  view.requestRender();
+}
+
+function stepFind(older) {
+  if (els.findNext.disabled) return;
+  const nav = term.searchNavigate(older);
+  if (nav.total > 0) {
+    setFindStatus(`${nav.position}/${nav.total}`, { failed: false, navigable: true });
+  } else {
+    setFindStatus("No matches", { failed: true, navigable: false });
   }
   view.requestRender();
 }
@@ -402,7 +427,7 @@ function openFind() {
 function closeFind() {
   els.findBar.hidden = true;
   term.searchClear();
-  els.findCount.textContent = "0 / 0";
+  setFindStatus("");
   view.focus();
   view.requestRender();
 }
@@ -538,30 +563,25 @@ async function boot() {
       view.focus();
     });
 
-    // Find bar events
+    // Find bar events (Enter -> older/next, Shift+Enter -> newer/prev, Esc -> close)
     els.findForm.addEventListener("submit", (e) => {
       e.preventDefault();
-      const nav = term.searchNavigate(true);
-      els.findCount.textContent = `${nav.position} / ${nav.total}`;
-      view.requestRender();
+      stepFind(true);
     });
     els.findInput.addEventListener("input", runFind);
-    els.findCase.addEventListener("change", runFind);
-    els.findRegex.addEventListener("change", runFind);
-    els.findWord.addEventListener("change", runFind);
-    els.findPrev.addEventListener("click", () => {
-      const nav = term.searchNavigate(true);
-      els.findCount.textContent = `${nav.position} / ${nav.total}`;
-      view.requestRender();
-    });
-    els.findNext.addEventListener("click", () => {
-      const nav = term.searchNavigate(false);
-      els.findCount.textContent = `${nav.position} / ${nav.total}`;
-      view.requestRender();
-    });
+    for (const toggle of [els.findCase, els.findWord, els.findRegex]) {
+      toggle.addEventListener("click", () => {
+        toggle.setAttribute("aria-pressed", String(!isToggleOn(toggle)));
+        runFind();
+        els.findInput.focus();
+      });
+    }
+    els.findPrev.addEventListener("click", () => stepFind(false));
+    els.findNext.addEventListener("click", () => stepFind(true));
     els.findClose.addEventListener("click", closeFind);
     els.findInput.addEventListener("keydown", (e) => {
       if (e.key === "Escape") { e.preventDefault(); closeFind(); }
+      else if (e.key === "Enter" && e.shiftKey) { e.preventDefault(); stepFind(false); }
     });
   } catch (err) {
     els.loadingStatus.textContent = `Error: ${err.message}`;

@@ -95,15 +95,31 @@
 
         <search id="find-bar" class="find-bar" hidden>
           <form id="find-form" class="find-form">
-            <label for="find-input" class="sr-only">Search terminal scrollback</label>
-            <input id="find-input" type="search" placeholder="Search scrollback (Thompson NFA)…" autocomplete="off" spellcheck="false">
-            <label class="find-flag"><input type="checkbox" id="find-case"> Aa</label>
-            <label class="find-flag"><input type="checkbox" id="find-regex"> .*</label>
-            <label class="find-flag"><input type="checkbox" id="find-word"> \b</label>
-            <span id="find-count" class="find-count mono-dim">0 / 0</span>
-            <button type="button" id="find-prev" class="btn btn-sm" aria-label="Previous older match">↑</button>
-            <button type="button" id="find-next" class="btn btn-sm" aria-label="Next newer match">↓</button>
-            <button type="button" id="find-close" class="btn btn-sm" aria-label="Close find bar">✕</button>
+            <svg class="find-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.75" stroke="currentColor" stroke-width="1.5"/>
+              <path d="M10.75 10.75L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+            <label for="find-input" class="sr-only">Find in scrollback</label>
+            <input id="find-input" type="search" placeholder="Find in scrollback" autocomplete="off" spellcheck="false">
+            <span id="find-count" class="find-count" hidden></span>
+            <span class="find-divider" aria-hidden="true"></span>
+            <div class="find-toggles" role="group" aria-label="Search options">
+              <button type="button" id="find-case" class="find-btn find-toggle" aria-pressed="false" title="Match case">Aa</button>
+              <button type="button" id="find-word" class="find-btn find-toggle" aria-pressed="false" title="Whole word">W</button>
+              <button type="button" id="find-regex" class="find-btn find-toggle" aria-pressed="false" title="Bounded regex">.*</button>
+            </div>
+            <span class="find-divider" aria-hidden="true"></span>
+            <div class="find-nav" role="group" aria-label="Match navigation">
+              <button type="button" id="find-prev" class="find-btn" disabled aria-label="Previous match" title="Previous match (Shift+Enter)">
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 7.5L6 4L9.5 7.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button type="button" id="find-next" class="find-btn" disabled aria-label="Next match" title="Next match (Enter)">
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button type="button" id="find-close" class="find-btn" aria-label="Close find bar" title="Close (Esc)">
+                <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 3L9 9M9 3L3 9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+              </button>
+            </div>
           </form>
         </search>
 
