@@ -1,6 +1,4 @@
-#if os(WASI)
-import FoundationEssentials
-#else
+#if !os(WASI)
 import Foundation
 #endif
 #if canImport(os)

@@ -1,6 +1,4 @@
-#if os(WASI)
-import FoundationEssentials
-#else
+#if !os(WASI)
 import Foundation
 #endif
 
@@ -846,20 +844,72 @@ package final class TerminalEmulator {
     flushDecodedScalars()
     return limit
   }
-  /// Applies `ESC [ digits-and-semicolons m` when the whole sequence is in the
-  /// buffer, and returns its length. Anything else — other finals, private
-  /// markers, colons, a split or oversized sequence — returns nil with nothing
-  /// consumed, so the streaming parser handles it exactly as before.
+  /// Applies simple complete `ESC [ digits-and-semicolons <m|H|f|K>` sequences
+  /// directly when the whole sequence lies inside the buffer, returning its
+  /// length. Anything else — other finals, private markers, colons, a split or
+  /// oversized sequence — returns nil with nothing consumed, so the streaming
+  /// parser handles it identically.
+  @inline(__always)
+  private func moveCursorPositionDirect(rowParam: Int, colParam: Int) {
+    resetClusterBoundary()
+    let rOff = max(0, rowParam - 1)
+    let cOff = max(0, colParam - 1)
+    if usingAlternate {
+      let top = originMode ? alternate.topMargin : 0
+      let bottom = originMode ? alternate.bottomMargin : rowCount - 1
+      let left = originMode ? (leftRightMargins ? alternate.leftMargin : 0) : 0
+      let right = originMode ? (leftRightMargins ? alternate.rightMargin : columns - 1) : columns - 1
+      alternate.cursorRow = min(bottom, top + rOff)
+      alternate.cursorColumn = min(right, left + cOff)
+      alternate.pendingWrap = false
+    } else {
+      let top = originMode ? primary.topMargin : 0
+      let bottom = originMode ? primary.bottomMargin : rowCount - 1
+      let left = originMode ? (leftRightMargins ? primary.leftMargin : 0) : 0
+      let right = originMode ? (leftRightMargins ? primary.rightMargin : columns - 1) : columns - 1
+      primary.cursorRow = min(bottom, top + rOff)
+      primary.cursorColumn = min(right, left + cOff)
+      primary.pendingWrap = false
+    }
+    changed()
+  }
+
+  @inline(__always)
+  private func eraseLineDirect(_ mode: Int) {
+    resetClusterBoundary()
+    let style = eraseStyle()
+    let respectISO = isoEraseProtection
+    if usingAlternate {
+      let range = (mode == 0 ? alternate.cursorColumn : 0)..<(mode == 1 ? alternate.cursorColumn + 1 : columns)
+      document.erase(&alternate, row: alternate.cursorRow, columns: range, style: style, selective: false,
+                     respectISOProtection: respectISO)
+      alternate.pendingWrap = false
+    } else {
+      let range = (mode == 0 ? primary.cursorColumn : 0)..<(mode == 1 ? primary.cursorColumn + 1 : columns)
+      document.erase(&primary, row: primary.cursorRow, columns: range, style: style, selective: false,
+                     respectISOProtection: respectISO)
+      primary.pendingWrap = false
+    }
+    changed()
+  }
+
   private func applyCompleteSGR(_ bytes: UnsafePointer<UInt8>, offset: Int, limit: Int) -> Int? {
     let maximumValues = 32
     guard offset + 2 < limit, bytes[offset + 1] == 0x5b else { return nil }
-    // A styled span often ends in CSI m or CSI 0 m. Reset through the
-    // normal pen setter so REP retains the last glyph's original style.
     let first = bytes[offset + 2]
+    // Common zero-argument CSI sequences: SGR reset, CUP home, EL right.
     if first == 0x6d || (first == 0x30 && offset + 3 < limit && bytes[offset + 3] == 0x6d) {
       pen = TerminalStyle()
       changed()
       return first == 0x6d ? 3 : 4
+    }
+    if first == 0x48 || first == 0x66 {
+      moveCursorPositionDirect(rowParam: 1, colParam: 1)
+      return 3
+    }
+    if first == 0x4b {
+      eraseLineDirect(0)
+      return 3
     }
     return withUnsafeTemporaryAllocation(of: Int.self, capacity: maximumValues) { values -> Int? in
       var count = 0
@@ -880,12 +930,21 @@ package final class TerminalEmulator {
         guard index < end else { return nil }
         values[count] = value
         count += 1
-        if bytes[index] == 0x6d {
+        let term = bytes[index]
+        if term == 0x6d {
           applySGR(UnsafeBufferPointer(rebasing: values[..<count]))
           changed()
           return index + 1 - offset
         }
-        guard bytes[index] == 0x3b else { return nil }
+        if (term == 0x48 || term == 0x66) && count <= 2 {
+          moveCursorPositionDirect(rowParam: values[0], colParam: count >= 2 ? values[1] : 1)
+          return index + 1 - offset
+        }
+        if term == 0x4b && count == 1 && values[0] <= 2 {
+          eraseLineDirect(values[0])
+          return index + 1 - offset
+        }
+        guard term == 0x3b else { return nil }
         index += 1
       }
       return nil

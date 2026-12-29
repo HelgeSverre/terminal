@@ -30,7 +30,7 @@ enum CompareWasm {
     let sdk = options.values["--sdk"] ?? WasmDemo.defaultSDK
     let outputDir = absolutePath(options.positionals.first ?? "reports/wasm-comparison")
     let root = Repository.root
-    let wasmPath = root + "/target/swiftpm/wasm/release/TerminalWasm.wasm"
+    let wasmPath = WasmDemo.artifactPath(root: root)
     let depsDir = root + "/target/wasm-bench-deps"
 
     try FileManager.default.createDirectory(atPath: outputDir, withIntermediateDirectories: true)
@@ -391,7 +391,9 @@ function makeHelgeEngine(wasmBytes) {
           const count = cols * rows;
           for (let i = 0; i < count; i++) {
             const o = cellsOff + i * 32;
-            checksum = (checksum + dv.getUint32(o, true) + dv.getUint32(o + 12, true) + (dv.getUint32(o + 20, true) & 0xffff)) | 0;
+            const attrs = dv.getUint32(o + 12, true);
+            const code = (attrs & (1 << 25)) !== 0 ? dv.getUint32(o + 16, true) : (dv.getUint32(o + 20, true) & 0xffff);
+            checksum = (checksum + dv.getUint32(o, true) + attrs + code) | 0;
           }
           return checksum;
         },

@@ -1,6 +1,4 @@
-#if os(WASI)
-import FoundationEssentials
-#else
+#if !os(WASI)
 import Foundation
 #endif
 
@@ -161,6 +159,24 @@ final class DocumentReflowTransaction {
       }
     }
     guard let state else { return .rejected(.noOperation) }
+    #if os(WASI)
+    // WASI resizes run synchronously to completion; skipping per-64-unit
+    // clock_time_get host crossings avoids ~150k Wasm->JS calls per reflow.
+    var work = 0
+    while true {
+      if let result = state.step(work: &work) {
+        lastWorkUnits = work; turnCount += 1
+        switch result {
+        case .ready: return .ready(state.replacement())
+        case .rejected(let reason): return .rejected(reason)
+        case .pressure:
+          pressureBytes = state.requiredPressureBytes
+          retire()
+          return .pressure
+        }
+      }
+    }
+    #else
     let deadline = EngineClock.uptimeNanoseconds + 1_000_000
     var work = 0
     var nextClockCheck = 64
@@ -182,6 +198,7 @@ final class DocumentReflowTransaction {
       }
     } while work < Self.workBudget
     lastWorkUnits = work; turnCount += 1; return .pending
+    #endif
   }
   // Transfer the heavy containers away from the owner before releasing the
   // lease. Even a cancelled partial builder retires on this queue.
@@ -538,14 +555,13 @@ final class DocumentReflowTransaction {
           let role = sized ? tallRow(index) : nil
           // The rows under the first of a band are made again from it.
           if role == .later { ends.append(0); work += item.count; index += 1; return nil }
-          var extent = 0
-          for cell in 0..<item.count where item.kind(at: cell) != 0 || item.style(at: cell).background != 0 { extent = cell + 1 }
+          var extent = item.reflowExtent
           // A row of scaled text that cannot be rewrapped keeps its columns,
           // so what the new width has no room for is kept aside, not wrapped.
           let tall = role == .fixed, content = extent
           if tall { extent = min(extent, item.cut(atMost: geometry.columns)) }
           extent = max(extent, primarySelection?.extent(item.id) ?? 0)
-          if let anchors = graphicsAnchors[item.id] {
+          if !graphicsAnchors.isEmpty, let anchors = graphicsAnchors[item.id] {
             extent = max(extent, min(source.columns, (anchors.map(\.column).max() ?? 0) + 1))
           }
           if extent > 0 || index <= cursorSource || index <= savedSource || primarySelection?.input.content.byRow[item.id] != nil { lastRelevant = index }
@@ -566,11 +582,32 @@ final class DocumentReflowTransaction {
         phase = .packingPlan
       case .packingPlan:
         if index <= lastRelevant {
-          let item = row(index); var cell = 0
+          let item = row(index)
           if index == source.history.count { oldScreenStart = plannedCount }
           let sized = !scaledRows.isEmpty && scaledRows.contains(index)
           let role = sized ? tallRow(index) : nil
           if role == .later { work += 1; index += 1; return nil }
+          if !sized && index != cursorSource && index != savedSource
+            && primarySelection == nil && source.primary.promptAnchor?.row != item.id {
+            var col = plannedColumn
+            var bytes = plannedPayloadBytes
+            var sparse = plannedSparseCells
+            item.planSimpleReflow(
+              end: ends[index],
+              targetColumns: geometry.columns,
+              plannedColumn: &col,
+              plannedPayloadBytes: &bytes,
+              plannedSparseCells: &sparse,
+              onWrap: { payloadBytes, sparseCells in
+                finishSimplePlan(payloadBytes: payloadBytes, sparseCells: sparseCells)
+              })
+            plannedColumn = col
+            plannedPayloadBytes = bytes
+            plannedSparseCells = sparse
+            if !continues(index) { finishPlan() }
+            work += item.count; index += 1; return nil
+          }
+          var cell = 0
           while cell <= ends[index] {
             let atEnd = cell == ends[index]
             let kind: UInt8 = atEnd ? 0 : item.reflowKind(at: cell)
@@ -712,7 +749,7 @@ final class DocumentReflowTransaction {
             if boundary > sourceColumn { limit = min(limit, boundary) }
           }
           limit = primarySelection?.nextBoundary(item.id, after: sourceColumn, limit: limit) ?? limit
-          if let boundary = graphicsAnchors[item.id]?.map(\.column).filter({ $0 > sourceColumn }).min() { limit = min(limit, boundary) }
+          if !graphicsAnchors.isEmpty, let boundary = graphicsAnchors[item.id]?.map(\.column).filter({ $0 > sourceColumn }).min() { limit = min(limit, boundary) }
           let run = item.unchangedReflowRun(from: sourceColumn, until: limit)
           if !run.isEmpty {
             if role != nil, role != .fixed {
@@ -729,7 +766,7 @@ final class DocumentReflowTransaction {
           sourceColumn += 1; work += 1; return nil
         }
         if role != nil, role != .fixed, let scale = item.scale(at: sourceColumn), scale.row == 0 { packedBand = max(packedBand, scale.scale) }
-        if occupied == 2, let current {
+        if occupied == 2, !graphicsAnchors.isEmpty, let current {
           for anchor in graphicsAnchors[item.id] ?? [] where anchor.column == sourceColumn + 1 {
             mappedGraphics[anchor.serial] = GraphicsReflowAnchor(serial: anchor.serial, row: current.id,
               column: column + min(1, width - 1))
@@ -846,6 +883,13 @@ final class DocumentReflowTransaction {
       if let prompt = source.primary.promptAnchor, prompt.row == row.id, !prompt.pendingWrap && prompt.column == column { return true }
       return false
     }
+    func finishSimplePlan(payloadBytes: UInt64, sparseCells: Int) {
+      if !windowPlanned || plannedCount < start + geometry.rows {
+        plan!.append(RowPlan(chargedBytes: newRowCharge + payloadBytes,
+          allocationBytes: newRowAllocation + UInt64(sparseCells) * 384 + payloadBytes * 2))
+      }
+      plannedCount += 1
+    }
     func finishPlan() {
       // A row with the first row of blocks is followed by their other rows.
       for _ in 0..<max(1, plannedBand) {
@@ -896,7 +940,7 @@ final class DocumentReflowTransaction {
       return rejectBudget(required)
     }
     func mapBoundary(sourceIndex: Int, sourceColumn: Int, after: Bool) {
-      if !after, let current, column < geometry.columns {
+      if !after, !graphicsAnchors.isEmpty, let current, column < geometry.columns {
         for anchor in graphicsAnchors[row(sourceIndex).id] ?? [] where anchor.column == sourceColumn {
           mappedGraphics[anchor.serial] = GraphicsReflowAnchor(serial: anchor.serial, row: current.id, column: column)
         }

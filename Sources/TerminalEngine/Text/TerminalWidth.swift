@@ -4,9 +4,7 @@
 // The Rust Project Developers, under Apache-2.0 OR MIT.  See
 // Resources/Terminal/THIRD_PARTY_NOTICES.md.
 
-#if os(WASI)
-import FoundationEssentials
-#else
+#if !os(WASI)
 import Foundation
 #endif
 

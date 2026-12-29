@@ -1,6 +1,4 @@
-#if os(WASI)
-import FoundationEssentials
-#else
+#if !os(WASI)
 import Foundation
 #endif
 
@@ -117,9 +115,13 @@ extension TerminalEmulator {
     state.tabs = tabs; state.tabsCleared = tabsCleared
     state.title = title; state.iconTitle = iconTitle; state.directory = currentDirectory
     state.colors = palette.handoffCommands
+    #if os(WASI)
+    let encoded = Data()
+    #else
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
     let encoded = (try? encoder.encode(state)) ?? Data()
+    #endif
     return TerminalHandoff(columns: columns, rows: rowCount, content: content.bytes, state: encoded)
   }
   package func restoreHandoff(_ handoff: TerminalHandoff, now: UInt64) -> Bool {

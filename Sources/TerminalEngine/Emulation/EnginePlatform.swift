@@ -1,22 +1,15 @@
 #if os(WASI)
-import FoundationEssentials
+import TerminalInterop
 #else
 import Foundation
 #endif
 
 /// Monotonic clock for incremental work budgets and timestamps across Darwin and WASI.
 enum EngineClock {
-  #if os(WASI)
-  private static let origin = ContinuousClock.now
-  #endif
-
   @inline(__always)
   static var uptimeNanoseconds: UInt64 {
     #if os(WASI)
-    let elapsed = origin.duration(to: .now).components
-    let seconds = UInt64(max(0, elapsed.seconds))
-    let nanoseconds = UInt64(max(0, elapsed.attoseconds / 1_000_000_000))
-    return seconds &* 1_000_000_000 &+ nanoseconds
+    return helge_terminal_wasi_monotonic_ns()
     #else
     return DispatchTime.now().uptimeNanoseconds
     #endif

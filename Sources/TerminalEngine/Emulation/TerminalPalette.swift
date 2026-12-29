@@ -367,4 +367,19 @@ extension TerminalPalette {
     if cursorOverridden { commands.append(["12", cursor.oscValue]) }
     return commands
   }
+
+  #if os(WASI)
+  var defaultForegroundRGB: UInt32 { defaultForeground.packed }
+  var defaultBackgroundRGB: UInt32 { defaultBackground.packed }
+  var hasSpecialPresentationStyles: Bool { specialEnabled.contains(true) }
+
+  func fillPackedPalette(_ target: inout [UInt32]) {
+    if target.count != entries.count {
+      target = [UInt32](repeating: 0, count: entries.count)
+    }
+    for i in 0..<entries.count {
+      target[i] = entries[i].packed
+    }
+  }
+  #endif
 }

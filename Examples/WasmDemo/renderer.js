@@ -1,6 +1,8 @@
 // HiDPI Canvas 2D renderer + keyboard/mouse/selection controller for WasmTerminal.
 
 const MONO_STACK = '"Obel Mono", "Symbols Nerd Font Mono", ui-monospace, "SF Mono", Menlo, monospace';
+const ASCII_CHARS = Array.from({ length: 128 }, (_, i) => String.fromCharCode(i));
+const INLINE_SCALAR_BIT = 1 << 25;
 
 const hexCache = new Map();
 function rgbHex(rgb) {
@@ -479,9 +481,16 @@ export class TerminalCanvasView {
           continue;
         }
 
-        if (textLen > 0 && !conceal && (!blink || this.blinkOn)) {
-          const textOff = dv.getUint32(off + 16, true);
-          const text = snap.readStr(textOff, textLen);
+        const isInlineScalar = (packedAttrs & INLINE_SCALAR_BIT) !== 0;
+        if ((isInlineScalar || textLen > 0) && !conceal && (!blink || this.blinkOn)) {
+          let text;
+          if (isInlineScalar) {
+            const cp = dv.getUint32(off + 16, true);
+            text = cp < 128 ? ASCII_CHARS[cp] : String.fromCodePoint(cp);
+          } else {
+            const textOff = dv.getUint32(off + 16, true);
+            text = snap.readStr(textOff, textLen);
+          }
           if (text !== " ") {
             const fontSpec = `${italic ? "italic " : ""}${bold ? "700" : "400"} ${this.fontSize}px ${MONO_STACK}`;
             if (fontSpec !== currentFont) {

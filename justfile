@@ -73,7 +73,7 @@ logs:
 @update-rehearsal *args: _dev
     target/native/dev update-rehearsal "$@"
 
-# Build TerminalEngine for WebAssembly (wasm32-unknown-wasip1)
+# Build optimized TerminalEngine for WebAssembly (wasm-opt -O3 + bloat guard)
 [group('build')]
 @wasm-build *args: _dev
     target/native/dev wasm-demo --build-only "$@"
@@ -124,6 +124,11 @@ fmt: _dev
 [group('check')]
 @lint: _dev
     target/native/dev sources check
+
+# Verify Wasm build, bloat guard, size budget, and runtime exports
+[group('check')]
+@wasm-check *args: _dev
+    target/native/dev wasm-demo --check "$@"
 
 # Verify bundle plist, terminfo, and signature
 [group('check')]

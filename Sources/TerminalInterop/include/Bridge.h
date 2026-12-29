@@ -13,6 +13,19 @@ static inline int helge_terminal_graphics_shm_open(const char *name,int flags,ui
   return shm_open(name,flags,(mode_t)mode);
 }
 #endif
+#elif defined(__wasi__)
+#include <stdlib.h>
+#include <time.h>
+/* Avoid Swift Concurrency's ContinuousClock and Foundation UUID on WASI so
+ * TerminalWasm stays free of libswift_Concurrency and FoundationEssentials. */
+static inline uint64_t helge_terminal_wasi_monotonic_ns(void) {
+  struct timespec ts;
+  if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+  return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+static inline void helge_terminal_wasi_random_bytes(void *buf, size_t len) {
+  arc4random_buf(buf, len);
+}
 #endif
 typedef struct Terminal Terminal;
 uint32_t helge_terminal_abi_version(void);

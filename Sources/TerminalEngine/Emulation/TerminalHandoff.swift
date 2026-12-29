@@ -1,6 +1,4 @@
-#if os(WASI)
-import FoundationEssentials
-#else
+#if !os(WASI)
 import Foundation
 #endif
 
@@ -71,9 +69,12 @@ struct TerminalHandoffState: Codable, Equatable {
 // state is laid over an encoded default state, so a new field needs no
 // decoder code. The version is required. A wrong type still fails the decode.
 extension TerminalHandoffState {
+  #if os(WASI)
+  private struct UnsupportedError: Error {}
+  #endif
   static func decode(_ data: Data) throws -> Self {
     #if os(WASI)
-    return try JSONDecoder().decode(Self.self, from: data)
+    throw UnsupportedError()
     #else
     func merge(_ base: Any, _ new: Any) -> Any {
       guard let base = base as? [String: Any], let new = new as? [String: Any] else { return new }

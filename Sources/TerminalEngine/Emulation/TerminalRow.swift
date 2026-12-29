@@ -1,6 +1,4 @@
-#if os(WASI)
-import FoundationEssentials
-#else
+#if !os(WASI)
 import Foundation
 #endif
 
@@ -830,30 +828,127 @@ struct TerminalRow: Equatable {
     slot.style = storage.intern(source.storage.style(slot.style))
     storage.setSlot(slot, payload: source.storage.payload(at: sourceIndex), at: index)
   }
-  // Width-one stored cells can move together without Unicode reclassification
-  // or changing any style/link/protection metadata, and so can the cells of
-  // scaled text. Wide and clipped atoms deliberately stop the run and remain
-  // with the reflow atom owner.
+  // Width-one stored cells and intact unclipped wide pairs can move together
+  // without Unicode reclassification or changing any style/link/protection
+  // metadata, and so can the cells of scaled text. Clipped wide atoms and
+  // boundary-straddling wide pairs remain with the reflow atom owner.
   func unchangedReflowRun(from start: Int, until limit: Int) -> Range<Int> {
-    let slots = storage.slots
-    let limit = min(limit, slots.count)
-    var end = start
-    while end < limit {
-      let slot = slots[end]
-      // Ordinary text first: nearly every cell is one.
-      if slot.hasScalar {
-        guard slot.kind == 1 && slot.flags & 1 == 0 else { break }
-        end += 1
-      } else if slot.scale != nil {
-        // Scaled text moves whole by horizontal run: a run that would not all
-        // fit is left to the atom owner, which wraps before it (or drops it if
-        // wider than the screen).
-        guard hasScaledText(at: end), let run = scaledRun(at: end)?.count, end + run <= limit else { break }
-        end += run
-      } else if slots[end].kind == 1 && slots[end].flags & 1 == 0 { end += 1 }
-      else { break }
+    let end = storage.slots.withUnsafeBufferPointer { slots -> Int in
+      let bound = min(limit, slots.count)
+      var pos = start
+      while pos < bound {
+        let slot = slots[pos]
+        // Ordinary text first: nearly every cell is one.
+        if slot.hasScalar {
+          let kind = slot.kind
+          if kind == 1 && (slot.flags & 1) == 0 {
+            pos &+= 1
+            continue
+          }
+          if kind == 2 && (slot.flags & 1) == 0 && pos &+ 1 < bound {
+            let next = slots[pos &+ 1]
+            if next.kind == 3 && !next.hasScalar && next.scalar == 0 && !next.hasPayload && (next.flags & 1) == 0 {
+              pos &+= 2
+              continue
+            }
+          }
+          break
+        } else if slot.scale != nil {
+          // Scaled text moves whole by horizontal run: a run that would not all
+          // fit is left to the atom owner, which wraps before it (or drops it if
+          // wider than the screen).
+          guard hasScaledText(at: pos), let run = scaledRun(at: pos)?.count, pos + run <= bound else { break }
+          pos &+= run
+        } else if slot.kind == 1 && (slot.flags & 1) == 0 {
+          pos &+= 1
+        } else if slot.kind == 2 && (slot.flags & 1) == 0 && pos &+ 1 < bound {
+          let next = slots[pos &+ 1]
+          if next.kind == 3 && !next.hasScalar && next.scalar == 0 && !next.hasPayload && (next.flags & 1) == 0 {
+            pos &+= 2
+          } else {
+            break
+          }
+        } else {
+          break
+        }
+      }
+      return pos
     }
     return start..<end
+  }
+
+  /// Fast-path packing-plan scan for a row with no scaled text and no
+  /// cursor/saved/prompt/selection boundaries inside it.
+  func planSimpleReflow(
+    end: Int,
+    targetColumns: Int,
+    plannedColumn: inout Int,
+    plannedPayloadBytes: inout UInt64,
+    plannedSparseCells: inout Int,
+    onWrap: (UInt64, Int) -> Void
+  ) {
+    let hasPayloads = !storage.payloads.isEmpty
+    storage.slots.withUnsafeBufferPointer { slots in
+      let bound = min(end, slots.count)
+      var cell = 0
+      while cell < bound {
+        let slot = slots[cell]
+        let kind = slot.kind
+        if kind == 3 || kind == 4 {
+          cell &+= 1
+          continue
+        }
+        let nominal = (kind == 2 || (slot.flags & 1) != 0) ? 2 : 1
+        let width = nominal < targetColumns ? nominal : targetColumns
+        if plannedColumn &+ width > targetColumns {
+          onWrap(plannedPayloadBytes, plannedSparseCells)
+          plannedColumn = 0
+          plannedPayloadBytes = 0
+          plannedSparseCells = 0
+        }
+        if kind != 0 {
+          if !hasPayloads || !slot.hasPayload {
+            if slot.hasScalar {
+              plannedPayloadBytes &+= UInt64(Self.utf8Length(of: slot.scalar))
+            }
+            if width == 2 && hasPayloads && kind == 2 && cell &+ 1 < slots.count && slots[cell &+ 1].kind == 3 && slots[cell &+ 1].hasPayload {
+              let cont = reflowCellStorage(at: cell &+ 1)
+              plannedPayloadBytes &+= cont.linkBytes
+              if cont.hasLink { plannedSparseCells &+= 1 }
+            }
+          } else {
+            let st = reflowCellStorage(at: cell)
+            plannedPayloadBytes &+= st.textBytes &+ st.linkBytes
+            if st.sparse { plannedSparseCells &+= 1 }
+            if width == 2 {
+              let cont = (kind == 2 && cell &+ 1 < slots.count && slots[cell &+ 1].kind == 3)
+                ? reflowCellStorage(at: cell &+ 1) : st
+              plannedPayloadBytes &+= cont.linkBytes
+              if cont.hasLink { plannedSparseCells &+= 1 }
+            }
+          }
+        }
+        plannedColumn &+= width
+        cell &+= (kind == 2 ? 2 : 1)
+      }
+    }
+  }
+
+  /// One past the rightmost column carrying either non-empty content or a
+  /// non-default background color. Scans right-to-left directly on packed slots.
+  var reflowExtent: Int {
+    let styles = storage.styles
+    return storage.slots.withUnsafeBufferPointer { slots -> Int in
+      var i = slots.count &- 1
+      while i >= 0 {
+        let slot = slots[i]
+        if slot.kind != 0 || (slot.style != 0 && styles[Int(slot.style) &- 1].background != 0) {
+          return i &+ 1
+        }
+        i &-= 1
+      }
+      return 0
+    }
   }
   /// The cells that must stay together from `index` on when rows are
   /// rewrapped to `columns`: a horizontal run of scaled text from its head
@@ -876,18 +971,40 @@ struct TerminalRow: Equatable {
   mutating func copyCells(from source: TerminalRow, range: Range<Int>, to destination: Int) {
     guard !range.isEmpty else { return }
     ensureUniqueForCellEdit()
-    let target = destination..<(destination + range.count)
+    let count = range.count
+    let target = destination..<(destination + count)
     observeSelectionWrite(target)
     // Style indices are row-local: translate each source index once per run.
+    let srcStorage = source.storage
+    let dstStorage = storage
+    if srcStorage.payloads.isEmpty && dstStorage.payloads.isEmpty {
+      var sourceStyle: UInt16 = 0
+      var targetStyle: UInt16 = 0
+      let lower = range.lowerBound
+      srcStorage.slots.withUnsafeBufferPointer { srcSlots in
+        dstStorage.slots.withUnsafeMutableBufferPointer { dstSlots in
+          for offset in 0..<count {
+            var slot = srcSlots[lower &+ offset]
+            if slot.style != sourceStyle {
+              sourceStyle = slot.style
+              targetStyle = sourceStyle == 0 ? 0 : dstStorage.intern(srcStorage.style(sourceStyle))
+            }
+            slot.style = targetStyle
+            dstSlots[destination &+ offset] = slot
+          }
+        }
+      }
+      return
+    }
     var sourceStyle: UInt16 = 0, targetStyle: UInt16 = 0
-    for offset in 0..<range.count {
-      var slot = source.storage.slots[range.lowerBound + offset]
+    for offset in 0..<count {
+      var slot = srcStorage.slots[range.lowerBound + offset]
       if slot.style != sourceStyle {
         sourceStyle = slot.style
-        targetStyle = storage.intern(source.storage.style(sourceStyle))
+        targetStyle = dstStorage.intern(srcStorage.style(sourceStyle))
       }
       slot.style = targetStyle
-      storage.setSlot(slot, payload: source.storage.payload(at: range.lowerBound + offset), at: destination + offset)
+      dstStorage.setSlot(slot, payload: srcStorage.payload(at: range.lowerBound + offset), at: destination + offset)
     }
   }
   mutating func setKind(_ kind: UInt8, at index: Int) { observeSelectionWrite(index..<(index + 1)); ensureUniqueForCellEdit(); storage.slots[index].kind = kind }
@@ -1418,3 +1535,203 @@ struct TerminalRow: Equatable {
     return true
   }
 }
+
+#if os(WASI)
+struct PackedWasmStyle {
+  var fg: UInt32
+  var bgPacked: UInt32
+  var ulPacked: UInt32
+  var attrBits: UInt32
+}
+
+extension TerminalRow {
+  @inline(__always)
+  private static func resolveWasmColor(
+    _ packed: UInt32, palette: UnsafeBufferPointer<UInt32>, fallback: UInt32
+  ) -> (rgb: UInt32, isDefault: Bool) {
+    let tag = packed >> 24
+    if tag == 2 { return (packed & 0x00FF_FFFF, false) }
+    if tag == 1 {
+      let idx = Int(packed & 0xFF)
+      return (idx < palette.count ? palette[idx] : fallback, false)
+    }
+    return (fallback, true)
+  }
+
+  @inline(__always)
+  private static func packWasmStyle(
+    _ original: TerminalStyle,
+    palette: TerminalPalette,
+    hasSpecial: Bool,
+    paletteRGB: UnsafeBufferPointer<UInt32>,
+    defaultFg: UInt32,
+    defaultBg: UInt32,
+    reverseVideo: Bool
+  ) -> PackedWasmStyle {
+    let style = hasSpecial ? palette.presentationStyle(original) : original
+    let rFg = resolveWasmColor(style.foreground, palette: paletteRGB, fallback: defaultFg)
+    let rBg = resolveWasmColor(style.background, palette: paletteRGB, fallback: defaultBg)
+    var fg = rFg.rgb
+    var bg = rBg.rgb
+    var bgIsDefault = rBg.isDefault
+    if ((style.flags & 8) != 0) != reverseVideo {
+      let tmp = fg; fg = bg; bg = tmp
+      bgIsDefault = false
+    }
+    if (style.flags & 2) != 0 {
+      let r = (((fg >> 16) & 0xFF) &* 166) >> 8
+      let g = (((fg >> 8) & 0xFF) &* 166) >> 8
+      let b = ((fg & 0xFF) &* 166) >> 8
+      fg = (r << 16) | (g << 8) | b
+    }
+    let bgPacked = bg | (bgIsDefault ? 0x0100_0000 : 0)
+    let rUL = resolveWasmColor(style.underline, palette: paletteRGB, fallback: fg)
+    let ulPacked = rUL.rgb | (rUL.isDefault ? 0x0100_0000 : 0)
+    let attrBits = (UInt32(style.underlineKind) << 8) | (UInt32(style.flags & 0xFF) << 16)
+    return PackedWasmStyle(fg: fg, bgPacked: bgPacked, ulPacked: ulPacked, attrBits: attrBits)
+  }
+
+  /// Packs this row's slots directly into TWB1 32-byte cell records without
+  /// building intermediate `CellSnapshot` / `String` values. Single-scalar
+  /// cells set bit 25 (`inlineScalar`) and store the scalar directly at +16.
+  func packWasmCells(
+    into dest: UnsafeMutableRawPointer,
+    palette: TerminalPalette,
+    hasSpecial: Bool,
+    paletteRGB: UnsafeBufferPointer<UInt32>,
+    defaultFg: UInt32,
+    defaultBg: UInt32,
+    reverseVideo: Bool,
+    defaultStyle: PackedWasmStyle,
+    styleScratch: inout [PackedWasmStyle],
+    stringBytes: inout ContiguousArray<UInt8>,
+    linkIntern: inout [String: (offset: UInt32, len: UInt16)]
+  ) {
+    let rowFlagBits: UInt32 = softWrapped ? (1 << 24) : 0
+    let rowStyles = storage.styles
+    if !rowStyles.isEmpty {
+      styleScratch.removeAll(keepingCapacity: true)
+      styleScratch.append(defaultStyle)
+      for s in rowStyles {
+        styleScratch.append(
+          Self.packWasmStyle(
+            s, palette: palette, hasSpecial: hasSpecial,
+            paletteRGB: paletteRGB, defaultFg: defaultFg, defaultBg: defaultBg,
+            reverseVideo: reverseVideo))
+      }
+    }
+
+    let hasPayloads = !storage.payloads.isEmpty
+    let textEntries = storage.payloads.texts
+    let linkEntries = storage.payloads.links
+    let hasLinks = !linkEntries.isEmpty
+
+    storage.slots.withUnsafeBufferPointer { slots in
+      styleScratch.withUnsafeBufferPointer { stylesBuf in
+        let stylePtr = stylesBuf.baseAddress
+        let styleCount = stylesBuf.count
+        let count = slots.count
+        if !hasPayloads {
+          // Fast path: pure scalar/empty row (99%+ of terminal output).
+          for col in 0..<count {
+            let slot = slots[col]
+            let sIdx = Int(slot.style)
+            let st = (sIdx == 0 || sIdx >= styleCount) ? defaultStyle : stylePtr![sIdx]
+            let kind = slot.kind
+            let isInline = slot.hasScalar && kind != 3
+            let attrs = st.attrBits | UInt32(kind) | rowFlagBits | (isInline ? (1 << 25) : 0)
+            let off = col &* 32
+            dest.storeBytes(of: st.fg, toByteOffset: off, as: UInt32.self)
+            dest.storeBytes(of: st.bgPacked, toByteOffset: off &+ 4, as: UInt32.self)
+            dest.storeBytes(of: st.ulPacked, toByteOffset: off &+ 8, as: UInt32.self)
+            dest.storeBytes(of: attrs, toByteOffset: off &+ 12, as: UInt32.self)
+            dest.storeBytes(of: isInline ? slot.scalar : UInt32(0), toByteOffset: off &+ 16, as: UInt32.self)
+            dest.storeBytes(of: UInt32(0), toByteOffset: off &+ 20, as: UInt32.self)
+            dest.storeBytes(of: UInt32(0), toByteOffset: off &+ 24, as: UInt32.self)
+            let scaleRaw: UInt32 = slot.hasScalar ? 0 : (slot.scalar != 0 ? (slot.scale?.raw ?? 0) : 0)
+            dest.storeBytes(of: scaleRaw, toByteOffset: off &+ 28, as: UInt32.self)
+          }
+          return
+        }
+
+        // General path: row contains multi-scalar clusters, OSC 8 links, or OSC 66 scaled text.
+        var textCursor = 0
+        var linkCursor = 0
+        for col in 0..<count {
+          let slot = slots[col]
+          let sIdx = Int(slot.style)
+          let st = (sIdx == 0 || sIdx >= styleCount) ? defaultStyle : stylePtr![sIdx]
+          let kind = slot.kind
+
+          var payloadText: String? = nil
+          var link: String? = nil
+          if slot.hasPayload {
+            while textCursor < textEntries.count && textEntries[textCursor].column < col {
+              textCursor &+= 1
+            }
+            if textCursor < textEntries.count && textEntries[textCursor].column == col {
+              payloadText = textEntries[textCursor].text
+              textCursor &+= 1
+            }
+            if hasLinks {
+              while linkCursor < linkEntries.count && linkEntries[linkCursor].column < col {
+                linkCursor &+= 1
+              }
+              if linkCursor < linkEntries.count && linkEntries[linkCursor].column == col {
+                link = linkEntries[linkCursor].link
+                linkCursor &+= 1
+              }
+            }
+          }
+
+          var isInline = false
+          var word4: UInt32 = 0 // inline scalar OR string table offset
+          var textLen: UInt16 = 0
+          if kind != 3 {
+            if let text = payloadText, !text.isEmpty {
+              word4 = UInt32(stringBytes.count)
+              let utf8 = text.utf8
+              let clamped = min(utf8.count, Int(UInt16.max))
+              stringBytes.append(contentsOf: utf8.prefix(clamped))
+              textLen = UInt16(clamped)
+            } else if slot.hasScalar {
+              isInline = true
+              word4 = slot.scalar
+            }
+          }
+
+          var linkOff: UInt32 = 0
+          var linkLen: UInt16 = 0
+          if let link, !link.isEmpty {
+            if let existing = linkIntern[link] {
+              linkOff = existing.offset
+              linkLen = existing.len
+            } else {
+              let off = UInt32(stringBytes.count)
+              let utf8 = link.utf8
+              let clamped = min(utf8.count, Int(UInt16.max))
+              stringBytes.append(contentsOf: utf8.prefix(clamped))
+              let entry = (off, UInt16(clamped))
+              linkIntern[link] = entry
+              linkOff = off
+              linkLen = UInt16(clamped)
+            }
+          }
+
+          let attrs = st.attrBits | UInt32(kind) | rowFlagBits | (isInline ? (1 << 25) : 0)
+          let scaleRaw: UInt32 = slot.hasScalar ? 0 : (slot.scalar != 0 ? (slot.scale?.raw ?? 0) : 0)
+          let off = col &* 32
+          dest.storeBytes(of: st.fg, toByteOffset: off, as: UInt32.self)
+          dest.storeBytes(of: st.bgPacked, toByteOffset: off &+ 4, as: UInt32.self)
+          dest.storeBytes(of: st.ulPacked, toByteOffset: off &+ 8, as: UInt32.self)
+          dest.storeBytes(of: attrs, toByteOffset: off &+ 12, as: UInt32.self)
+          dest.storeBytes(of: word4, toByteOffset: off &+ 16, as: UInt32.self)
+          dest.storeBytes(of: UInt32(textLen) | (UInt32(linkLen) << 16), toByteOffset: off &+ 20, as: UInt32.self)
+          dest.storeBytes(of: linkOff, toByteOffset: off &+ 24, as: UInt32.self)
+          dest.storeBytes(of: scaleRaw, toByteOffset: off &+ 28, as: UInt32.self)
+        }
+      }
+    }
+  }
+}
+#endif

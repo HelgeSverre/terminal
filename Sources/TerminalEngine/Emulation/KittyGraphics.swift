@@ -1,6 +1,4 @@
-#if os(WASI)
-import FoundationEssentials
-#else
+#if !os(WASI)
 import Foundation
 #endif
 
@@ -888,7 +886,7 @@ final class KittyGraphicsStore {
       case "f":
         guard ["8", "16", "24", "100"].contains(value) else { return nil }
       case "t": guard ["f", "t", "s"].contains(value) else { return nil } // d is the default.
-      case "d": guard value.count == 1, value != "a", "AiInNcCpPqQrRxXyYzZfF".contains(value) else { return nil }
+      case "d": guard value.count == 1, let ch = value.first, ch != "a", "AiInNcCpPqQrRxXyYzZfF".contains(ch) else { return nil }
       case "o": guard value == "z" else { return nil }
       case "C", "U": guard value == "1" else { return nil }
       case "X" where feature == "f": guard value == "1" else { return nil }

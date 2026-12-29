@@ -1,14 +1,15 @@
 # Helge Terminal — WebAssembly Browser Demo
 
-An experimental WebAssembly build of `TerminalEngine` (`wasm32-unknown-wasip1`, using `FoundationEssentials`) paired with a zero-dependency HiDPI Canvas 2D browser frontend.
+An experimental WebAssembly build of `TerminalEngine` (`wasm32-unknown-wasip1`, zero Foundation/Concurrency runtime dependencies) paired with a zero-dependency HiDPI Canvas 2D browser frontend.
 
 ## Quick start
 
-1. Install the matching Swift 6.4.4 WebAssembly SDK (one time):
+1. Install the matching Swift 6.4.4 WebAssembly SDK and `binaryen` (`wasm-opt`, one time):
 
    ```shell
    swift sdk install https://download.swift.org/swift-6.4.4-release/wasm-sdk/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE_wasm.artifactbundle.tar.gz \
      --checksum 01e9c7af493f398d545050d5279901fff0fd9f3d0bd2fb345fd5ea862063a734
+   brew install binaryen
    ```
 
 2. Build `TerminalWasm.wasm` and launch the demo server:
@@ -17,7 +18,14 @@ An experimental WebAssembly build of `TerminalEngine` (`wasm32-unknown-wasip1`, 
    just wasm-demo
    ```
 
-   This compiles `TerminalWasm.wasm` in release mode (`--strip-all --gc-sections`), serves this directory on `http://127.0.0.1:8787/`, and exposes an optional loopback-only WebSocket PTY bridge at `ws://127.0.0.1:8787/pty` so you can also attach a real local `zsh` session.
+   This compiles `TerminalWasm.wasm` in release mode (`-disable-reflection-metadata`, `-disable-implicit-string-processing-module-import`, `--strip-all`, `--gc-sections`), checks the link map against forbidden runtime libraries, runs `wasm-opt -O3` to produce `dist/wasm/TerminalWasm.wasm` (~4.47 MB raw / ~1.44 MB brotli), serves this directory on `http://127.0.0.1:8787/`, and exposes an optional loopback-only WebSocket PTY bridge at `ws://127.0.0.1:8787/pty` so you can also attach a real local `zsh` session.
+
+3. Verify build guardrails, size budgets, and runtime exports, or run head-to-head benchmarks:
+
+   ```shell
+   just wasm-check
+   just benchmark-wasm
+   ```
 
 ## What runs inside WebAssembly
 

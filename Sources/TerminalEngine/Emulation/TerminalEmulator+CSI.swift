@@ -1,6 +1,4 @@
-#if os(WASI)
-import FoundationEssentials
-#else
+#if !os(WASI)
 import Foundation
 #endif
 
@@ -90,21 +88,40 @@ extension TerminalEmulator {
   /// Whether the command with this final byte, and the private marker and
   /// intermediate byte found in `raw`, is one `handleCSI` carries out.
   static func implementsCSI(final: UInt8, raw: [UInt8]) -> Bool {
-    let marker = raw.first.flatMap { (0x3c...0x3f).contains($0) ? $0 : nil }
-    let intermediates = raw.filter { (0x20...0x2f).contains($0) }
+    var marker: UInt8? = nil
+    var intermediate: UInt8? = nil
     // A marker anywhere but first, or more than one intermediate, is no
     // command this terminal knows.
-    guard !raw.dropFirst().contains(where: { (0x3c...0x3f).contains($0) }), intermediates.count <= 1 else { return false }
-    switch (marker, intermediates.first) {
+    for i in 0..<raw.count {
+      let b = raw[i]
+      if b >= 0x3c && b <= 0x3f {
+        if i == 0 { marker = b } else { return false }
+      } else if b >= 0x20 && b <= 0x2f {
+        if intermediate == nil { intermediate = b } else { return false }
+      }
+    }
+    switch (marker, intermediate) {
     case (nil, nil): return true
     // DECSED and DECSEL, DEC private modes, DSR, the keyboard-flags query.
-    case (0x3f, nil): return [0x4a, 0x4b, 0x68, 0x6c, 0x6d, 0x6e, 0x72, 0x73, 0x75].contains(final)
+    case (0x3f, nil):
+      switch final {
+      case 0x4a, 0x4b, 0x68, 0x6c, 0x6d, 0x6e, 0x72, 0x73, 0x75: return true
+      default: return false
+      }
     // Keyboard flags (set, push, pop); secondary device attributes.
     case (0x3d, nil), (0x3c, nil): return final == 0x75
-    case (0x3e, nil): return [0x75, 0x63, 0x6d, 0x6e, 0x71].contains(final)
+    case (0x3e, nil):
+      switch final {
+      case 0x75, 0x63, 0x6d, 0x6e, 0x71: return true
+      default: return false
+      }
     // DECSTR, DECSCA, DECSCUSR, DECRQM for an ANSI or a private mode.
     case (nil, 0x21): return final == 0x70
-    case (nil, 0x24): return [0x70, 0x76, 0x78, 0x7a, 0x7b].contains(final)
+    case (nil, 0x24):
+      switch final {
+      case 0x70, 0x76, 0x78, 0x7a, 0x7b: return true
+      default: return false
+      }
     case (nil, 0x22), (nil, 0x20): return final == 0x71
     case (0x3f, 0x24): return final == 0x70
     // DECRQCRA.
