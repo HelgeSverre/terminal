@@ -5,6 +5,8 @@ import TerminalEngine
 public struct TerminalSessionConfiguration: Equatable, Sendable {
   /// Maximum number of scrollback rows retained above the viewport (clamped to `0...50_000`).
   public let historyRows: Int
+  /// Maximum accounted history bytes per session, clamped at zero.
+  public let historyBytes: Int
   /// Whether sending keyboard input jumps the viewport back to live output.
   public let followTailOnInput: Bool
   /// The colors the terminal starts with. The view draws its cursor and
@@ -20,14 +22,15 @@ public struct TerminalSessionConfiguration: Equatable, Sendable {
   public var graphemeClustering = true
   package let selectionWordProfile: TerminalSelectionWordProfile
   /// Creates a session configuration with optional scrollback, scroll-on-input, color scheme, and identity settings.
-  public init(historyRows: Int = 50_000, followTailOnInput: Bool = true,
+  public init(historyRows: Int = 50_000, historyBytes: Int = 64 * 1024 * 1024, followTailOnInput: Bool = true,
               colors: TerminalColorScheme = .standard, identity: TerminalIdentity = .helgeTerminal) {
-    self.init(historyRows: historyRows, followTailOnInput: followTailOnInput, selectionWordProfile: .standard)
+    self.init(historyRows: historyRows, historyBytes: historyBytes, followTailOnInput: followTailOnInput, selectionWordProfile: .standard)
     self.colors = colors
     self.identity = identity
   }
-  package init(historyRows: Int = 50_000, followTailOnInput: Bool = true,
+  package init(historyRows: Int = 50_000, historyBytes: Int = 64 * 1024 * 1024, followTailOnInput: Bool = true,
                selectionWordProfile: TerminalSelectionWordProfile) {
+    self.historyBytes = max(0, historyBytes)
     self.historyRows = min(50_000, max(0, historyRows))
     self.followTailOnInput = followTailOnInput
     self.selectionWordProfile = selectionWordProfile

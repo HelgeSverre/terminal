@@ -97,7 +97,7 @@ extension TerminalSession {
       // at the placeholder 80-column size can wrap twice as many physical
       // rows and evict the oldest half before a 160-column pane is resized.
       let value = initialRecoveryConfiguration ?? configuration
-      core.setHistoryLimit(value.historyRows)
+      core.setHistoryLimits(rows: value.historyRows, bytes: value.historyBytes)
       core.setGraphemeClusteringDefault(value.graphemeClustering)
       guard core.resize(columns: columns, rows: rows, cellWidth: max(0, cellWidth), cellHeight: max(0, cellHeight)) else {
         return fail(.engineUnavailable, "Unable to prepare restored terminal grid")

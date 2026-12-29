@@ -62,3 +62,16 @@ session.onEnd = { end in
 - ``HistorySearchOutcome``
 - ``HistorySearchPosition``
 - ``TerminalDownloadRequest``
+
+## Sizing scrollback
+
+`TerminalSessionConfiguration(historyRows: 10_000, historyBytes: 128 * 1024 * 1024)`
+allows 128 MiB. At 160 columns the base charge for 10,000 full rows is
+102,720,000 bytes. Leave room for text and links. Check actual retention with
+`session.historyUsage { print($0 as Any) }` or `terminal.historyUsage` on a
+HeadlessTerminal. Both start with 50,000 rows and 64 MiB. The first cap reached
+evicts the oldest rows. Rows clamp to 0...50,000 and bytes to 0...Int.max.
+Zero for either disables history. Apply new limits using session configuration
+or `terminal.setHistoryLimits(rows:bytes:)`. Increasing a limit cannot recover
+evicted rows. Checkpoint I/O and images have independent limits. The app accepts
+`--history-limit` and `--history-byte-limit` for reproducible runs.

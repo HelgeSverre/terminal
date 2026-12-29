@@ -10,7 +10,7 @@ extension TerminalSession {
     guard let core else { Darwin.close(handoff.descriptor); return }
     let value = initialRecoveryConfiguration ?? configuration
     initialRecoveryConfiguration = nil
-    core.setHistoryLimit(value.historyRows)
+    core.setHistoryLimits(rows: value.historyRows, bytes: value.historyBytes)
     core.setGraphemeClusteringDefault(value.graphemeClustering)
     let terminal = handoff.terminal
     guard core.resize(columns: terminal.columns, rows: terminal.rows,

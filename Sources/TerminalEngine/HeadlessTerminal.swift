@@ -129,12 +129,22 @@ public final class HeadlessTerminal {
   /// Current grid height in rows.
   public private(set) var rows: Int
 
+  /// Current retention after row and byte eviction.
+  public var historyUsage: TerminalHistoryUsage { core.historyUsage }
+
+  /// Apply both caps together, evicting the oldest rows first. Zero disables history.
+  public func setHistoryLimits(rows: Int, bytes: Int) {
+    core.setHistoryLimits(rows: rows, bytes: bytes)
+  }
+
   /// Fails for a grid outside 1 to 4,096 columns and rows, or of more than
   /// 1,048,576 cells.
-  public init?(columns: Int = 80, rows: Int = 24, identity: TerminalIdentity = .helgeTerminal) {
+  public init?(columns: Int = 80, rows: Int = 24, identity: TerminalIdentity = .helgeTerminal,
+               historyRows: Int = 50_000, historyBytes: Int = 64 * 1024 * 1024) {
     guard columns > 0, rows > 0, columns <= 4096, rows <= 4096, columns <= 1_048_576 / rows else { return nil }
     self.core = TerminalEmulator(columns: columns, rows: rows)
     self.core.setIdentity(identity)
+    core.setHistoryLimits(rows: historyRows, bytes: historyBytes)
     self.columns = columns
     self.rows = rows
   }
