@@ -7,7 +7,7 @@ package struct ClipboardItem: Equatable, Sendable {
   /// The MIME type of text, which OSC 52 writes and C hosts receive.
   package static let plainText = "text/plain"
   package let mime: String
-  package let data: Data
+  package var data: Data
   package init(mime: String, data: Data) { self.mime = mime; self.data = data }
   package static func text(_ data: Data) -> Self { Self(mime: plainText, data: data) }
 }
@@ -18,9 +18,10 @@ extension [ClipboardItem] {
 }
 
 /// Kitty's clipboard protocol, OSC 5522: chunked writes of any MIME types
-/// and reads, which the host answers. Writes are bounded as OSC 52's are.
+/// and reads, which the host answers. Writes and reads have separate limits.
 package struct KittyClipboard {
-  package static let maximumBytes = OSC52Decoder.maximumDecodedBytes
+  package static let maximumBytes = 64 * 1024 * 1024
+  package static let maximumReadBytes = 1024 * 1024
   static let maximumTypes = 32
 
   /// A program's request to read the clipboard. With `types` nil it asks
@@ -32,7 +33,12 @@ package struct KittyClipboard {
     package let password: String?
   }
 
-  private enum Write { case idle, failed, receiving([ClipboardItem], aliases: [(target: String, alias: String)], bytes: Int) }
+  private final class Transfer {
+    var items: [ClipboardItem] = []
+    var aliases: [(target: String, alias: String)] = []
+    var bytes = 0
+  }
+  private enum Write { case idle, failed, receiving(Transfer) }
   private var write = Write.idle
 
   enum Outcome: Equatable {
@@ -56,51 +62,63 @@ package struct KittyClipboard {
     case "write":
       // macOS has one clipboard; there is no primary selection.
       guard fields["loc"] != "primary" else { write = .failed; return .reply(Self.status("write", "ENOSYS")) }
-      write = .receiving([], aliases: [], bytes: 0)
+      write = .receiving(Transfer())
       return .none
     case "wdata":
-      guard case .receiving(var items, let aliases, var bytes) = write else { return .none }
+      guard case .receiving(let transfer) = write else { return .none }
       guard let encodedType = fields["mime"] else {
         // The end of the transmission.
         write = .idle
+        let items = transfer.items
         var all = items
-        for (target, alias) in aliases {
+        for (target, alias) in transfer.aliases {
           if let data = items.first(where: { $0.mime == target })?.data, !all.contains(where: { $0.mime == alias }) {
+            transfer.bytes += data.count
+            guard transfer.bytes <= Self.maximumBytes else { return .reply(Self.status("write", "EFBIG")) }
             all.append(ClipboardItem(mime: alias, data: data))
           }
         }
         return all.isEmpty ? .reply(Self.status("write", "DONE")) : .write(all)
       }
-      guard let mime = Self.text(encodedType), let chunk = Data(base64Encoded: String(payload)) else {
+      guard let mime = Self.text(encodedType), (1...255).contains(mime.utf8.count),
+        let chunk = Data(base64Encoded: String(payload)) else {
         write = .failed
         return .reply(Self.status("write", "EINVAL"))
       }
-      bytes += chunk.count
-      guard bytes <= Self.maximumBytes else { write = .failed; return .reply(Self.status("write", "EFBIG")) }
-      if let last = items.last, last.mime == mime {
-        items[items.count - 1] = ClipboardItem(mime: mime, data: last.data + chunk)
+      transfer.bytes += chunk.count
+      guard transfer.bytes <= Self.maximumBytes else { write = .failed; return .reply(Self.status("write", "EFBIG")) }
+      let count = transfer.items.count
+      if transfer.items.last?.mime == mime {
+        transfer.items[count - 1].data.append(contentsOf: chunk)
       } else {
-        guard items.count < Self.maximumTypes else { write = .failed; return .reply(Self.status("write", "EINVAL")) }
-        items.append(ClipboardItem(mime: mime, data: chunk))
+        guard count + transfer.aliases.count < Self.maximumTypes else {
+          write = .failed
+          return .reply(Self.status("write", "EINVAL"))
+        }
+        transfer.items.append(ClipboardItem(mime: mime, data: chunk))
       }
-      write = .receiving(items, aliases: aliases, bytes: bytes)
       return .none
     case "walias":
-      guard case .receiving(let items, var aliases, let bytes) = write else { return .none }
-      guard let target = fields["mime"].flatMap(Self.text), let list = Self.text(payload) else {
+      guard case .receiving(let transfer) = write else { return .none }
+      guard let target = fields["mime"].flatMap(Self.text), (1...255).contains(target.utf8.count),
+        let list = Self.text(payload) else {
         write = .failed
         return .reply(Self.status("write", "EINVAL"))
       }
       for alias in list.split(whereSeparator: \.isWhitespace).prefix(Self.maximumTypes) {
-        aliases.append((target, String(alias)))
+        guard transfer.aliases.count + transfer.items.count < Self.maximumTypes,
+          (1...255).contains(alias.utf8.count) else {
+          write = .failed
+          return .reply(Self.status("write", "EINVAL"))
+        }
+        transfer.aliases.append((target, String(alias)))
       }
-      write = .receiving(items, aliases: aliases, bytes: bytes)
       return .none
     case "read":
       guard fields["loc"] != "primary" else { return .reply(Self.status("read", "ENOSYS")) }
       guard let list = Self.text(payload) else { return .reply(Self.status("read", "EINVAL")) }
       let types = list.split(whereSeparator: \.isWhitespace).prefix(Self.maximumTypes).map(String.init)
-      guard !types.isEmpty else { return .reply(Self.status("read", "EINVAL")) }
+      guard !types.isEmpty, types.allSatisfy({ $0.utf8.count <= 255 }) else { return .reply(Self.status("read", "EINVAL")) }
       // A password counts only with a name, as the protocol requires.
       let password = fields["name"] == nil ? nil : fields["pw"].flatMap(Self.text)
       return .read(Read(types: types == ["."] ? nil : types, password: password))
@@ -115,18 +133,18 @@ package struct KittyClipboard {
   package static func readReply(items: [ClipboardItem]?, password: String? = nil) -> Data {
     guard let items else { return Data(status("read", "EPERM").utf8) }
     let pw = password.map { ":pw=\(Data($0.utf8).base64EncodedString())" } ?? ""
-    var reply = "\u{1b}]5522;type=read:status=OK\(pw)\u{1b}\\"
+    var reply = Data("\u{1b}]5522;type=read:status=OK\(pw)\u{1b}\\".utf8)
     for item in items {
       let mime = Data(item.mime.utf8).base64EncodedString()
       var offset = 0
       repeat {
         let chunk = item.data[item.data.startIndex + offset ..< item.data.startIndex + min(item.data.count, offset + 4096)]
-        reply += "\u{1b}]5522;type=read:status=DATA:mime=\(mime)\(pw);\(Data(chunk).base64EncodedString())\u{1b}\\"
+        reply.append(contentsOf: "\u{1b}]5522;type=read:status=DATA:mime=\(mime)\(pw);\(Data(chunk).base64EncodedString())\u{1b}\\".utf8)
         offset += 4096
       } while offset < item.data.count
     }
-    reply += "\u{1b}]5522;type=read:status=DONE\(pw)\u{1b}\\"
-    return Data(reply.utf8)
+    reply.append(contentsOf: "\u{1b}]5522;type=read:status=DONE\(pw)\u{1b}\\".utf8)
+    return reply
   }
   /// What a program in mode 5522 receives when the user pastes: the MIME
   /// types on the clipboard and a password that reads them once, unasked.

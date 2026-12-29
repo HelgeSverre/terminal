@@ -126,6 +126,7 @@ package final class TerminalEmulator {
   /// Clipboard writes not yet taken by the host: OSC 52's text, or the
   /// MIME types of an OSC 5522 write.
   @exclusivity(unchecked) var clipboardRequests: [(UInt64, [ClipboardItem])] = []
+  @exclusivity(unchecked) var clipboardCosts: [UInt64: Int] = [:]
   @exclusivity(unchecked) var kittyClipboard = KittyClipboard()
   /// OSC 5522 reads waiting for the host; the session answers them.
   @exclusivity(unchecked) var clipboardReads: [KittyClipboard.Read] = []
@@ -1228,6 +1229,7 @@ package final class TerminalEmulator {
     clipboardRequests.removeAll(keepingCapacity: true)
     clipboardReads.removeAll()
     pendingClipboardRequests.removeAll()
+    clipboardCosts.removeAll()
     reset()
     pendingCommandEvents.removeAll(keepingCapacity: pendingCommandEvents.capacity <= Self.maximumCommandEvents)
     customOSC.clearQueue()
@@ -1440,6 +1442,7 @@ package final class TerminalEmulator {
   /// Retires a write the host decided on. An OSC 5522 write is answered.
   package func completeClipboardRequest(_ requestID: UInt64, allowed: Bool = true) -> Bool {
     guard let kitty = pendingClipboardRequests.removeValue(forKey: requestID) else { return false }
+    clipboardCosts[requestID] = nil
     if kitty { replies.append(contentsOf: KittyClipboard.writeReply(allowed: allowed).utf8) }
     return true
   }

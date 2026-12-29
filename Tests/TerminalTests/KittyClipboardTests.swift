@@ -37,7 +37,39 @@ import Testing
     #expect(String(decoding: terminal.takeReplies(), as: UTF8.self) == Self.status("write", "ENOSYS"))
     let chunk = Data(repeating: 65, count: 4096).base64EncodedString()
     terminal.feed(Self.osc("type=write") + String(repeating: Self.osc("type=wdata:mime=\(Self.b64("text/plain"));\(chunk)"), count: 257))
-    #expect(String(decoding: terminal.takeReplies(), as: UTF8.self) == Self.status("write", "EFBIG"), "OSC 52's 1 MiB")
+    terminal.feed(Self.osc("type=wdata"))
+    let largeWrites = core.takeClipboardWrites()
+    #expect(largeWrites.count == 1)
+    #expect(largeWrites.first?.items.first?.data.count == 257 * 4096)
+    #expect(core.completeClipboardRequest(try #require(largeWrites.first?.id), allowed: true))
+    #expect(String(decoding: terminal.takeReplies(), as: UTF8.self) == Self.status("write", "DONE"))
+
+    // Oversized MIME names (>255 UTF-8 bytes) fail with EINVAL.
+    let longMime = Self.b64("text/" + String(repeating: "a", count: 252))
+    terminal.feed(Self.osc("type=write") + Self.osc("type=wdata:mime=\(longMime);\(Self.b64("x"))"))
+    #expect(String(decoding: terminal.takeReplies(), as: UTF8.self) == Self.status("write", "EINVAL"))
+
+    // Alias expansion counts toward the 64 MiB write budget and returns EFBIG when exceeded.
+    var parser = KittyClipboard()
+    #expect(parser.consume("type=write") == .none)
+    let sixteenMiB = Data(repeating: 66, count: 16 * 1024 * 1024).base64EncodedString()
+    #expect(parser.consume("type=wdata:mime=\(Self.b64("text/plain"));\(sixteenMiB)") == .none)
+    #expect(parser.consume("type=walias:mime=\(Self.b64("text/plain"));\(Self.b64("a/1 a/2 a/3 a/4"))") == .none)
+    #expect(parser.consume("type=wdata") == .reply(Self.status("write", "EFBIG")))
+
+    // Pending queued OSC 5522 writes share the 64 MiB cap while OSC 52 keeps its 1 MiB cap.
+    let halfMax = Data(repeating: 67, count: 33 * 1024 * 1024)
+    #expect(core.enqueueClipboard([ClipboardItem(mime: "application/octet-stream", data: halfMax)], kitty: true))
+    #expect(!core.enqueueClipboard([ClipboardItem(mime: "application/octet-stream", data: halfMax)], kitty: true))
+    #expect(!core.enqueueClipboard([ClipboardItem.text(Data(repeating: 68, count: OSC52Decoder.maximumDecodedBytes + 1))], kitty: false))
+    let queued = core.takeClipboardWrites()
+    #expect(queued.count == 1)
+    #expect(core.completeClipboardRequest(try #require(queued.first?.id), allowed: true))
+    _ = terminal.takeReplies()
+    #expect(core.enqueueClipboard([ClipboardItem(mime: "application/octet-stream", data: halfMax)], kitty: true))
+    let drained = core.takeClipboardWrites()
+    #expect(core.completeClipboardRequest(try #require(drained.first?.id), allowed: true))
+    _ = terminal.takeReplies()
   }
 
   @Test func readsAreHandedToTheHost() throws {

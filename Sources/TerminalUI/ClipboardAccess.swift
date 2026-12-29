@@ -231,7 +231,7 @@ public final class ClipboardAccess {
     var result: [ClipboardItem] = [], total = 0
     for mime in types {
       guard let type = Self.pasteboardType(forMIME: mime), let data = pasteboard.data(forType: type),
-        total + data.count <= KittyClipboard.maximumBytes else { continue }
+        total + data.count <= KittyClipboard.maximumReadBytes else { continue }
       total += data.count
       result.append(ClipboardItem(mime: mime, data: data))
     }

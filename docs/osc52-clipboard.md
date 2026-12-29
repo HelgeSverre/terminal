@@ -40,7 +40,7 @@ When the outstanding-request cap is full, decoding retains no output payload.
 
 ## Kitty clipboard protocol (OSC 5522)
 
-OSC 5522 writes go through the same `ClipboardAccess` queue, bounds and
+OSC 5522 writes go through the same `ClipboardAccess` queue and
 ordering as OSC 52 writes, carrying every MIME type the program sent; each
 becomes its pasteboard type (`text/plain` is the string type, others go
 through `UTType`). Unlike OSC 52, OSC 5522 can read. Listing the MIME types on
@@ -62,4 +62,10 @@ without asking" is turned off in Settings → General (the
 dismisses its active prompt, refuses its queued reads, clears any pending paste
 password, and advances to the next waiting session. Reads return at most
 1 MiB in all.
+
+OSC 5522 writes accept up to 64 MiB in one transfer (including expanded alias
+representations) and share a 64 MiB ceiling across completed writes awaiting a
+host decision, with up to 32 MIME types and aliases combined per transfer. Reads
+skip representations that would exceed the 1 MiB read allowance, and replies
+are emitted in 4096-byte chunks. OSC 52 retains its separate 1 MiB write limit.
 
