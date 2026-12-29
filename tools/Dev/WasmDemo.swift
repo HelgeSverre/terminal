@@ -33,7 +33,7 @@ enum WasmDemo {
   }
 
   static func mapArtifactPath(root: String) -> String {
-    root + "/target/swiftpm/wasm/release/TerminalWasm.map"
+    root + "/target/swiftpm/wasm/TerminalWasm.map"
   }
 
   static func artifactPath(root: String) -> String {
@@ -118,9 +118,12 @@ enum WasmDemo {
         + "Install it with:\n"
         + "  swift sdk install https://download.swift.org/swift-6.4.4-release/wasm-sdk/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE_wasm.artifactbundle.tar.gz --checksum 01e9c7af493f398d545050d5279901fff0fd9f3d0bd2fb345fd5ea862063a734")
     }
-    let rawPath = rawArtifactPath(root: root)
     let mapPath = mapArtifactPath(root: root)
     let outPath = artifactPath(root: root)
+
+    try FileManager.default.createDirectory(
+      atPath: (mapPath as NSString).deletingLastPathComponent,
+      withIntermediateDirectories: true)
 
     print("Building TerminalWasm.wasm with SDK \(sdk)...")
     let ok = try runInherited(
@@ -139,8 +142,11 @@ enum WasmDemo {
       ],
       directory: root)
     guard ok else { throw Failure("swift build for TerminalWasm failed") }
+    let primaryRawPath = rawArtifactPath(root: root)
+    let fallbackRawPath = root + "/target/swiftpm/wasm/out/Products/Release-webassembly-wasm32/TerminalWasm.wasm"
+    let rawPath = FileManager.default.fileExists(atPath: primaryRawPath) ? primaryRawPath : fallbackRawPath
     guard FileManager.default.fileExists(atPath: rawPath) else {
-      throw Failure("swift build succeeded but \(rawPath) is missing")
+      throw Failure("swift build succeeded but \(primaryRawPath) is missing")
     }
 
     if !allowBloat, FileManager.default.fileExists(atPath: mapPath) {

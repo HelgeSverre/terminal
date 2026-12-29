@@ -209,10 +209,11 @@ jobs:
         run: |
           set -euo pipefail
           unset DEVELOPER_DIR
-          map_path="$PWD/target/swiftpm/wasm/release/TerminalWasm.map"
+          map_path="$PWD/target/swiftpm/wasm/TerminalWasm.map"
           raw_path="$PWD/target/swiftpm/wasm/release/TerminalWasm.wasm"
           out_dir="$PWD/dist/wasm-package"
           pkg_dir="$out_dir/package"
+          mkdir -p "$(dirname "$map_path")"
 
           swift build -c release \
             --swift-sdk swift-6.4.4-RELEASE_wasm \
@@ -232,6 +233,9 @@ jobs:
             fi
           done
 
+          if [ ! -f "$raw_path" ]; then
+            raw_path="$PWD/target/swiftpm/wasm/out/Products/Release-webassembly-wasm32/TerminalWasm.wasm"
+          fi
           mkdir -p "$pkg_dir/dist"
           wasm-opt -O3 \
             --enable-bulk-memory \

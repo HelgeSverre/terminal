@@ -178,7 +178,7 @@ flags and regression checks automatically:
 
 1. **Compiler & linker stripping:** passes `-disable-reflection-metadata`,
    `-disable-implicit-string-processing-module-import`, `--strip-all`, and
-   `--gc-sections`, and writes a linker map (`target/swiftpm/wasm/release/TerminalWasm.map`).
+   `--gc-sections`, and writes a linker map (`target/swiftpm/wasm/TerminalWasm.map`).
 2. **Link-map bloat guard:** fails the build if any forbidden runtime library is
    linked: `libFoundationEssentials.a`, `lib_FoundationCollections.a`,
    `libswift_RegexParser.a`, `libswift_StringProcessing.a`,
