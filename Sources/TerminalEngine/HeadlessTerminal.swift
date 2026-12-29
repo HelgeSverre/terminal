@@ -38,6 +38,15 @@ public final class HeadlessTerminal {
     public let activeSearchHighlights: [SearchSegment]
     /// The engine-owned selection, including the revision used by copy.
     public let selection: Selection
+    /// Physical rows requiring text repaint relative to the supplied frame.
+    public let changedRows: [Int]
+    public let cursorVisible: Bool
+    /// DECSCUSR cursor shape code.
+    public let cursorShape: Int
+    public let paletteRevision: UInt64
+    fileprivate let defaults: [[Int]]
+    fileprivate let reversed: Bool
+    fileprivate let owner: FrameOwner
     fileprivate let presentation: TerminalSelectionPresentation?
     /// A boundary from this screen, with a zero-based row and a column in
     /// 0...columns. Wide-character boundaries are resolved by the engine.
@@ -63,8 +72,17 @@ public final class HeadlessTerminal {
     public let pixelWidth: Int
     /// Intrinsic image height in pixels.
     public let pixelHeight: Int
-    fileprivate let id: UInt32
-    fileprivate let generation: UInt64
+    /// Pixel crop [x, y, width, height] and destination offset [x, y].
+    public let source: [Int]
+    public let offset: [Int]
+    public let extent: [Int]?
+    public let natural: Bool
+    public let stretch: Bool
+    /// Kitty z order. Negative values draw below text.
+    public let z: Int
+    public let placement: UInt64
+    public let id: UInt32
+    public let generation: UInt64
   }
 
   /// One cell of the grid.
@@ -92,8 +110,16 @@ public final class HeadlessTerminal {
     public let link: String?
     /// OSC 8's optional logical anchor identifier, without changing `link`.
     public let linkID: String?
+    /// SGR 4 subtype, with zero for no underline.
+    public let underlineStyle: Int
+    public let underlineColor: UInt32
+    public let overline: Bool
+    public let blink: Bool
+    public let scale: TextScale?
   }
 
+  fileprivate final class FrameOwner: Sendable {}
+  private let frameOwner = FrameOwner()
   let core: TerminalEmulator
   var selectionPending = false
   var searchToken: TerminalSearchToken?
@@ -225,7 +251,14 @@ public final class HeadlessTerminal {
   /// Reads the viewport left by search navigation without changing its offset.
   public func currentScreen() -> Screen? { makeScreen(scroll: nil) }
 
-  private func makeScreen(scroll: Int?) -> Screen? {
+  /// A complete, immutable screen sharing unchanged rows with the last painted
+  /// frame. Pass nil for a full repaint. Keep the last frame during sync holds.
+  /// Cursor, search, selection and image layers are refreshed independently.
+  public func renderFrame(since previous: Screen? = nil, scrolledBack: Int? = nil) -> Screen? {
+    makeScreen(scroll: scrolledBack.map { max(0, $0) }, previous: previous)
+  }
+
+  private func makeScreen(scroll: Int?, previous: Screen? = nil) -> Screen? {
     guard let snapshot = core.snapshotValue(scroll: scroll, now: Self.now).snapshot
     else { return nil }
     func rgb(_ color: TerminalColor, _ fallback: [Int]) -> UInt32 {
@@ -242,8 +275,28 @@ public final class HeadlessTerminal {
         return fallback.reduce(0) { $0 << 8 | UInt32(min(255, max(0, $1))) }
       }
     }
-    let cells = snapshot.rows.map { row in
-      row.cells.map { cell -> Cell in
+    let defaults = [snapshot.default_fg, snapshot.default_bg]
+    let presentation = snapshot.selectionPresentation
+    let reusable = previous.flatMap { old -> Screen? in
+      guard old.owner === frameOwner, old.paletteRevision == snapshot.paletteRevision,
+        old.defaults == defaults, old.reversed == snapshot.modes.reverse_video,
+        let a = old.presentation, let b = presentation, a.documentGeneration == b.documentGeneration,
+        a.screen == b.screen, a.geometryEpoch == b.geometryEpoch, a.columns == b.columns,
+        a.rows.count == b.rows.count else { return nil }
+      return old
+    }
+    var changed: [Int] = []
+    var lines: [String] = []
+    let cells = snapshot.rows.enumerated().map { index, row -> [Cell] in
+      if let old = reusable, row.id != 0, old.presentation?.rows[index] == presentation?.rows[index] {
+        lines.append(old.rows[index])
+        return old.cells[index]
+      }
+      changed.append(index)
+      var line = row.cells.map { $0.kind == .continuation ? "" : ($0.text.isEmpty ? " " : $0.text) }.joined()
+      while line.hasSuffix(" ") { line.removeLast() }
+      lines.append(line)
+      return row.cells.map { cell -> Cell in
         var foreground = rgb(cell.style.foreground, snapshot.default_fg)
         var background = rgb(cell.style.background, snapshot.default_bg)
         if cell.style.inverse != snapshot.modes.reverse_video { swap(&foreground, &background) }
@@ -256,14 +309,10 @@ public final class HeadlessTerminal {
           text: cell.kind == .continuation ? "" : cell.text, isContinuation: cell.kind == .continuation,
           foreground: foreground, background: background, bold: cell.style.bold, italic: cell.style.italic,
           underlined: cell.style.underline != 0, struckThrough: cell.style.strike, concealed: cell.style.conceal,
-          link: cell.link, linkID: cell.linkID)
+          link: cell.link, linkID: cell.linkID, underlineStyle: cell.style.underline,
+          underlineColor: cell.style.underline_color.isDefault ? foreground : rgb(cell.style.underline_color, snapshot.default_fg),
+          overline: cell.style.overline, blink: cell.style.blink, scale: cell.scale)
       }
-    }
-    let lines = snapshot.rows.map { row -> String in
-      // The second cell of a wide character holds nothing of its own.
-      var line = row.cells.map { $0.kind == .continuation ? "" : ($0.text.isEmpty ? " " : $0.text) }.joined()
-      while line.hasSuffix(" ") { line.removeLast() }
-      return line
     }
     return Screen(
       rows: lines, cursorRow: snapshot.cursor.row, cursorColumn: snapshot.cursor.col, title: snapshot.title, cursorColor: snapshot.cursor_color ?? TerminalColorScheme.standard.cursor,
@@ -271,12 +320,17 @@ public final class HeadlessTerminal {
       cells: cells,
       images: snapshot.images.map {
         Image(row: $0.row, column: $0.col, columns: $0.columns, rows: $0.rows,
-              pixelWidth: $0.width, pixelHeight: $0.height, id: $0.image, generation: $0.generation)
+              pixelWidth: $0.width, pixelHeight: $0.height, source: $0.source, offset: $0.offset,
+              extent: $0.extent, natural: $0.natural, stretch: $0.stretch ?? false,
+              z: $0.z, placement: $0.placement, id: $0.image, generation: $0.generation)
       },
       historyRows: snapshot.history_rows,
       searchHighlights: (snapshot.search_matches + snapshot.search).map { SearchSegment(row: $0.row, columns: $0.start..<$0.end) },
       activeSearchHighlights: snapshot.search.map { SearchSegment(row: $0.row, columns: $0.start..<$0.end) },
-      selection: Selection(snapshot.selection), presentation: snapshot.selectionPresentation)
+      selection: Selection(snapshot.selection), changedRows: changed,
+      cursorVisible: snapshot.cursor.visible, cursorShape: snapshot.cursor.shape,
+      paletteRevision: snapshot.paletteRevision, defaults: defaults, reversed: snapshot.modes.reverse_video,
+      owner: frameOwner, presentation: presentation)
   }
 
   private static var now: UInt64 { EngineClock.uptimeMilliseconds }

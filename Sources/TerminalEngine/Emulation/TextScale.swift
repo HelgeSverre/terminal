@@ -3,7 +3,7 @@
 /// cells, and every cell of the block carries the same values apart from its
 /// own position, so a row can be drawn, scrolled into history or erased
 /// without consulting the rows around it.
-package struct TextScale: Equatable, Hashable, Decodable, Sendable {
+public struct TextScale: Equatable, Hashable, Decodable, Sendable {
   /// Never zero: the scale occupies the low bits and is at least one. A row
   /// slot without a scalar keeps this where the scalar would be.
   package let raw: UInt32
@@ -19,11 +19,11 @@ package struct TextScale: Equatable, Hashable, Decodable, Sendable {
       | (fraction ? UInt32(numerator) << 6 | UInt32(denominator) << 10 | UInt32(vertical) << 14 | UInt32(horizontal) << 16 : 0)
   }
   /// Rows the block spans, and the factor its text is enlarged by: 1...7.
-  package var scale: Int { Int(raw & 7) }
+  public var scale: Int { Int(raw & 7) }
   /// Columns the block spans.
-  package var columns: Int { scale * Int(raw >> 3 & 7) }
+  public var columns: Int { scale * Int(raw >> 3 & 7) }
   /// The size of the text inside the block, as a part of the block's size.
-  package var fraction: Float { denominator == 0 ? 1 : Float(numerator) / Float(denominator) }
+  public var fraction: Float { denominator == 0 ? 1 : Float(numerator) / Float(denominator) }
   /// Both zero unless the text is smaller than its block.
   var numerator: Int { Int(raw >> 6 & 15) }
   var denominator: Int { Int(raw >> 10 & 15) }
@@ -49,12 +49,12 @@ package struct TextScale: Equatable, Hashable, Decodable, Sendable {
     (raw & 0x3ffff) == (other.raw & 0x3ffff)
   }
   /// Where smaller text sits in the block: 0 top, 1 bottom, 2 centered.
-  package var vertical: Int { Int(raw >> 14 & 3) }
+  public var vertical: Int { Int(raw >> 14 & 3) }
   /// 0 left, 1 right, 2 centered.
-  package var horizontal: Int { Int(raw >> 16 & 3) }
+  public var horizontal: Int { Int(raw >> 16 & 3) }
   /// This cell's position in the block, from its top left.
-  package var column: Int { Int(raw >> 18 & 63) }
-  package var row: Int { Int(raw >> 24 & 7) }
+  public var column: Int { Int(raw >> 18 & 63) }
+  public var row: Int { Int(raw >> 24 & 7) }
   /// The cells `text` takes at the terminal's own size, a character at a
   /// time. Smaller text is drawn that wide, scaled, inside its block.
   package static func cells(of text: String) -> Int {
