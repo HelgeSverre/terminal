@@ -264,7 +264,7 @@ jobs:
           archive="HelgeTerminal-Wasm-$RELEASE_VERSION.tar.gz"
           tar -czf "$out_dir/$archive" -C "$pkg_dir" dist README.md LICENSE package.json
           (cd "$pkg_dir" && npm pack --pack-destination "$out_dir")
-          (cd "$out_dir" && sha256sum "$archive" *.tgz > wasm-SHA256SUMS)
+          (cd "$out_dir" && sha256sum "$archive" > wasm-SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wasm-release
@@ -296,6 +296,7 @@ jobs:
           gh release upload "v$RELEASE_VERSION" \
             "dist/wasm-package/HelgeTerminal-Wasm-$RELEASE_VERSION.tar.gz" \
             "dist/wasm-package/wasm-SHA256SUMS" \
+            --repo "${{ github.repository }}" \
             --clobber
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: vars.ENABLE_NPM_PUBLISH == 'true'
