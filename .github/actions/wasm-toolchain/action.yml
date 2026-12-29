@@ -15,6 +15,7 @@ runs:
         BINARYEN_SHA256: "1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd"
       run: |
         set -euo pipefail
+        unset DEVELOPER_DIR
         swift --version | tee /dev/stderr | grep -qF "swift-$SWIFT_VERSION-RELEASE"
 
         if ! swift sdk list | grep -qxF "$WASM_SDK_NAME"; then

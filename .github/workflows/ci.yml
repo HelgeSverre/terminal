@@ -184,6 +184,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          unset DEVELOPER_DIR
           map_path="$PWD/target/swiftpm/wasm/release/TerminalWasm.map"
           raw_path="$PWD/target/swiftpm/wasm/release/TerminalWasm.wasm"
           out_path="$PWD/dist/wasm/TerminalWasm.wasm"

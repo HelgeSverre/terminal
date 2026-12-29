@@ -208,6 +208,7 @@ jobs:
           RELEASE_VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
+          unset DEVELOPER_DIR
           map_path="$PWD/target/swiftpm/wasm/release/TerminalWasm.map"
           raw_path="$PWD/target/swiftpm/wasm/release/TerminalWasm.wasm"
           out_dir="$PWD/dist/wasm-package"

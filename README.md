@@ -11,10 +11,13 @@ window with bundled Obel Mono. Runs on Apple silicon and Intel Macs with macOS 1
 
 The emulator, session host, and Metal view are also published as Swift 6 libraries
 for macOS 14+ and iOS 17+ (`TerminalEngine`, `TerminalHost`, `TerminalUI`, and
-optional `TerminalFonts`).
+optional `TerminalFonts`), and `TerminalEngine` compiles to WebAssembly as
+[`@helgesverre/terminal-wasm`](Packages/terminal-wasm) for browsers, Web Workers,
+and Node.js.
 
-See [Embed in another app](#embed-in-another-app) and
-[the embedding guide](docs/embedding.md).
+See [Embed in another app](#embed-in-another-app),
+[the embedding guide](docs/embedding.md), and
+[the WebAssembly guide](docs/wasm.md).
 
 ![Terminal showing colored file listings and source changes](assets/screenshots/overview.png)
 
@@ -68,9 +71,11 @@ also attaches signed universal macOS XCFrameworks
 (`HelgeTerminal-SDK-<version>.xcframework.zip`).
 
 See [the embedding guide](docs/embedding.md) for API usage, concurrency rules,
-XCFramework integration, and SwiftUI and iOS details, and
+XCFramework integration, and SwiftUI and iOS details,
 [`Examples/Embedding`](Examples/Embedding) for three complete Swift 6 host apps
-(`EmbeddingExample`, `ReplayExample`, and `SwiftUIExample`).
+(`EmbeddingExample`, `ReplayExample`, and `SwiftUIExample`), and
+[the WebAssembly guide](docs/wasm.md) to run `TerminalEngine` in browsers or
+Node.js via `@helgesverre/terminal-wasm`.
 
 ## Build from source
 
@@ -191,6 +196,7 @@ the app.
 | `just tui-stress codex` | Real Codex UI with a fixed local streaming provider |
 | `just glyph-smoke` | Nerd Font glyphs through the PTY, rasterizer, and Metal |
 | `just lint` / `just fmt` | Check source syntax / format handwritten Swift |
+| `just wasm-demo` / `just wasm-check` | Serve the browser Wasm demo / verify Wasm size budgets and exports |
 | `just debug` / `just logs` | Launch LLDB / stream native logs |
 | `just release` | Sign, notarize, and package the app ZIP |
 
@@ -207,13 +213,14 @@ terminfo and PTY probes. Phase timings and per-test XML reports are written to
 `reports/test-timing`. The test cache preserves timestamps only for tracked files
 whose contents match the build receipt; edited files still rebuild normally.
 
-CI runs three jobs side by side on every push to `main`, and all must pass:
+CI runs four jobs side by side on every push to `main`, and all must pass:
 
 | Job | Runs |
 | --- | --- |
 | Headless tests | `just test`, then verifies the app bundle |
 | Release build | `just release-build` for arm64, ad-hoc signed; the release workflow builds the universal app |
 | Protocol conformance | `just esctest`, `just embedding-check`, and `just docc-check` |
+| WebAssembly | Linux `TerminalWasm` build, link-map bloat guard, `wasm-opt -O3`, and `@helgesverre/terminal-wasm` smoke test |
 
 The sanitizer fuzzer (`just fuzz SECONDS`) runs locally only.
 
@@ -235,6 +242,7 @@ The bundle identifier is `no.helgesverre.terminal`.
 | [Automation](docs/automation.md) | Accessibility and AppleScript commands |
 | [Architecture](docs/architecture.md) | Runtime ownership, presentation, and resize flow |
 | [Embedding](docs/embedding.md) | Embed the terminal via SwiftPM or XCFrameworks, SwiftUI and iOS, hooks, and `Examples/Embedding` |
+| [WebAssembly](docs/wasm.md) | Run `TerminalEngine` in browsers, Web Workers, and Node.js (`@helgesverre/terminal-wasm`), build guardrails, CDN/npm distribution, and Wasm benchmarks |
 | [Specification](docs/spec.md) | Behavioral requirements and state-machine invariants |
 | [Benchmarks](docs/benchmarks.md) | The latest measurements against Ghostty, Kitty, Alacritty, WezTerm, iTerm2 and Apple Terminal |
 | [Performance measurements](docs/benchmarking.md) | How each comparison is run, its limits, and the earlier reports |
