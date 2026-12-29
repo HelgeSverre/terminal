@@ -43,7 +43,7 @@ graphics state and snapshots; `Sources/TerminalEngine/Text` owns streaming Unico
 
 PTY reads use one shared serial Dispatch lane, separate from each session's
 terminal owner. An ordered broker submits output and semantic controls to that
-owner, with 64 KiB of consumption-held read credit. A 2 MiB prototype improved
+owner, with 128 KiB (two 64 KiB slabs) of consumption-held read credit. A 2 MiB prototype improved
 throughput but added tens of milliseconds of input delay under output floods;
 the smaller bound keeps overlap while limiting queued predecessor work. The
 [transport investigation](../reports/shared-pty-reader-649/README.md) records

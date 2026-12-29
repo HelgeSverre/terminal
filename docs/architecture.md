@@ -44,8 +44,8 @@ holds byte credit until the parser consumes those bytes, and node credit until
 all resumable work for that record finishes. The owner queue keeps one immutable
 record per delivery, including a fully consumed record with pending REP work.
 
-Read-ahead is limited to 64 KiB and 256 output nodes. Each batch is at most
-16 KiB; a partially consumed head can retain its consumed prefix. These are
+Read-ahead is limited to 128 KiB (two 64 KiB slabs) and 256 output nodes;
+a partially consumed head can retain its consumed prefix. These are
 payload bounds, not exact allocator or process-memory measurements. Semantic
 controls retain their existing admission rules. A larger 2 MiB prototype
 improved throughput but delayed input under continuous output; the

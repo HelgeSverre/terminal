@@ -143,9 +143,17 @@ and [reports/unicode-comparison-2026-12-17](../reports/unicode-comparison-2026-1
 
 `Tests/TerminalTests/TerminalFuzzer.swift` makes seeded cases from the
 escape-code grammar: text in every script, CSI with odd parameters, private
-modes, OSC, Sixel and other DCS, Kitty graphics, repeats and damaged bytes,
-with resizes, snapshots and history limits between them. After each step
-the emulator's invariants must hold and the step must make progress.
+modes (including 2026, 2027, 2048, and 5522), OSC (including OSC 66 partial
+blocks, OSC 5522 clipboard, OSC 9/777/99 notifications, OSC 22 pointer shapes,
+OSC 7771 glyph coverage, and iTerm2 single-shot and multipart transfers), Sixel
+and other DCS, APC `25a1;` glyph queries, Kitty graphics (including indexed
+`f=8`/`f=16` and animation/compose flows), repeats and damaged bytes, with
+resizes, snapshots and history limits between them. Host capabilities
+(notifications, pointer shapes, and glyph coverage) are enabled on seven of
+every eight seeds and disabled on the eighth. After each step the emulator's
+invariants (including pointer-shape stack bounds, text-sizing coordinates,
+queue caps, and graphics byte accounting) must hold and the step must make
+progress.
 
 | Where | What runs |
 | --- | --- |

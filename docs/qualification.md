@@ -50,7 +50,7 @@ the native step, 286 for the headless job and 309 for complete feedback before
 setup changes. Homebrew automatic metadata refresh/cleanup is disabled on fresh
 CI runners; formulae are still installed normally and their dylibs are not
 cached. The remaining complete-feedback gap and concurrent-process contention
-need actual runs. Do not mark V09 complete from this estimate.
+need actual runs to confirm.
 
 SwiftPM's [runner invocation](https://github.com/swiftlang/swift-package-manager/blob/swift-6.4.4-RELEASE/Sources/Commands/SwiftTestCommand.swift)
 and [runtime environment](https://github.com/swiftlang/swift-package-manager/blob/swift-6.4.4-RELEASE/Sources/Commands/Utilities/TestingSupport.swift)
@@ -109,8 +109,8 @@ prefix. Run only one local heavy job at a time.
 
 ## Support matrix
 
-The declared minimums are macOS 14 and iOS 17, Swift tools 6.1 (all four
-library targets compile in the Swift 6 language mode). The desktop app
+The declared minimums are macOS 14 and iOS 17, Swift tools 6.1 (the package
+compiles in the Swift 6 language mode). The desktop app
 uses AppKit/Metal and ships universal arm64/x86_64 releases. iOS embeds the
 libraries over a transport and launches no local PTY. These are product/build
 claims; the following rows require evidence at the candidate commit.
@@ -127,8 +127,8 @@ claims; the following rows require evidence at the candidate commit.
 | SSH to macOS and a representative Linux host | Default TERM and terminfo lookup, tmux, shell editing, full-screen Neovim, colors, resize and reconnect |
 
 Use an isolated detached checkout and a copied/frozen bundle. On a free build
-slot, the existing recipes are `just test`, `just esctest`, `just fuzz 120`,
-`just glyph-rendering-tests` and `just check`. Run native smokes individually
+slot, the existing recipes are `just test`, `just tsan-test`, `just esctest`,
+`just fuzz 120`, `just glyph-rendering-tests` and `just check`. Run native smokes individually
 when they need window focus. `just ios-check "DEVICE_NAME"` requires the named
 installed simulator and is a separate heavy job. Do not download simulators or
 SDKs without planning their disk/resource cost. Record unsupported/unavailable
