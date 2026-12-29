@@ -111,7 +111,7 @@ extension TerminalCanvasView {
     } else {
       send(text)
     }
-    inputContext?.invalidateCharacterCoordinates()
+    if composing { inputContext?.invalidateCharacterCoordinates() }
   }
   /// Updates in-progress IME preedit marked text displayed at the terminal cursor.
   public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {

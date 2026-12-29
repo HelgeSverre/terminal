@@ -172,7 +172,7 @@ extension TerminalSession {
     status.resume()
     let p = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
     // Weak: a session its host has let go of is not kept alive by its child.
-    p.setEventHandler { [weak self] in self?.reap() }
+    p.setEventHandler { [weak self] in self?.reap(afterExitEvent: true) }
     process = p
     p.resume()
     reap()
@@ -233,20 +233,46 @@ extension TerminalSession {
       waitStatus: exitStatus, hadChild: launchSpec != nil, transportError: failure)
     DispatchQueue.main.async { [weak self] in self?.onEnd?(end) }
   }
-  func reap() {
+  func reap(afterExitEvent: Bool = false) {
     guard !reaped, pid > 0 else { return }
     var status: Int32 = 0
+    #if SESSION_IO_TESTING
+    let result = waitChildForTesting?(pid, &status) ?? waitpid(pid, &status, WNOHANG)
+    #else
     let result = waitpid(pid, &status, WNOHANG)
+    #endif
     // An adopted child has another parent: it can only be seen to be gone,
     // which it is once its number is no longer its own.
     if result == pid || (result < 0 && adoptedStart.map { !ProcessIdentity.holds(pid, startedAt: $0) } == true) {
       reaped = true
+      reapRetryPending = false
+      killWorkItem?.cancel()
+      killWorkItem = nil
       LiveChildren.ended()
       process?.cancel()
       process = nil
       exitStatus = result == pid ? status : 0
       report("Process exited (status \(status)); draining output")
       if parserEnded { finish() }
+      return
+    }
+    // On macOS, EVFILT_PROC/NOTE_EXIT is edge-triggered and can fire before
+    // waitpid(..., WNOHANG) reports the zombie (returning 0). Retry quickly on
+    // `queue` instead of stranding reaping until the 2-second close timer.
+    if afterExitEvent, !reapRetryPending {
+      reapRetryPending = true
+      scheduleReapRetry(delayMilliseconds: 1, attempt: 0)
+    }
+  }
+  private func scheduleReapRetry(delayMilliseconds: Int, attempt: Int) {
+    queue.asyncAfter(deadline: .now() + .milliseconds(delayMilliseconds)) { [weak self] in
+      guard let self, !self.reaped else { return }
+      self.reapRetryPending = false
+      self.reap()
+      if !self.reaped, attempt < 100 {
+        self.reapRetryPending = true
+        self.scheduleReapRetry(delayMilliseconds: min(25, delayMilliseconds * 2), attempt: attempt + 1)
+      }
     }
   }
 }

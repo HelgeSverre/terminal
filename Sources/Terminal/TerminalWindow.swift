@@ -539,14 +539,24 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
     panes.forEach { $0.updateFocus() }
   }
   func windowDidDeminiaturize(_ notification: Notification) { panes.forEach { $0.refresh() } }
-  func windowWillClose(_ notification: Notification) {
+  private func tearDownPanes() {
     paneDrag.cancel()
     panes.forEach {
       panePresentation(for: $0)?.downloadOffer.dismiss()
       $0.session.close()
       $0.detachRenderingSurface()
     }
+  }
+  func windowWillClose(_ notification: Notification) {
+    tearDownPanes()
     (NSApp.delegate as? AppDelegate)?.remove(self)
+  }
+  /// Tears down panes and removes the window from screen during app termination
+  /// without waiting on AppKit's synchronous `NSWindow.close()` teardown.
+  func closeForTermination() {
+    tearDownPanes()
+    window?.animationBehavior = .none
+    window?.orderOut(nil)
   }
   func windowDidBecomeKey(_ notification: Notification) {
     panes.forEach { $0.updateFocus() }

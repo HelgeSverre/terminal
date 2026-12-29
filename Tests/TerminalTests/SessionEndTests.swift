@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import TerminalApp
 @testable import TerminalEngine
@@ -127,4 +128,37 @@ import Testing
     session.onEnd = { end = $0 }
     #expect(await TestEnvironment.wait { end != nil }, "no end while a background job holds the PTY")
   }
+
+  #if SESSION_IO_TESTING
+  /// On macOS, EVFILT_PROC/NOTE_EXIT can fire before `waitpid(..., WNOHANG)`
+  /// returns the child PID. `reap(afterExitEvent: true)` must retry quickly
+  /// rather than stranding `onEnd` or waiting on a 2-second close timer.
+  @Test func reapRetriesQuicklyWhenExitNotificationPrecedesWaitpid() async throws {
+    let session = TerminalSession(launch: TestEnvironment.shell("sleep 0.1; exit 0"))
+    defer { session.close() }
+    var end: SessionEnd?
+    session.onEnd = { end = $0 }
+    try #require(await TestEnvironment.wait { session.processIdentifier != nil })
+    let state = OSAllocatedUnfairLock(initialState: (missesRemaining: 2, calls: 0))
+    session.queue.sync {
+      session.waitChildForTesting = { pid, status in
+        let shouldMiss = state.withLock { s -> Bool in
+          s.calls += 1
+          if s.missesRemaining > 0 { s.missesRemaining -= 1; return true }
+          return false
+        }
+        if shouldMiss { return 0 }
+        return waitpid(pid, status, WNOHANG)
+      }
+    }
+    let started = DispatchTime.now().uptimeNanoseconds
+    #expect(await TestEnvironment.wait(seconds: 1.5) { end != nil },
+            "reap retry must finish well under the 2-second close timer")
+    let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000
+    #expect(elapsedMs < 1_500)
+    #expect(state.withLock { $0.calls >= 3 && $0.missesRemaining == 0 })
+    #expect(end?.exitedCleanly == true)
+    #expect(end?.exitCode == 0)
+  }
+  #endif
 }

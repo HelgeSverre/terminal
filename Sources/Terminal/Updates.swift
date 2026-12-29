@@ -92,7 +92,7 @@ import Sparkle
 
   /// Whether the running code carries a real signature, as a release does,
   /// and not the ad hoc one of a local build.
-  static var isSignedForRelease: Bool {
+  static let isSignedForRelease: Bool = {
     var code: SecCode?
     guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return false }
     var staticCode: SecStaticCode?
@@ -103,5 +103,5 @@ import Sparkle
       let flags = details[kSecCodeInfoFlags as String] as? UInt32
     else { return false }
     return flags & SecCodeSignatureFlags.adhoc.rawValue == 0 && details[kSecCodeInfoTeamIdentifier as String] != nil
-  }
+  }()
 }

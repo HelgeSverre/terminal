@@ -33,7 +33,7 @@ extension TerminalSession {
     LiveChildren.started()
     attach()
     let p = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
-    p.setEventHandler { [weak self] in self?.reap() }
+    p.setEventHandler { [weak self] in self?.reap(afterExitEvent: true) }
     process = p
     p.resume()
     reap()

@@ -123,6 +123,11 @@ public final class TerminalSession: @unchecked Sendable {
   var master: Int32 = -1
   var pid: Int32 = -1
   var reaped = false
+  var reapRetryPending = false
+  var killWorkItem: DispatchWorkItem?
+  #if SESSION_IO_TESTING
+  var waitChildForTesting: ((Int32, UnsafeMutablePointer<Int32>) -> pid_t)?
+  #endif
   var readEnded = false
   var writeEnded = false
   var closed = false
@@ -1075,10 +1080,12 @@ public final class TerminalSession: @unchecked Sendable {
       reap()
       if !reaped && pid > 0 {
         kill(pid, SIGHUP)
-        queue.asyncAfter(deadline: .now() + .seconds(2)) { [self] in
+        let work = DispatchWorkItem { [self] in
           reap()
           if !reaped { kill(pid, SIGKILL) }
         }
+        killWorkItem = work
+        queue.asyncAfter(deadline: .now() + .seconds(2), execute: work)
       }
     }
   }

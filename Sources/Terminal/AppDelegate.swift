@@ -733,7 +733,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     return [kAELogOut, kAEReallyLogOut, kAERestart, kAEShutDown].contains { OSType($0) == reason }
   }
   private func closeWindowsForTermination(cleanups: DispatchGroup, reply: TerminationReply, modes: [RunLoop.Mode]) {
-    windows.forEach { $0.close() }
+    let closing = windows
+    windows.removeAll()
+    closing.forEach { $0.closeForTermination() }
     // Closing hangs every child up. The app leaves as soon as the last one
     // has been reaped, which for a shell at its prompt is a few milliseconds.
     // That includes children of panes closed earlier: closing the last window
