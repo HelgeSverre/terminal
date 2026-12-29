@@ -7,9 +7,10 @@ import TerminalEngine
 ///
 /// Unchecked Sendable: mutable emulator, PTY, transport, and write state is
 /// confined to `queue` (scheduled through `readBroker`); cross-thread admission,
-/// snapshot publication, event generations, and stream/immediate taps are
-/// guarded by `admission`, `publication`, `eventLock`, and `streamTapLock`;
-/// view attachment and `@MainActor` callbacks are owned by `MainActor`.
+/// snapshot publication, event generations, stream/immediate taps, and recovery
+/// activity observation are guarded by `admission`, `publication`, `eventLock`,
+/// `streamTapLock`, and `recoveryActivityEnabled`; view attachment and
+/// `@MainActor` callbacks are owned by `MainActor`.
 public final class TerminalSession: @unchecked Sendable {
   struct StreamStatistics {
     var outputEvents = 0, pumpSchedules = 0, pumpTurns = 0, feedCalls = 0, queueHighWater = 0, publishCalls = 0
@@ -75,9 +76,15 @@ public final class TerminalSession: @unchecked Sendable {
   var initialRecoveryConfiguration: TerminalSessionConfiguration?
   var recoveryTiming = RecoveryCheckpointTiming()
   var recoveryCapturing = false
-  package var onRecoveryActivity: (@MainActor () -> Void)?
-  package var onRecoveryMetadata: (@MainActor () -> Void)?
-  package var onRecoveryReady: (@MainActor () -> Void)?
+  let recoveryActivityEnabled = OSAllocatedUnfairLock(initialState: false)
+  @MainActor package var onRecoveryActivity: (@MainActor () -> Void)? {
+    didSet {
+      let enabled = onRecoveryActivity != nil
+      recoveryActivityEnabled.withLock { $0 = enabled }
+    }
+  }
+  @MainActor package var onRecoveryMetadata: (@MainActor () -> Void)?
+  @MainActor package var onRecoveryReady: (@MainActor () -> Void)?
   @MainActor var recoveryReadyDelivered = false
   private let transport: TerminalTransport?
   var connection: TerminalConnection?
@@ -173,7 +180,7 @@ public final class TerminalSession: @unchecked Sendable {
   /// Identifies this session's clipboard requests, for a host that scopes
   /// a paste event's password to the session.
   package let clipboardSessionID = UUID()
-  package var onSnapshot: (@MainActor (TerminalSnapshot) -> Void)?
+  @MainActor package var onSnapshot: (@MainActor (TerminalSnapshot) -> Void)?
   /// Called synchronously on the session owner queue when a snapshot is
   /// published, allowing the renderer to start encoding without waiting for a
   /// main-thread run-loop hop. Returns `true` when the frame was submitted
@@ -184,9 +191,9 @@ public final class TerminalSession: @unchecked Sendable {
   }
   /// A line of text about the session's life, for a log or a status bar.
   /// Launch failures also arrive, typed, on `onLaunchFailure`.
-  public var onStatus: (@MainActor (String) -> Void)?
+  @MainActor public var onStatus: (@MainActor (String) -> Void)?
   /// The same lines, for the view the session is shown in.
-  package var onViewStatus: (@MainActor (String) -> Void)?
+  @MainActor package var onViewStatus: (@MainActor (String) -> Void)?
   /// The child's process ID, once it has started.
   @MainActor public internal(set) var processIdentifier: Int32?
   /// The directory the child last reported with OSC 7, when it named one on
@@ -196,23 +203,23 @@ public final class TerminalSession: @unchecked Sendable {
     return url
   }
   /// Called when `workingDirectory` changes to a different local file URL or nil.
-  public var onWorkingDirectory: (@MainActor (URL?) -> Void)?
+  @MainActor public var onWorkingDirectory: (@MainActor (URL?) -> Void)?
   /// The program rang the bell (BEL). Bells that arrive together are
   /// reported once. The terminal makes no sound of its own.
-  public var onBell: (@MainActor () -> Void)?
+  @MainActor public var onBell: (@MainActor () -> Void)?
   /// A desktop notification the program asked for (OSC 9, 777 or 99), or
   /// its request to close one. The host decides whether to show it.
-  public var onNotification: (@MainActor (TerminalNotificationRequest) -> Void)?
+  @MainActor public var onNotification: (@MainActor (TerminalNotificationRequest) -> Void)?
   /// Shell-reported OSC 133 command lifecycle markers, delivered on the main actor.
-  public var onCommandEvent: (@MainActor (TerminalCommandEvent) -> Void)?
+  @MainActor public var onCommandEvent: (@MainActor (TerminalCommandEvent) -> Void)?
   /// Observed numeric OSC events configured with `setObservedOSCCodes(_:)`,
   /// delivered on the main actor. Clipboard codes 52 and 5522 are never emitted.
-  public var onOSCEvent: (@MainActor (TerminalOSCEvent) -> Void)?
+  @MainActor public var onOSCEvent: (@MainActor (TerminalOSCEvent) -> Void)?
   /// Called on the main actor whenever the committed grid `(columns, rows)` changes.
-  public var onResize: (@MainActor (Int, Int) -> Void)?
+  @MainActor public var onResize: (@MainActor (Int, Int) -> Void)?
   /// Called on the main actor when a `TerminalTransport` asks for a grid resize
   /// via `TerminalConnection.requestResize(columns:rows:)`.
-  public var onTransportResizeRequest: (@MainActor (Int, Int) -> Void)?
+  @MainActor public var onTransportResizeRequest: (@MainActor (Int, Int) -> Void)?
   /// Read-only tap invoked off the main actor with each raw byte chunk read
   /// from the PTY or transport and its monotonic uptime timestamp in nanoseconds.
   public var onOutput: (@Sendable (Data, UInt64) -> Void)? {
@@ -252,7 +259,7 @@ public final class TerminalSession: @unchecked Sendable {
     }
   }
   /// Called once when the child could not be started.
-  public var onLaunchFailure: (@MainActor (SessionLaunchFailure) -> Void)?
+  @MainActor public var onLaunchFailure: (@MainActor (SessionLaunchFailure) -> Void)?
   /// Whether a view shows this session. A session serves one view.
   @MainActor private var hasView = false
   /// Claims the session for a view. A second view on the same session would
@@ -280,13 +287,13 @@ public final class TerminalSession: @unchecked Sendable {
     }
   }
   /// Called once, when the child has exited and its last output is parsed.
-  public var onEnd: (@MainActor (SessionEnd) -> Void)?
-  package var onClipboardWrite: (@MainActor (ClipboardWriteRequest) -> Void)?
+  @MainActor public var onEnd: (@MainActor (SessionEnd) -> Void)?
+  @MainActor package var onClipboardWrite: (@MainActor (ClipboardWriteRequest) -> Void)?
   /// A program asks to read the clipboard (OSC 5522). Without a handler it is refused.
-  package var onClipboardRead: (@MainActor (ClipboardReadRequest) -> Void)?
+  @MainActor package var onClipboardRead: (@MainActor (ClipboardReadRequest) -> Void)?
   /// A bounded completed-file offer. No dialog or file write is initiated by
   /// the session. With no handler, offers are dismissed.
-  public var onDownload: (@MainActor (TerminalDownloadRequest) -> Void)?
+  @MainActor public var onDownload: (@MainActor (TerminalDownloadRequest) -> Void)?
   private var onClipboardClosed: (@MainActor (UUID) -> Void)?
   /// With `startsAtFirstGrid` the child is started when the pane's first
   /// size arrives, on a terminal of that size. A pane is created before it

@@ -140,6 +140,11 @@ unicode-width *args: _dev
 @unit-test *arguments:
     {{swift_test}} {{arguments}}
 
+# Run concurrency tests under Thread Sanitizer
+[group('test')]
+@tsan-test *arguments:
+    swift test --sanitize=thread --traits TestHooks --scratch-path target/swiftpm/tsan -c debug --jobs 3 --no-parallel --disable-xctest --filter ConcurrencySanitizerTests {{arguments}}
+
 # Run developer tooling tests
 [group('test')]
 @workflow-tests: _test-build

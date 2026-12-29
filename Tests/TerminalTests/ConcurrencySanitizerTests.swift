@@ -160,6 +160,162 @@ import AppKit
     #expect(historyCompletions.withLock { $0 } == 25)
   }
 
+  /// Exercises concurrent output streaming, `onRecoveryActivity` /
+  /// `recoveryCheckpoint` / `recoveryHistory` operations, and `@MainActor`
+  /// callback assignment churn against a live session.
+  @Test func concurrentRecoveryActivityCheckpointsHistoryAndMainActorCallbackChurn() async throws {
+    let line = RecordingTransport()
+    let session = TerminalSession(transport: line)
+    defer { session.close() }
+
+    let counts = OSAllocatedUnfairLock(initialState: (
+      activity: 0, metadata: 0, ready: 0, snapshots: 0, checkpoints: 0, histories: 0, nonEmptyCaptures: 0
+    ))
+
+    await MainActor.run {
+      session.setObservedOSCCodes([9999])
+      session.onRecoveryActivity = {
+        counts.withLock { $0.activity += 1 }
+      }
+      session.onRecoveryMetadata = {
+        counts.withLock { $0.metadata += 1 }
+      }
+      session.onRecoveryReady = {
+        counts.withLock { $0.ready += 1 }
+      }
+      session.onSnapshot = { _ in
+        counts.withLock { $0.snapshots += 1 }
+      }
+    }
+
+    try #require(await TestEnvironment.wait { line.connection != nil })
+    let connection = try #require(line.connection)
+
+    // Guarantee initial dirty transition and checkpoint capture before concurrent churn.
+    connection.receive(Data("\u{1b}]7;file://localhost/tmp/recovery-0\u{07}seed line\r\n".utf8))
+    try #require(await TestEnvironment.wait { counts.withLock { $0.activity > 0 && $0.ready > 0 } })
+
+    let seedCheckpoint: String? = await withCheckedContinuation { continuation in
+      session.recoveryCheckpoint(force: true) { text, _, _ in
+        continuation.resume(returning: text)
+      }
+    }
+    #expect(seedCheckpoint?.contains("seed line") == true)
+
+    await withTaskGroup(of: Void.self) { group in
+      // Background output producers triggering recoveryDidChange via both `.output` and `.clearDisplay`.
+      for producer in 0..<2 {
+        group.addTask {
+          for step in 0..<40 {
+            let payload = "\u{1b}]7;file://localhost/tmp/recovery-\(producer)-\(step)\u{07}"
+              + "\u{1b}]133;A\u{07}rec-\(producer)-\(step)\u{1b}]9999;meta-\(step)\u{07}\u{07}\r\n"
+            connection.receive(Data(payload.utf8))
+            if step == 20 && producer == 0 {
+              session.clearDisplay()
+            }
+          }
+        }
+      }
+
+      // Churn `@MainActor`-isolated callback properties (including toggling `onRecoveryActivity` nil/non-nil).
+      group.addTask {
+        for step in 0..<50 {
+          await MainActor.run {
+            if step.isMultiple(of: 2) {
+              session.onRecoveryActivity = {
+                counts.withLock { $0.activity += 1 }
+              }
+              session.onRecoveryMetadata = {
+                counts.withLock { $0.metadata += 1 }
+              }
+              session.onRecoveryReady = {
+                counts.withLock { $0.ready += 1 }
+              }
+              session.onSnapshot = { _ in
+                counts.withLock { $0.snapshots += 1 }
+              }
+              session.onStatus = { _ in }
+              session.onWorkingDirectory = { _ in }
+              session.onBell = {}
+              session.onCommandEvent = { _ in }
+              session.onOSCEvent = { _ in }
+              session.onResize = { _, _ in }
+              session.onDownload = { $0.dismiss() }
+              session.onEnd = { _ in }
+            } else {
+              session.onRecoveryActivity = nil
+              session.onRecoveryMetadata = nil
+              session.onBell = nil
+              session.onCommandEvent = nil
+              session.onOSCEvent = nil
+            }
+          }
+          if step.isMultiple(of: 5) {
+            session.resize(columns: 70 + (step % 30), rows: 20 + (step % 10))
+          }
+        }
+      }
+
+      // Concurrent `recoveryCheckpoint` calls (forced and unforced) interleaved with output.
+      group.addTask {
+        for step in 0..<20 {
+          await withCheckedContinuation { continuation in
+            session.recoveryCheckpoint(force: step.isMultiple(of: 2)) { text, _, _ in
+              counts.withLock {
+                $0.checkpoints += 1
+                if let text, !text.isEmpty { $0.nonEmptyCaptures += 1 }
+              }
+              continuation.resume()
+            }
+          }
+        }
+      }
+
+      // Concurrent `recoveryHistory` reads interleaved with checkpoints and output.
+      group.addTask {
+        for _ in 0..<20 {
+          await withCheckedContinuation { continuation in
+            session.recoveryHistory(maximumBytes: 65_536) { text in
+              counts.withLock {
+                $0.histories += 1
+                if let text, !text.isEmpty { $0.nonEmptyCaptures += 1 }
+              }
+              continuation.resume()
+            }
+          }
+        }
+      }
+    }
+
+    // Race final recovery reads against transport end and session close.
+    await withTaskGroup(of: Void.self) { group in
+      group.addTask {
+        await withCheckedContinuation { continuation in
+          session.recoveryCheckpoint(force: true) { _, _, _ in
+            continuation.resume()
+          }
+        }
+      }
+      group.addTask {
+        await withCheckedContinuation { continuation in
+          session.recoveryHistory(maximumBytes: 65_536) { _ in
+            continuation.resume()
+          }
+        }
+      }
+      group.addTask {
+        connection.end()
+        session.close()
+      }
+    }
+
+    let totals = counts.withLock { $0 }
+    #expect(totals.activity > 0)
+    #expect(totals.checkpoints == 20)
+    #expect(totals.histories == 20)
+    #expect(totals.nonEmptyCaptures > 0)
+  }
+
   /// Exercises concurrent `TerminalResources` bundle reads/writes alongside
   /// `TerminalFont.core(...)` lookups across multiple background threads.
   @Test func concurrentResourceBundleReadsAndFontLookups() async {

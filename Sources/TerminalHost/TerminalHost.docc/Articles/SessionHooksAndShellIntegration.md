@@ -26,7 +26,8 @@ interactive zsh, and fish load hooks automatically.
 
 ## Command Boundaries (OSC 133)
 
-Assign ``TerminalSession/onCommandEvent`` to receive push updates for
+Assign the `@MainActor`-isolated ``TerminalSession/onCommandEvent`` property to
+receive push updates for
 `.promptStarted`, `.promptInputReady`, `.commandStarted`, and
 `.commandFinished`. Use ``TerminalSession/navigateCommand(older:)`` to jump
 between retained boundaries and ``TerminalSession/commandHistory(_:)`` to fetch
@@ -36,7 +37,8 @@ up to 512 retained records.
 
 Opt into specific numeric OSC codes with
 ``TerminalSession/setObservedOSCCodes(_:)`` and handle them on
-``TerminalSession/onOSCEvent``. Payloads are capped at 8 KiB and queued events
+``TerminalSession/onOSCEvent`` (assigned and delivered on `MainActor`). Payloads
+are capped at 8 KiB and queued events
 at 256 per batch, supporting unrecognized codes and ConEmu `OSC 9;4` progress
 updates even when desktop notifications are disabled. Clipboard codes `52` and
 `5522` are always excluded so built-in clipboard policy cannot be bypassed.
@@ -44,7 +46,8 @@ updates even when desktop notifications are disabled. Clipboard codes `52` and
 ## Raw Stream Taps
 
 For logging, recording, or diagnostics, ``TerminalSession/onOutput`` and
-``TerminalSession/onInput`` deliver `(Data, UInt64)` chunks with monotonic
+``TerminalSession/onInput`` are lock-protected nonisolated `@Sendable` taps that
+deliver `(Data, UInt64)` chunks with monotonic
 uptime timestamps (nanoseconds) off `MainActor`. ``TerminalSession/onInput`` is
 `nil` by default so keystrokes are never passively captured unless a host opts
 in.

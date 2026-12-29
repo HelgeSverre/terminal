@@ -23,7 +23,7 @@ extension TerminalSession {
   }
 
   func recoveryDidChange(at now: UInt64) {
-    if onRecoveryActivity != nil, recoveryTiming.output(at: now) {
+    if recoveryActivityEnabled.withLock({ $0 }), recoveryTiming.output(at: now) {
       DispatchQueue.main.async { [weak self] in self?.onRecoveryActivity?() }
     }
   }

@@ -7,7 +7,9 @@ history search, command navigation, and bounded file downloads.
 ## Overview
 
 ``TerminalSession`` owns a single terminal emulator on a private serial queue
-and delivers snapshots, lifecycle events, and protocol hooks on `MainActor`.
+and exposes `@MainActor`-isolated callbacks for snapshots, lifecycle events, and
+protocol hooks (while ``TerminalSession/onOutput`` and ``TerminalSession/onInput``
+are lock-protected `@Sendable` stream taps delivered off `MainActor`).
 On macOS, launch a local child process with ``LaunchSpec``. On macOS or iOS,
 connect a session to an SSH channel, serial port, or recording via
 ``TerminalTransport`` and ``TerminalConnection``.

@@ -644,8 +644,10 @@ test platform; Intel macOS and physical iOS devices are verified manually.
 
 Use the UI, renderer setup, view configuration, callback assignment and session
 lifecycle from `MainActor`. Session commands enqueue work onto the terminal owner
-queue; most callbacks are delivered on `MainActor` (stream taps `onOutput` and
-`onInput` are `@Sendable` and run off `MainActor`). Each headless engine belongs
+queue; all `MainActor`-delivered callback properties on `TerminalSession` are
+`@MainActor`-isolated (enforced by Swift 6), whereas stream taps `onOutput` and
+`onInput` are lock-protected nonisolated `@Sendable` closures that run off
+`MainActor`. Each headless engine belongs
 to one actor or thread at a time and is not a concurrently mutable shared object.
 Transport methods run serially on their private queue. A transport sharing state
 with another queue must synchronize that state itself; `TerminalConnection` is
@@ -663,9 +665,10 @@ legacy environment variables are set). After pushing a candidate, run
 `just embedding-check --url https://github.com/HelgeSverre/terminal --revision <full-commit>`
 to build the same hosts through remote package resolution. `just ios-check` runs UIKit simulator tests, and `just docc-check` builds symbol
 graphs for all four library targets and validates every DocC catalog with
-`--warnings-as-errors`. `ConcurrencySanitizerTests` exercises concurrent
-transport, session control, resource and font lookup, and offscreen snapshot
-paths under Thread Sanitizer (`--sanitize=thread`).
+`--warnings-as-errors`. Run `just tsan-test` to execute `ConcurrencySanitizerTests`
+under Thread Sanitizer (`--sanitize=thread`), exercising concurrent transport,
+session control, recovery/callback churn, resource/font lookup, and offscreen
+snapshot paths.
 
 ## Open items
 
