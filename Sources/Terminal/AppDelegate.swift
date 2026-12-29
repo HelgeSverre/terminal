@@ -707,7 +707,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated { self?.recoveryCoordinator?.keepForNextLaunch() }
       }
       modes.forEach { RunLoop.main.add(limit, forMode: $0) }
-      kept.notify(queue: .global(qos: .userInteractive)) {
+      kept.notify(queue: .global(qos: .userInteractive)) { [weak self] in
         RunLoop.main.perform(inModes: modes) { [weak self] in
           MainActor.assumeIsolated {
             limit.invalidate()

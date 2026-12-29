@@ -1,12 +1,12 @@
 import Foundation
 
-struct PaneID: Hashable, Codable {
+struct PaneID: Hashable, Codable, Sendable {
   let rawValue: UUID
   init(_ rawValue: UUID = UUID()) { self.rawValue = rawValue }
   var string: String { rawValue.uuidString }
 }
 
-indirect enum PaneLayout: Equatable, Codable {
+indirect enum PaneLayout: Equatable, Codable, Sendable {
   case pane(PaneID)
   case split(vertical: Bool, ratio: Double, first: PaneLayout, second: PaneLayout)
 
@@ -83,7 +83,7 @@ indirect enum PaneLayout: Equatable, Codable {
 }
 
 /// The side of a pane that a moved pane takes.
-enum PaneEdge: CaseIterable {
+enum PaneEdge: CaseIterable, Sendable {
   case left, right, top, bottom
 
   /// Left and right place the two panes side by side, which is what
@@ -93,7 +93,7 @@ enum PaneEdge: CaseIterable {
   var comesFirst: Bool { self == .left || self == .top }
 }
 
-struct PaneState: Equatable, Codable {
+struct PaneState: Equatable, Codable, Sendable {
   var id: PaneID
   var directory: String
   var title: String
@@ -101,7 +101,7 @@ struct PaneState: Equatable, Codable {
   var resume: ResumeRecord? = nil
 }
 
-struct WindowLayout: Equatable, Codable {
+struct WindowLayout: Equatable, Codable, Sendable {
   var id: UUID
   var frame: CGRect
   var root: PaneLayout
@@ -126,7 +126,7 @@ struct WindowLayout: Equatable, Codable {
 
 private extension CGRect { var area: CGFloat { isNull ? 0 : width * height } }
 
-struct SessionLayout: Equatable, Codable {
+struct SessionLayout: Equatable, Codable, Sendable {
   var version = 1
   var savedAt = Date()
   var appBuild: String

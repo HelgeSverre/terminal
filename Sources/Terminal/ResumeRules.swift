@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-struct ResumeRecord: Codable, Equatable {
+struct ResumeRecord: Codable, Equatable, Sendable {
   var rule: String
   var session: String?
   var exact: Bool

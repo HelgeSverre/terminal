@@ -2,7 +2,7 @@ import AppKit
 import TerminalEngine
 import TerminalHost
 import TerminalUI
-import UserNotifications
+@preconcurrency import UserNotifications
 
 /// Which panes may post desktop notifications with OSC 9, OSC 777 or OSC 99.
 enum ProgramNotificationPolicy: String, Codable, CaseIterable {
