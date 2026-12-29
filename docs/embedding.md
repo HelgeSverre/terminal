@@ -727,3 +727,14 @@ Zero for either disables history. Apply new limits using session configuration
 or `terminal.setHistoryLimits(rows:bytes:)`. Increasing a limit cannot recover
 evicted rows. Checkpoint I/O and images have independent limits. The app accepts
 `--history-limit` and `--history-byte-limit` for reproducible runs.
+
+## Comparing retained history
+
+Run `dev compare-workloads` and `dev compare-interactive` in fresh output
+directories for the fixed 50,000-line input. Repeat with
+`TERMINAL_MATCHED_HISTORY=1` for 4,000 numbered, single-row ASCII lines.
+The matched resize run measures an unwrapped fixture. The runner checks
+window geometry and the entire ordered sequence via accessibility outside
+timing. A viewport-only accessibility provider gives unknown retention.
+The JSON separates the configured caps, emitted lines and verified rows.
+The summary leaves history-dependent rows unranked.

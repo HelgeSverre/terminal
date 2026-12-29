@@ -169,8 +169,10 @@ enum Benchmarks {
     /// One number per terminal that was measured. A runner writes zero for a
     /// terminal that gave it no samples, so only positive numbers are kept.
     let values: [String: Double]
+    let ranked: Bool
 
-    init(title: String, unit: String, higherIsBetter: Bool, values: [String: Double]) {
+    init(title: String, unit: String, higherIsBetter: Bool, ranked: Bool = true, values: [String: Double]) {
+      self.ranked = ranked
       self.title = title
       self.unit = unit
       self.higherIsBetter = higherIsBetter
@@ -196,6 +198,7 @@ enum Benchmarks {
   /// How this app stands against the best of the other terminals. `factor`
   /// is how many times better this app does, so it is below 1 when behind.
   static func standing(_ measurement: Measurement) -> (best: String, factor: Double, standing: Standing)? {
+    guard measurement.ranked else { return nil }
     let others = measurement.values.filter { $0.key != "terminal" }
     guard let ours = measurement.values["terminal"],
           let best = others.max(by: { ($0.value < $1.value) == measurement.higherIsBetter }) else { return nil }
@@ -248,13 +251,14 @@ enum Benchmarks {
       let apps = try report.object("apps")
       func row(_ title: String, _ unit: String, _ key: String, higherIsBetter: Bool = false) -> Measurement {
         Measurement(title: title, unit: unit, higherIsBetter: higherIsBetter,
+                    ranked: key != "memory_filled_rss_mib",
                     values: values(apps) { ReportValue.number($0[key]) })
       }
       let lines = ReportValue.integer(report["history_lines"]) ?? 0
       sections.append(Section(
         key: "workloads", title: "Scrollback, redraw load and memory",
         method: """
-          One program per terminal, on a 160 × 48 primary screen with \(lines) lines of history \
+          One program per terminal, on a 160 × 48 primary screen with \(lines) lines emitted \
           (`dev compare-workloads`). It floods styled, mixed-script lines into the scrollback five times, \
           redraws parts of the screen 60 times a second for six seconds, then prints \(lines) lines and \
           clears them. Processor time and resident memory are those of the terminal's main process as `ps` \
@@ -264,7 +268,7 @@ enum Benchmarks {
           row("Scrollback flood", "MiB/s", "scrollback_flood_p50_mib_per_s", higherIsBetter: true),
           row("Processor use at 60 redraws a second", "% of one core", "tui_60hz_cpu_percent"),
           row("Memory, idle", "MiB", "memory_idle_rss_mib"),
-          row("Memory, \(lines) lines of history", "MiB", "memory_filled_rss_mib"),
+          row("Memory after \(lines) lines emitted", "MiB", "memory_filled_rss_mib"),
           row("Memory, after clearing the history", "MiB", "memory_cleared_rss_mib"),
         ], skipped: skipped(report)))
     }
@@ -336,14 +340,15 @@ enum Benchmarks {
       func row(_ title: String, _ unit: String, _ part: String, _ key: String,
                higherIsBetter: Bool = false) -> Measurement {
         Measurement(title: title, unit: unit, higherIsBetter: higherIsBetter,
+                    ranked: part == "key_to_photon",
                     values: values(apps) { ReportValue.number(($0[part] as? [String: Any])?[key]) })
       }
       sections.append(Section(
         key: "interactive", title: "Key to screen, scrolling and resizing",
         method: """
           A key event is posted and timed until a screen capture at 240 frames a second shows the change; \
-          50,000 lines are scrolled with the wheel while distinct frames are counted; and a window holding \
-          50,000 wrapped lines is resized and timed until the terminal answers again \
+          the wheel scrolls through numbered input while distinct frames are counted. A window with \
+          numbered input is resized and timed until the terminal answers again \
           (`dev compare-interactive`). The capture adds its own delay to every terminal alike.
           """,
         measurements: [
@@ -352,7 +357,7 @@ enum Benchmarks {
           row("Distinct frames while scrolling", "frames/s", "scroll_smoothness", "effective_fps",
               higherIsBetter: true),
           row("Frame interval while scrolling, 95th percentile", "ms", "scroll_smoothness", "p95_delta_ms"),
-          row("Resize with 50,000 wrapped lines, median", "ms", "resize_reflow", "p50_ms"),
+          row("Resize after numbered input, median", "ms", "resize_reflow", "p50_ms"),
         ], skipped: skipped(report)))
     }
     return sections
@@ -415,7 +420,7 @@ enum Benchmarks {
                 "| Measurement | " + names.map(title).joined(separator: " | ") + " |",
                 "| --- |" + names.map { _ in " ---: |" }.joined()]
       for measurement in section.measurements {
-        let best = measurement.higherIsBetter ? measurement.values.values.max() : measurement.values.values.min()
+        let best = measurement.ranked ? (measurement.higherIsBetter ? measurement.values.values.max() : measurement.values.values.min()) : nil
         let cells = names.map { name -> String in
           guard let value = measurement.values[name] else { return "not measured" }
           return value == best ? "**\(number(value))**" : number(value)
@@ -424,7 +429,7 @@ enum Benchmarks {
       }
       let left = section.skipped.sorted { $0.key < $1.key }.map { "\(title($0.key)) (\($0.value))" }
       let load = (run["loads"] as? [String: [Double]])?[section.key] ?? []
-      var note = "The best number in each row is bold."
+      var note = "Bold marks the best ranked result. Filled memory, scrolling and resize are unranked because retained physical depth is unverified."
       if !left.isEmpty { note += " Not measured: " + left.joined(separator: "; ") + "." }
       if load.count == 2 {
         note += " The one-minute load average was \(number(load[0])) before these measurements and "

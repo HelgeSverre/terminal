@@ -162,17 +162,25 @@ int main(int argc, char **argv) {
     append_marker(markers, "memory_idle");
     sleep_ms(400);
 
-    const char *mem_pattern = "0123456789 \033[38;2;84;210;160mscrollback\033[0m 猫 é 👩🏽‍💻 🇳🇴 ∑─▁▂▃▄▅▆▇█\n";
+    char grid[40];
+    snprintf(grid, sizeof(grid), "grid_%u", ws.ws_col * 10000U + ws.ws_row);
+    append_marker(markers, grid);
+    const char *mem_pattern = memory_lines == 4000 ? "Line 000000 sentinel\r\n" : "Line 000000 \033[38;2;84;210;160mscrollback\033[0m 猫 é 👩🏽‍💻 🇳🇴 ∑─▁▂▃▄▅▆▇█\n";
     size_t mem_pat_len = strlen(mem_pattern);
     size_t chunk_lines = 256;
     char *mem_chunk = malloc(mem_pat_len * chunk_lines);
     if (!mem_chunk) fail("malloc mem_chunk");
-    for (size_t i = 0; i < chunk_lines; i++) {
-        memcpy(mem_chunk + i * mem_pat_len, mem_pattern, mem_pat_len);
-    }
     int remaining = memory_lines;
     while (remaining > 0) {
         size_t batch = (size_t)remaining < chunk_lines ? (size_t)remaining : chunk_lines;
+        for (size_t i = 0; i < batch; i++) {
+            char *line = mem_chunk + i * mem_pat_len;
+            memcpy(line, mem_pattern, mem_pat_len);
+            char prefix[32];
+            snprintf(prefix, sizeof(prefix), "Line %06d", memory_lines - remaining + (int)i);
+            memcpy(line, prefix, 11);
+            line[11] = ' ';
+        }
         emit(mem_chunk, batch * mem_pat_len);
         remaining -= (int)batch;
     }

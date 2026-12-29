@@ -99,3 +99,11 @@ import Testing
     }
   }
 }
+
+@Test func historyProbeRejectsEvictedPrefix() {
+  #expect(HistoryProbe.verify("Line 000000 sentinel\nLine 000001 sentinel\n", count: 2))
+  #expect(!HistoryProbe.verify("Line 000001 sentinel\n", count: 2))
+  let row = Benchmarks.Measurement(title: "Memory", unit: "MiB", higherIsBetter: false,
+    ranked: false, values: ["terminal": 1, "kitty": 2])
+  #expect(Benchmarks.standing(row) == nil)
+}

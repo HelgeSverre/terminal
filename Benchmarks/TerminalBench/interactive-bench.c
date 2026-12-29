@@ -94,7 +94,9 @@ static void fill_lines(int count, bool long_wrapped) {
     for (int i = 0; i < count && !interrupted; i++) {
         char line[320];
         int len;
-        if (long_wrapped) {
+        if (count == 4000) {
+            len = snprintf(line, sizeof(line), "Line %06d sentinel\r\n", i);
+        } else if (long_wrapped) {
             len = snprintf(line, sizeof(line),
                 "Line %06d \033[38;2;84;210;160mreflow-test\033[0m "
                 "abcdefghijklmnopqrstuvwxyz0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 "
@@ -148,6 +150,10 @@ int main(int argc, char **argv) {
     if (tcsetattr(STDIN_FILENO, TCSANOW, &next) != 0) return 1;
     raw_mode = true;
 
+    struct winsize grid = {0};
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &grid) == 0) {
+        mark(markers, "grid", (uint64_t)grid.ws_col * 10000 + grid.ws_row);
+    }
     if (strcmp(mode, "key_to_photon") == 0) {
         emit("\033[?25l\033[2J\033[H", 13);
         barrier();
@@ -186,7 +192,7 @@ int main(int argc, char **argv) {
             }
         }
     } else if (strcmp(mode, "resize_reflow") == 0) {
-        fill_lines(lines, true);
+        fill_lines(lines, lines != 4000);
         barrier();
         got_winch = 0;
         mark(markers, "ready", now_ns());

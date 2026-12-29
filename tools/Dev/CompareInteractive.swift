@@ -370,7 +370,7 @@ enum CompareInteractive {
     try? FileManager.default.removeItem(atPath: markers)
     let spec = try BenchTarget.launchSpec(
       name, executable: executable, configs: configs, columns: 120, rows: 36, historyLines: 50_000,
-      driver: [driver, "--mode", "scroll_smooth", "--markers", markers, "--lines", "50000"], scratchDir: scratchDir)
+      driver: [driver, "--mode", "scroll_smooth", "--markers", markers, "--lines", String(HistoryProbe.lines)], scratchDir: scratchDir)
     let proc = try ProcessTree(spec.command, environment: spec.environment, output: .log(output + "/\(name)-scroll.log"))
     defer { _ = proc.cleanup() }
     guard waitForMarker("ready", count: 1, in: markers, timeoutSeconds: 30) != nil else {
@@ -379,6 +379,7 @@ enum CompareInteractive {
     guard let (rect, display) = activateAndFindWindow(pid: proc.pid, displays: displays) else {
       throw Failure("\(name) window not found")
     }
+    let scrollHistory = HistoryProbe.sample(name, pid: proc.pid, columns: 120, rows: 36, markers: markers, wrapped: false)
     let observer = WindowFrameObserver(display: display, windowFrame: rect)
     try observer.start()
     defer { observer.stop() }
@@ -413,6 +414,7 @@ enum CompareInteractive {
     let dropped = deltas.filter { $0 > 16.7 }.count
     let cpuPct = (cpu0 != nil && cpu1 != nil) ? max(0, cpu1!.cpuSeconds - cpu0!.cpuSeconds) / durationSeconds * 100.0 : 0
     return [
+      "history": scrollHistory,
       "distinct_frames": frameTimes.count,
       "effective_fps": Double(frameTimes.count) / durationSeconds,
       "p50_delta_ms": CompareInputLatency.percentile(deltas, 0.5) ?? 0,
@@ -430,7 +432,7 @@ enum CompareInteractive {
     try? FileManager.default.removeItem(atPath: markers)
     let spec = try BenchTarget.launchSpec(
       name, executable: executable, configs: configs, columns: 120, rows: 36, historyLines: 50_000,
-      driver: [driver, "--mode", "resize_reflow", "--markers", markers, "--lines", "50000"], scratchDir: scratchDir)
+      driver: [driver, "--mode", "resize_reflow", "--markers", markers, "--lines", String(HistoryProbe.lines)], scratchDir: scratchDir)
     let proc = try ProcessTree(spec.command, environment: spec.environment, output: .log(output + "/\(name)-reflow.log"))
     defer { _ = proc.cleanup() }
     guard waitForMarker("ready", count: 1, in: markers, timeoutSeconds: 30) != nil else {
@@ -438,6 +440,7 @@ enum CompareInteractive {
     }
     usleep(300_000)
 
+    let resizeHistory = HistoryProbe.sample(name, pid: proc.pid, columns: 120, rows: 36, markers: markers, wrapped: !HistoryProbe.matched)
     let appEl = AXUIElementCreateApplication(proc.pid)
     var winRef: CFTypeRef?
     guard AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &winRef) == .success,
@@ -466,6 +469,7 @@ enum CompareInteractive {
     CompareInputLatency.post(character: "q", to: proc.pid)
     _ = proc.wait(seconds: 2)
     return [
+      "history": resizeHistory,
       "samples": samples.count,
       "p50_ms": CompareInputLatency.percentile(samples, 0.5) ?? 0,
       "p95_ms": CompareInputLatency.percentile(samples, 0.95) ?? 0,

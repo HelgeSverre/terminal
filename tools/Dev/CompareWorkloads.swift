@@ -212,13 +212,13 @@ enum CompareWorkloads {
 
     let report: [String: Any] = [
       "geometry": [columns, rows],
-      "history_lines": historyLines,
+      "history_lines": HistoryProbe.lines, "configured_history_rows": historyLines,
       "apps": records,
       "skipped": skipped,
     ]
     try JSONValue(sortingKeysOf: report).write(to: summaryPath)
 
-    print("\nReal-world workloads (\(columns)x\(rows), \(historyLines) lines scrollback):")
+    print("\nReal-world workloads (\(columns)x\(rows), \(HistoryProbe.lines) lines emitted):")
     print("App         Scrollback(MiB/s)  60Hz TUI CPU%  Idle(MiB)  50k(MiB)  Clear(MiB)")
     for name in BenchTarget.allOrder {
       guard let r = records[name] else { continue }
@@ -244,7 +244,7 @@ enum CompareWorkloads {
     try? FileManager.default.removeItem(atPath: markersPath)
     let driverArgs = [driver, "--output", reportPath, "--markers", markersPath, "--terminal", name,
                       "--flood-bytes", String(32 * 1024 * 1024), "--flood-runs", "5",
-                      "--tui-seconds", "6", "--memory-lines", String(historyLines)]
+                      "--tui-seconds", "6", "--memory-lines", String(HistoryProbe.lines)]
     let spec = try BenchTarget.launchSpec(
       name, executable: executable, configs: configs,
       columns: columns, rows: rows, historyLines: historyLines,
@@ -254,6 +254,7 @@ enum CompareWorkloads {
     let process = try ProcessTree(spec.command, environment: spec.environment, output: .log(output + "/\(name).log"))
     defer { _ = process.cleanup() }
 
+    var retention: [String: Any] = ["retention": "unknown"]
     var sampled: [String: ProcessSample] = [:]
     let deadline = Date().addingTimeInterval(180)
     var exitResult: ProcessTree.Exit? = nil
@@ -263,6 +264,9 @@ enum CompareWorkloads {
           let fields = line.split(separator: " ")
           if let marker = fields.first.map(String.init), sampled[marker] == nil {
             if let s = sampleProcess(process.pid) { sampled[marker] = s }
+            if marker == "memory_filled" {
+              retention = HistoryProbe.sample(name, pid: process.pid, columns: columns, rows: rows, markers: markersPath, wrapped: false)
+            }
           }
         }
       }
@@ -280,6 +284,7 @@ enum CompareWorkloads {
       throw Failure("\(name) did not produce a report")
     }
     var data = try readJSONObject(reportPath)
+    data["history"] = retention
     if let idle = sampled["memory_idle"] { data["memory_idle_rss_mib"] = idle.rssMiB }
     if let filled = sampled["memory_filled"] { data["memory_filled_rss_mib"] = filled.rssMiB }
     if let cleared = sampled["memory_cleared"] { data["memory_cleared_rss_mib"] = cleared.rssMiB }
