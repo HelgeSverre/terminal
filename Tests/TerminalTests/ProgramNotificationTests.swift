@@ -16,6 +16,21 @@ import Testing
     terminal.feed(osc("99;i=probe:p=?;") + osc("9;done") + osc("99;;done"))
     #expect(terminal.takeReplies().isEmpty && terminal.core.takeNotificationRequests().isEmpty)
   }
+  @Test func extendedNotification() throws {
+    let term = try terminal()
+    term.core.setNotificationFeatures(actions: true, icons: true)
+    let chunks = osc("99;i=build:w=500:c=1:a=report:s=c2lsZW50:d=0;Done")
+      + osc("99;i=build:p=buttons;Open\u{2028}Dismiss")
+    let result = try requests(chunks, into: term)
+    let note = try #require(result.first)
+    #expect(note.buttons == ["Open", "Dismiss"])
+    #expect(note.expiryMilliseconds == 500 && note.reportsClose && note.sound == "silent")
+    #expect(note.actionReport(2) == Data(osc("99;i=build;2").utf8))
+    #expect(note.actionReport(3) == nil)
+    #expect(try requests(osc("99;i=a:p=alive;"), into: term).first?.queriesAlive == true)
+    #expect(try requests(osc("99;i=a:e=1:p=icon;!!!"), into: term).isEmpty)
+  }
+
   private func osc(_ payload: String) -> String { "\u{1b}]\(payload)\u{1b}\\" }
   private func requests(_ output: String, into terminal: HeadlessTerminal? = nil) throws -> [TerminalNotificationRequest] {
     let terminal = try terminal ?? self.terminal()

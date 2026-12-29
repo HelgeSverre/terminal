@@ -738,3 +738,14 @@ window geometry and the entire ordered sequence via accessibility outside
 timing. A viewport-only accessibility provider gives unknown retention.
 The JSON separates the configured caps, emitted lines and verified rows.
 The summary leaves history-dependent rows unranked.
+
+## Notification actions
+
+Use `session.setNotificationsAvailable(true, actions: true, icons: true)`
+only if the host implements those features. In `onNotification`, handle
+`queriesAlive` with `session.rawInput(request.aliveReport(ids))` for this pane.
+Retire old actions and timers on replacement. Send `actionReport(_ :)` only
+for the active notification. Send `untrackedClose` when dismissal cannot be
+observed. Respect silent sound and positive expiry in milliseconds.
+The optional icon is untrusted encoded data up to 256 KiB. Validate dimensions
+before decoding. The macOS app leaves icons disabled.

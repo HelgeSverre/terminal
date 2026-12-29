@@ -58,7 +58,13 @@ struct ProgramNotificationGate {
 
   /// A pane that has posted, with its rate gate and the token that finds it
   /// again when one of its notifications is clicked.
-  private final class Source {
+  @MainActor private final class Source {
+    var active: [String: String] = [:]
+    var categories: [String: UNNotificationCategory] = [:]
+    func retire(_ id: String) {
+      active[id] = nil
+      categories[id] = nil
+    }
     weak var canvas: TerminalCanvasView?
     var gate = ProgramNotificationGate()
     let token = UUID().uuidString
@@ -75,8 +81,24 @@ struct ProgramNotificationGate {
     let source = sources[ObjectIdentifier(canvas)] ?? Source(canvas)
     sources[ObjectIdentifier(canvas)] = source
     let center = connectedCenter()
+    if request.queriesAlive {
+      guard policy != .off, source.gate.admit(now: ProcessInfo.processInfo.systemUptime) else { return }
+      Task { @MainActor [weak source] in
+        let delivered = await center.deliveredNotifications()
+        guard let source, let canvas = source.canvas else { return }
+        let ids = delivered.compactMap { note -> String? in
+          let info = note.request.content.userInfo
+          guard let id = info["identifier"] as? String, !id.isEmpty,
+            let version = info["version"] as? String, source.active[note.request.identifier] == version else { return nil }
+          return id
+        }
+        canvas.session.rawInput(request.aliveReport(ids.sorted()))
+      }
+      return
+    }
     if request.closes, let identifier = request.identifier {
       let delivered = "\(source.token).\(identifier)"
+      source.retire(delivered)
       center.removePendingNotificationRequests(withIdentifiers: [delivered])
       center.removeDeliveredNotifications(withIdentifiers: [delivered])
       return
@@ -87,16 +109,41 @@ struct ProgramNotificationGate {
     content.title = request.title
     content.subtitle = subtitle
     content.body = request.body
-    content.sound = .default
+    content.sound = request.sound == "silent" ? nil : .default
     content.interruptionLevel = request.urgency == .low ? .passive : .active
-    content.userInfo = ["pane": source.token, "identifier": request.identifier ?? "",
+    let version = UUID().uuidString
+    content.userInfo = ["version": version, "pane": source.token, "identifier": request.identifier ?? "",
                         "focus": request.focusesOnActivation, "report": request.reportsActivation]
     // An identified notification replaces the one before it with that identifier.
     let identifier = "\(source.token).\(request.identifier ?? UUID().uuidString)"
+    if source.active.count >= 64, source.active[identifier] == nil, let first = source.active.keys.first {
+      source.retire(first)
+      center.removeDeliveredNotifications(withIdentifiers: [first])
+    }
+    source.retire(identifier)
+    source.active[identifier] = version
+    if !request.buttons.isEmpty {
+      let buttons = request.buttons.enumerated().map { index, title in
+        UNNotificationAction(identifier: String(index + 1), title: title, options: [])
+      }
+      content.categoryIdentifier = version
+      source.categories[identifier] = UNNotificationCategory(identifier: version, actions: buttons,
+        intentIdentifiers: [], options: [])
+    }
+    center.setNotificationCategories(Set(sources.values.flatMap { $0.categories.values }))
     let notification = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
-    center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
-      guard granted else { return }
-      center.add(notification)
+    Task { @MainActor [weak source] in
+      guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true,
+        let source, source.active[identifier] == version, source.canvas != nil else { return }
+      do { try await center.add(notification) } catch { return }
+      guard source.active[identifier] == version else { return }
+      if request.reportsClose { source.canvas?.session.rawInput(request.untrackedClose) }
+      if let expiry = request.expiryMilliseconds, expiry > 0 {
+        try? await Task.sleep(for: .milliseconds(expiry))
+        guard source.active[identifier] == version else { return }
+        source.retire(identifier)
+        center.removeDeliveredNotifications(withIdentifiers: [identifier])
+      }
     }
   }
 
@@ -120,14 +167,21 @@ struct ProgramNotificationGate {
     let info = response.notification.request.content.userInfo
     let token = info["pane"] as? String, identifier = info["identifier"] as? String ?? ""
     let focus = info["focus"] as? Bool ?? true, report = info["report"] as? Bool ?? false
-    let activated = response.actionIdentifier == UNNotificationDefaultActionIdentifier
+    let version = info["version"] as? String
+    let delivered = response.notification.request.identifier
+    let button = Int(response.actionIdentifier)
+    let activated = button != nil || response.actionIdentifier == UNNotificationDefaultActionIdentifier
     completionHandler()
     Task { @MainActor in
-      guard activated, let token, let canvas = sources.values.first(where: { $0.token == token })?.canvas else { return }
+      guard activated, let token, let version, let source = sources.values.first(where: { $0.token == token }),
+        source.active[delivered] == version, let canvas = source.canvas else { return }
+      source.retire(delivered)
       if report {
         var request = TerminalNotificationRequest()
         request.identifier = identifier.isEmpty ? nil : identifier
-        canvas.session.rawInput(request.activationReport)
+        if let button, (1...4).contains(button) {
+          canvas.session.rawInput(Data("\u{1b}]99;i=\(request.identifier ?? "0");\(button)\u{1b}\\".utf8))
+        } else { canvas.session.rawInput(request.activationReport) }
       }
       if focus, let owner = canvas.window?.windowController as? TerminalWindow {
         NSApp.activate(ignoringOtherApps: true)

@@ -70,6 +70,7 @@ extension TerminalSession {
     rowCount = startRows
     core = emulator
     emulator.notificationsAvailable = notificationsAvailable
+    emulator.setNotificationFeatures(actions: notificationActions, icons: notificationIcons)
     emulator.setObservedOSCCodes(observedOSCCodes)
     emulator.pointerShapes = pointerShapes
     emulator.glyphCoverage = glyphCoverage

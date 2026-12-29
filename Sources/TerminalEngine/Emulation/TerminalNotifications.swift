@@ -42,6 +42,30 @@ public struct TerminalNotificationRequest: Equatable, Sendable {
   public var reportsActivation = false
   /// Close the notification with `identifier` instead of posting (`p=close`).
   public var closes = false
+  public var buttons: [String] = []
+  public var expiryMilliseconds: Int?
+  public var reportsClose = false
+  public var queriesAlive = false
+  public var sound: String?
+  public var icon: Data?
+  fileprivate var buttonPayload = ""
+
+  /// One-based OSC 99 action index.
+  public func actionReport(_ index: Int) -> Data? {
+    guard reportsActivation, index > 0, index <= buttons.count else { return nil }
+    return Data("\u{1b}]99;i=\(identifier ?? "0");\(index)\u{1b}\\".utf8)
+  }
+
+  public var untrackedClose: Data {
+    Data("\u{1b}]99;i=\(identifier ?? "0"):p=close;untracked\u{1b}\\".utf8)
+  }
+
+  public func aliveReport(_ identifiers: [String]) -> Data {
+    let ids = identifiers.prefix(64).filter { id in
+      id.utf8.count <= 64 && id.utf8.allSatisfy { (33...126).contains($0) && $0 != 44 }
+    }
+    return Data("\u{1b}]99;i=\(identifier ?? "0"):p=alive;\(ids.joined(separator: ","))\u{1b}\\".utf8)
+  }
 
   /// Creates an empty notification request with default options.
   public init() {}
@@ -64,6 +88,8 @@ struct TerminalNotificationParser {
   /// urgencies implemented here.
   static let capabilities = "a=focus,report:o=always,unfocused,invisible:p=title,body,?,close:u=0,1,2"
 
+  var actionsAvailable = false
+  var iconsAvailable = false
   private var assembling: [(key: String, request: TerminalNotificationRequest)] = []
 
   mutating func reset() { assembling.removeAll() }
@@ -92,6 +118,7 @@ struct TerminalNotificationParser {
     var identifier: String?
     var done = true, base64 = false
     var payloadType = "title"
+    var expiry: Int?, reportsClose: Bool?, sound: String?
     var actions: Substring?, occasion: TerminalNotificationRequest.Occasion?, urgency: TerminalNotificationRequest.Urgency?
     for field in parts[0].split(separator: ":") {
       guard let equals = field.firstIndex(of: "=") else { continue }
@@ -106,6 +133,12 @@ struct TerminalNotificationParser {
         }) else { return (nil, nil) }
         // i=0 is reserved by the protocol for "no identifier".
         identifier = value.isEmpty || value == "0" ? nil : String(value)
+      case "c": reportsClose = value == "1"
+      case "w": if let ms = Int(value), (-1...86_400_000).contains(ms) { expiry = ms }
+      case "s":
+        if value.utf8.count <= 128, let data = Data(base64Encoded: String(value)) {
+          sound = String(data: data, encoding: .utf8).map { TerminalEmulator.sanitizedText($0, limit: 64) }
+        }
       case "d": done = value != "0"
       case "e": base64 = value == "1"
       case "p": payloadType = String(value)
@@ -129,7 +162,11 @@ struct TerminalNotificationParser {
     switch payloadType {
     case "?":
       let echo = identifier.map { "i=\($0):" } ?? ""
-      return (nil, "\u{1b}]99;\(echo)p=?;\(Self.capabilities)\u{1b}\\")
+      let payloads = "title,body,?,close" + (actionsAvailable ? ",buttons,alive" : "") + (iconsAvailable ? ",icon" : "")
+      let capabilities = actionsAvailable || iconsAvailable
+        ? "a=focus,report:o=always,unfocused,invisible:p=\(payloads):u=0,1,2" + (actionsAvailable ? ":c=1:w=1:s=system,silent" : "")
+        : Self.capabilities
+      return (nil, "\u{1b}]99;\(echo)p=?;\(capabilities)\u{1b}\\")
     case "close":
       guard let identifier else { return (nil, nil) }
       assembling.removeAll { $0.key == key }
@@ -137,6 +174,13 @@ struct TerminalNotificationParser {
       request.identifier = identifier
       request.closes = true
       return (request, nil)
+    case "alive" where actionsAvailable:
+      var query = TerminalNotificationRequest()
+      query.identifier = identifier
+      query.queriesAlive = true
+      return (query, nil)
+    case "buttons" where actionsAvailable, "icon" where iconsAvailable:
+      break
     case "title", "body":
       break
     default:
@@ -148,7 +192,14 @@ struct TerminalNotificationParser {
       return (nil, nil)
     }
     var text = parts.count > 1 ? String(parts[1]) : ""
-    if base64 {
+    var iconChunk: Data?
+    if payloadType == "icon" {
+      guard base64, let data = Data(base64Encoded: text) else {
+        assembling.removeAll { $0.key == key }
+        return (nil, nil)
+      }
+      iconChunk = data
+    } else if base64 {
       guard let data = Data(base64Encoded: text), let decoded = String(data: data, encoding: .utf8) else { return (nil, nil) }
       text = decoded
     }
@@ -159,7 +210,21 @@ struct TerminalNotificationParser {
       request = TerminalNotificationRequest()
       request.identifier = identifier
     }
-    if payloadType == "title" {
+    if let expiry { request.expiryMilliseconds = expiry }
+    if let reportsClose { request.reportsClose = reportsClose }
+    if let sound { request.sound = sound }
+    if let iconChunk {
+      var bytes = request.icon ?? Data()
+      guard bytes.count + iconChunk.count <= 256 * 1024 else { return (nil, nil) }
+      bytes.append(contentsOf: iconChunk)
+      request.icon = bytes
+    } else if payloadType == "buttons" {
+      guard request.buttonPayload.utf8.count + text.utf8.count <= 1024 else { return (nil, nil) }
+      request.buttonPayload += text
+      request.buttons = request.buttonPayload.split(separator: "\u{2028}").prefix(4).map {
+        TerminalEmulator.sanitizedText(String($0), limit: 128)
+      }
+    } else if payloadType == "title" {
       request.title = TerminalEmulator.sanitizedText(request.title + text, limit: Self.maximumTitleBytes)
     } else {
       request.body = TerminalEmulator.sanitizedText(request.body + text, limit: Self.maximumBodyBytes)
@@ -189,6 +254,9 @@ struct TerminalNotificationParser {
   /// neither is not shown.
   private static func finish(_ request: TerminalNotificationRequest) -> TerminalNotificationRequest? {
     var request = request
+    request.buttonPayload = ""
+    if let icon = request.icon, !icon.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]),
+      !icon.starts(with: [255, 216, 255]), !icon.starts(with: "GIF8".utf8) { request.icon = nil }
     if request.title.isEmpty { request.title = request.body; request.body = "" }
     return request.title.isEmpty ? nil : request
   }
@@ -199,5 +267,12 @@ struct TerminalNotificationParser {
     request.title = TerminalEmulator.sanitizedText(title, limit: maximumTitleBytes)
     request.body = TerminalEmulator.sanitizedText(body, limit: maximumBodyBytes)
     return finish(request)
+  }
+}
+
+extension TerminalEmulator {
+  package func setNotificationFeatures(actions: Bool, icons: Bool) {
+    notificationParser.actionsAvailable = actions
+    notificationParser.iconsAvailable = icons
   }
 }

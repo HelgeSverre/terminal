@@ -110,6 +110,8 @@ public final class TerminalSession: @unchecked Sendable {
   var core: TerminalEmulator?
   /// Owner queue only; given to the emulator when it starts.
   var notificationsAvailable = false
+  var notificationActions = false
+  var notificationIcons = false
   var observedOSCCodes: Set<Int> = []
   var pointerShapes: Set<String> = []
   var glyphCoverage: (@Sendable (UInt32) -> Bool)?
@@ -260,9 +262,12 @@ public final class TerminalSession: @unchecked Sendable {
   }
   /// Whether the host posts notifications, so the terminal accepts and
   /// answers them (OSC 9, 777 and 99). Off by default.
-  public func setNotificationsAvailable(_ available: Bool) {
+  public func setNotificationsAvailable(_ available: Bool, actions: Bool = false, icons: Bool = false) {
     readBroker.submit { [self] in
       notificationsAvailable = available
+      notificationActions = actions
+      notificationIcons = icons
+      core?.setNotificationFeatures(actions: actions, icons: icons)
       core?.notificationsAvailable = available
     }
   }
