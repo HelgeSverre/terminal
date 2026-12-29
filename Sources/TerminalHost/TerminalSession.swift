@@ -107,7 +107,15 @@ public final class TerminalSession: @unchecked Sendable {
   private var ownerScheduled = false
   private var graphicsTransportWaiting = false
   var downloadRequests: [UInt64: TerminalDownloadRequest] = [:]
-  var core: TerminalEmulator?
+  var fileTransfer: FileTransferState?
+  var filePumpScheduled = false
+  @MainActor public var onFileTransfer: (@MainActor (TerminalFileOffer, @escaping @Sendable (URL?) -> Void) -> Void)?
+  @MainActor public var onFileProgress: (@MainActor (String, Int) -> Void)?
+  var core: TerminalEmulator? {
+    didSet {
+      core?.fileTransferControl = { [weak self] value in self?.receiveFileControl(value) }
+    }
+  }
   /// Owner queue only; given to the emulator when it starts.
   var notificationsAvailable = false
   var notificationActions = false
@@ -871,6 +879,7 @@ public final class TerminalSession: @unchecked Sendable {
       completeHandoff(completion)
       publishNeeded = false
     case .eof:
+      fileTransfer = nil
       parserEnded = true
       core?.finish()
       if reaped { finish() } else { report("PTY ended; waiting for process exit") }
@@ -1052,6 +1061,7 @@ public final class TerminalSession: @unchecked Sendable {
       guard !closed else { return }
       notifyClipboardClosed()
       closed = true
+      fileTransfer = nil
       for request in downloadRequests.values { request.invalidate() }
       downloadRequests.removeAll()
       historySearch.cancel()

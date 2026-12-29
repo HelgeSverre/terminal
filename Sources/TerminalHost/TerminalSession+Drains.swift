@@ -14,6 +14,7 @@ extension TerminalSession {
   func endWrite() {
     stopAcceptingInput()
     notifyClipboardClosed()
+    fileTransfer = nil
     writeEnded = true
     if writeSuspended {
       writer?.resume()
@@ -127,6 +128,7 @@ extension TerminalSession {
   func flush() {
     // During a handoff the bytes wait for the copy the next owner gets.
     guard !closed, !writeEnded, handoffDescriptor < 0 else { return }
+    fillFileWrites()
     var turn = 0
     while !writes.isEmpty && turn < 65_536 {
       if writes[0].remaining == 0 {
@@ -168,6 +170,13 @@ extension TerminalSession {
       }
     }
     if writes.isEmpty {
+      if fileTransfer?.streaming == true, !filePumpScheduled {
+        filePumpScheduled = true
+        readBroker.submit { [weak self] in
+          self?.filePumpScheduled = false
+          self?.flush()
+        }
+      }
       if !writeSuspended {
         writer?.suspend()
         writeSuspended = true

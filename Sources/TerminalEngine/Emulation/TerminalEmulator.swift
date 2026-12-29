@@ -188,6 +188,8 @@ package final class TerminalEmulator {
     defer { pendingCommandEvents.removeAll(keepingCapacity: pendingCommandEvents.capacity <= Self.maximumCommandEvents) }
     return pendingCommandEvents
   }
+  /// Synchronous owner callbacks. A nil payload invalidates outstanding work.
+  package var fileTransferControl: ((String?) -> Void)?
   @exclusivity(unchecked) var customOSC = TerminalCustomOSC()
   package func setObservedOSCCodes(_ codes: Set<Int>) { customOSC.setObservedCodes(codes) }
   package func takeOSCEvents() -> [TerminalOSCEvent] { customOSC.takeEvents() }
@@ -1261,6 +1263,7 @@ package final class TerminalEmulator {
     refreshGraphicsPalette()
     colorSchemeReports = false; inBandResize = false; titleStack.removeAll(keepingCapacity: true)
     primary.pointerShapes.removeAll(); alternate.pointerShapes.removeAll()
+    fileTransferControl?(nil)
     kittyClipboard.reset(); pasteEvents = false
     notificationParser.reset()
     multipartImage = nil

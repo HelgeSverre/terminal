@@ -284,6 +284,28 @@ final class TerminalWindow: NSWindowController, NSWindowDelegate, NSMenuItemVali
       guard let pane, let owner = pane.window?.windowController as? TerminalWindow else { return }
       owner.postNotification(request, from: pane)
     }
+    pane.session.onFileTransfer = { [weak pane] offer, answer in
+      guard let pane, let window = pane.window, window.isKeyWindow, window.attachedSheet == nil else {
+        answer(nil)
+        return
+      }
+      let panel: NSSavePanel
+      if offer.direction == .open {
+        let open = NSOpenPanel()
+        open.canChooseDirectories = false
+        open.allowsMultipleSelection = false
+        open.message = "Select one local file to send to the program in this terminal."
+        open.prompt = "Send File"
+        panel = open
+      } else {
+        panel = NSSavePanel()
+        panel.message = "Choose a new file for data from the program in this terminal. Existing files are protected."
+        panel.prompt = "Receive File"
+      }
+      panel.beginSheetModal(for: window) { response in
+        answer(response == .OK ? panel.url : nil)
+      }
+    }
     pane.session.onDownload = { [weak pane] request in
       guard let pane, let owner = pane.window?.windowController as? TerminalWindow,
         let presentation = owner.panePresentation(for: pane) else { request.dismiss(); return }

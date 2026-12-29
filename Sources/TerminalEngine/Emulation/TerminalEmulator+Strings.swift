@@ -23,6 +23,10 @@ extension TerminalEmulator {
       let parts = decoded.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false)
       let command = parts.first.map(String.init) ?? ""
       let value = parts.count > 1 ? String(parts[1]) : ""
+      if command == "5113", let fileTransferControl {
+        fileTransferControl(value)
+        return
+      }
       if !command.isEmpty, let code = Int(command) {
         // Record observed numeric OSC payloads before built-in dispatch so
         // early returns (for example OSC 9;4 when notifications are off) do

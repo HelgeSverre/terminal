@@ -749,3 +749,17 @@ for the active notification. Send `untrackedClose` when dismissal cannot be
 observed. Respect silent sound and positive expiry in milliseconds.
 The optional icon is untrusted encoded data up to 256 KiB. Validate dimensions
 before decoding. The macOS app leaves icons disabled.
+
+## Moving one file over the terminal
+
+Set `session.onFileTransfer` to present a user selection and call the supplied
+answer once with a local URL or nil. The default is refusal. For `.save` choose
+a new destination. For `.open` choose a regular source. Neither path is taken
+from the peer. The remote sees a synthetic root and the chosen basename.
+Track byte counts with `onFileProgress` and call `cancelFileTransfer()` to stop.
+
+OSC 5113 uses 4096-byte chunks, a 1 GiB limit and one file per transfer.
+A received file stays private until finish and linking fails if the target
+already exists. Closing, reset, cancellation and EOF release incomplete data.
+Select simple uncompressed mode. Directories, links, quiet mode, compression,
+metadata restoration, password bypass and deltas are unsupported.

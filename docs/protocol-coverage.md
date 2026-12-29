@@ -59,3 +59,9 @@ default tmux ignored exit keys even though the image rendered.
 Earlier gap inventories and baseline audit records (G1–G8 fixes and the
 pre-cleanup `3ad91fe` → `95c8aba` review) live in
 [docs/archive/](archive/README.md).
+
+### Kitty file transfer (OSC 5113)
+
+One explicitly selected regular file per transfer in either direction.
+The session handles status, progress, cancel and finish. See the
+[embedding guide](embedding.md#moving-one-file-over-the-terminal) for limits.
