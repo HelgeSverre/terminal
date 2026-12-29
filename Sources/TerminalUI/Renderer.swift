@@ -62,23 +62,23 @@ private struct SurfaceImageKey: Hashable {
 public final class TerminalRendering: @unchecked Sendable {
   // Unchecked Sendable: mutable `completedSnapshotRevision` is guarded by `completionLock`.
   final class SurfaceLease: @unchecked Sendable {
-    fileprivate let id = UUID()
-    fileprivate let number: Int
-    fileprivate let drawableQueue: DispatchQueue
+    let id = UUID()
+    let number: Int
+    let drawableQueue: DispatchQueue
     private let completionLock = NSLock()
     private var completedSnapshotRevision: UInt64 = 0
-    fileprivate init() {
+    init() {
       let number = FrameLog.nextSurface()
       self.number = number
       self.drawableQueue = DispatchQueue(
         label: "no.helgesverre.terminal.drawable.\(number)", qos: .userInteractive)
     }
-    fileprivate func recordCompletedRevision(_ revision: UInt64) {
+    func recordCompletedRevision(_ revision: UInt64) {
       completionLock.lock()
       completedSnapshotRevision = max(completedSnapshotRevision, revision)
       completionLock.unlock()
     }
-    fileprivate func completedRevision() -> UInt64 {
+    func completedRevision() -> UInt64 {
       completionLock.lock()
       defer { completionLock.unlock() }
       return completedSnapshotRevision
@@ -90,7 +90,7 @@ public final class TerminalRendering: @unchecked Sendable {
     let lastTargetTimestamp: CFTimeInterval
     let lastPresentationTargetTimestamp: CFTimeInterval
   }
-  private struct SurfaceState {
+  struct SurfaceState {
     let lease: SurfaceLease
     let layer: CAMetalLayer
     var latest: RenderRequest?
@@ -105,38 +105,6 @@ public final class TerminalRendering: @unchecked Sendable {
     var failure = RendererFailureGate()
     var presentation = SurfacePresentationGate()
   }
-  /// Weak `CAMetalLayer` reference transported to the serial render queue;
-  /// `nextDrawable()` is thread-safe.
-  private struct DrawableDemand: @unchecked Sendable {
-    let lease: SurfaceLease
-    weak var layer: CAMetalLayer?
-  }
-  private struct Submission {
-    let request: RenderRequest
-    let drawable: CAMetalDrawable
-    let surface: SurfaceLease
-    let generation: UInt64
-  }
-  private struct OffscreenRender {
-    let request: RenderRequest
-    let texture: MTLTexture
-    let lease: SurfaceLease
-    let completion: @Sendable (Bool, Bool) -> Void
-  }
-  private enum ScheduledWork {
-    case surface(Submission)
-    case offscreen(OffscreenRender)
-  }
-  private struct OffscreenGlyphWaiter {
-    let id: UUID
-    let wake: @Sendable () -> Void
-  }
-  // Unchecked Sendable: mutable `fired` and `retry` are confined to `TerminalRendering.executor`.
-  private final class OffscreenGlyphWait: @unchecked Sendable {
-    var fired = false
-    var retry: (@Sendable () -> Void)?
-    init(_ retry: @escaping @Sendable () -> Void) { self.retry = retry }
-  }
   let device: MTLDevice
   private let commands: MTLCommandQueue
   private let pipeline: MTLRenderPipelineState
@@ -148,17 +116,17 @@ public final class TerminalRendering: @unchecked Sendable {
   // surface's own serial queue so one covered or stalled layer cannot block
   // other panes.
   let executor = DispatchQueue(label: "no.helgesverre.terminal.render", qos: .userInteractive)
-  private let surfacesLock = NSLock()
-  private var surfaces: [UUID: SurfaceState] = [:]
+  let surfacesLock = NSLock()
+  var surfaces: [UUID: SurfaceState] = [:]
   // Ready drawables are admitted FIFO. A nonresponsive/off-display surface has
   // no queue entry and therefore cannot gate a healthy surface.
-  private var readySurfaces: [UUID] = []
-  private var readySet: Set<UUID> = []
+  var readySurfaces: [UUID] = []
+  var readySet: Set<UUID> = []
   // Guarded by surfacesLock.
-  private var pendingOffscreen: [OffscreenRender] = []
-  private var offscreenGlyphWaiters: [OffscreenGlyphWaiter] = []
-  private var drainScheduled = false
-  private var gpuBusy = false
+  var pendingOffscreen: [OffscreenRender] = []
+  var offscreenGlyphWaiters: [OffscreenGlyphWaiter] = []
+  var drainScheduled = false
+  var gpuBusy = false
   private var nextPresentedFrameID: UInt64 = 0
   let glyphResidency: GlyphResidency
   var metrics = SIMD2<Int>(0, 0)
@@ -290,324 +258,14 @@ public final class TerminalRendering: @unchecked Sendable {
     /// The first glyph atlas page could not be allocated.
     case noMemory
   }
-  func attach(_ layer: CAMetalLayer) -> SurfaceLease {
-    precondition(Thread.isMainThread)
-    layer.device = device
-    layer.pixelFormat = .bgra8Unorm_srgb
-    layer.framebufferOnly = true
-    layer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
-    layer.isOpaque = true
-    layer.maximumDrawableCount = 3
-    layer.allowsNextDrawableTimeout = true
-    let lease = SurfaceLease()
-    surfacesLock.lock()
-    surfaces[lease.id] = SurfaceState(lease: lease, layer: layer)
-    surfacesLock.unlock()
-    return lease
-  }
-  func detach(_ lease: SurfaceLease) {
-    precondition(Thread.isMainThread)
-    surfacesLock.lock()
-    surfaces.removeValue(forKey: lease.id)
-    readySet.remove(lease.id)
-    readySurfaces.removeAll { $0 == lease.id }
-    surfacesLock.unlock()
-    executor.async { [weak self] in
-      self?.imageTextures = self?.imageTextures.filter { $0.key.surface != lease.id } ?? [:]
-      self?.rowCaches[lease.id] = nil
-      self?.glyphResidency.detachSurface(lease.id)
-    }
-  }
-  func surfaceStatus(_ lease: SurfaceLease?, layer: CAMetalLayer?) -> SurfaceStatus {
-    guard let layer, let lease else {
-      return SurfaceStatus(
-        attached: false, completedSnapshotRevision: 0, lastTargetTimestamp: 0,
-        lastPresentationTargetTimestamp: 0)
-    }
-    surfacesLock.lock()
-    defer { surfacesLock.unlock() }
-    let surface = surfaces[lease.id]
-    let attached = surface?.layer === layer
-    return SurfaceStatus(
-      attached: attached, completedSnapshotRevision: attached ? lease.completedRevision() : 0,
-      lastTargetTimestamp: attached ? surface?.targetTimestamp ?? 0 : 0,
-      lastPresentationTargetTimestamp: attached ? surface?.targetPresentationTimestamp ?? 0 : 0)
-  }
-  func request(_ lease: SurfaceLease, latest value: RenderRequest) {
-    var demands: [DrawableDemand] = []
-    surfacesLock.lock()
-    if var surface = surfaces[lease.id] {
-      surface.latest = value
-      surface.generation &+= 1
-      surface.failure.requested()
-      surfaces[lease.id] = surface
-      if surface.pendingDrawable != nil { enqueueReadyLocked(lease.id) }
-      demands = armEligibleSurfacesLocked()
-    }
-    surfacesLock.unlock()
-    requestDrawables(demands)
-    if demands.isEmpty { scheduleDrain() }
-  }
-  func surfaceBecameVisible(_ lease: SurfaceLease) {
-    var demands: [DrawableDemand] = []
-    surfacesLock.lock()
-    if var surface = surfaces[lease.id] {
-      surface.presentation.becameVisible()
-      surfaces[lease.id] = surface
-      demands = armEligibleSurfacesLocked()
-    }
-    surfacesLock.unlock()
-    requestDrawables(demands)
-    if demands.isEmpty { scheduleDrain() }
-  }
-  private func armSurfaceLocked(_ surface: SurfaceState) -> DrawableDemand? {
-    guard !surface.failure.blocked, !surface.awaitingDrawable, surface.pendingDrawable == nil, !surface.rendering,
-      surface.presentation.canAcquireDrawable,
-      surface.latest != nil
-    else {
-      return nil
-    }
-    var updated = surface
-    updated.awaitingDrawable = true
-    surfaces[surface.lease.id] = updated
-    return DrawableDemand(lease: surface.lease, layer: surface.layer)
-  }
-  private func armEligibleSurfacesLocked() -> [DrawableDemand] {
-    Array(surfaces.values).compactMap { armSurfaceLocked($0) }
-  }
-  // Acquires drawables from each surface's CAMetalLayer on that surface's own
-  // serial queue so a blocked `nextDrawable()` (e.g. when macOS stops
-  // displaying a covered window and hits its 1 s timeout) cannot stall the
-  // shared render queue for other panes. Each surface also admits at most 3
-  // unpresented frames (tracked via `addPresentedHandler`), matching
-  // `maximumDrawableCount`.
-  private func requestDrawables(_ demands: [DrawableDemand]) {
-    for demand in demands {
-      demand.lease.drawableQueue.async { [weak self, demand] in
-        guard let self, let layer = demand.layer else { return }
-        let lease = demand.lease
-        let began = FrameLog.requestTime
-        let next = layer.nextDrawable()
-        FrameLog.wait(lease.number, from: began, to: FrameLog.requestTime, failed: next == nil)
-        if let drawable = next {
-          let now = CACurrentMediaTime()
-          self.accept(drawable: drawable, target: now, presentationTarget: now, surface: lease)
-        } else {
-          // Drawable pool momentarily empty (e.g. off-display or mid-resize):
-          // clear awaitingDrawable so the next demand or retry can acquire one.
-          self.releaseDrawableDemand(for: lease)
-        }
-      }
-    }
-  }
-  private func enqueueReadyLocked(_ id: UUID) {
-    guard readySet.insert(id).inserted else { return }
-    readySurfaces.append(id)
-  }
-  private func nextWorkLocked() -> ScheduledWork? {
-    guard !gpuBusy else { return nil }
-    // Offscreen snapshots are rare one-shots; serve them ahead of ready live
-    // surfaces so a 120 Hz stream cannot starve them.
-    if !pendingOffscreen.isEmpty {
-      gpuBusy = true
-      return .offscreen(pendingOffscreen.removeFirst())
-    }
-    while !readySurfaces.isEmpty {
-      let id = readySurfaces.removeFirst()
-      readySet.remove(id)
-      guard var surface = surfaces[id], !surface.failure.blocked, !surface.rendering,
-        let request = surface.latest, let drawable = surface.pendingDrawable
-      else { continue }
-      surface.pendingDrawable = nil
-      surface.rendering = true
-      surface.lastRendered = request
-      let generation = surface.generation
-      surfaces[id] = surface
-      gpuBusy = true
-      return .surface(Submission(request: request, drawable: drawable, surface: surface.lease, generation: generation))
-    }
-    return nil
-  }
-  private func submit(_ work: ScheduledWork?) {
-    guard let work else { return }
-    switch work {
-    case .surface(let submission):
-      let outcome = draw(
-        submission.request, texture: submission.drawable.texture, drawable: submission.drawable,
-        surface: submission.surface, generation: submission.generation)
-      if outcome != .submitted {
-        finishedWithoutSubmission(
-          surface: submission.surface, generation: submission.generation, failed: outcome == .failed)
-      }
-    case .offscreen(let offscreen):
-      let outcome = draw(
-        offscreen.request, texture: offscreen.texture, drawable: nil, surface: offscreen.lease,
-        generation: 0, completion: offscreen.completion)
-      if outcome != .submitted {
-        offscreenCompleted(surface: offscreen.lease)
-        offscreen.completion(false, false)
-      }
-    }
-  }
-  private func drainReady() {
-    var demands: [DrawableDemand] = []
-    surfacesLock.lock()
-    drainScheduled = false
-    demands = armEligibleSurfacesLocked()
-    let work = nextWorkLocked()
-    surfacesLock.unlock()
-    requestDrawables(demands)
-    submit(work)
-  }
-  private func scheduleDrain() {
-    surfacesLock.lock()
-    guard !drainScheduled else {
-      surfacesLock.unlock()
-      return
-    }
-    drainScheduled = true
-    surfacesLock.unlock()
-    executor.async { [weak self] in self?.drainReady() }
-  }
-  // Raster completion has no surface-local ownership. It wakes the same fair
-  // scheduler that acquires drawables, but only for surfaces whose last drawn
-  // frame actually had missing glyphs.
-  func redisplayAfterGlyphReady() {
-    var demands: [DrawableDemand] = []
-    var waiters: [OffscreenGlyphWaiter] = []
-    surfacesLock.lock()
-    for id in surfaces.keys {
-      guard var surface = surfaces[id],
-        surface.missingGlyphs,
-        let previous = surface.lastRendered
-      else { continue }
-      // A result can arrive while this surface's fallback frame is in flight.
-      // Bump the demand generation even when latest is already nonnil, so that
-      // completion cannot clear the replacement request as if it were old.
-      if surface.latest == nil {
-        surface.latest = previous
-        surface.latest?.requested = FrameLog.requestTime
-      }
-      surface.generation &+= 1
-      surfaces[id] = surface
-    }
-    demands = armEligibleSurfacesLocked()
-    waiters = offscreenGlyphWaiters
-    offscreenGlyphWaiters.removeAll(keepingCapacity: true)
-    surfacesLock.unlock()
-    requestDrawables(demands)
-    if demands.isEmpty { scheduleDrain() }
-    for waiter in waiters { waiter.wake() }
-  }
-  private func releaseDrawableDemand(for lease: SurfaceLease) {
-    surfacesLock.lock()
-    if var surface = surfaces[lease.id] {
-      surface.awaitingDrawable = false
-      surfaces[lease.id] = surface
-    }
-    surfacesLock.unlock()
-  }
-  private func accept(
-    drawable: CAMetalDrawable, target: CFTimeInterval, presentationTarget: CFTimeInterval,
-    surface lease: SurfaceLease
-  ) {
-    var demands: [DrawableDemand] = []
-    surfacesLock.lock()
-    guard var surface = surfaces[lease.id] else {
-      surfacesLock.unlock()
-      return
-    }
-    guard surface.awaitingDrawable, !surface.rendering, surface.pendingDrawable == nil,
-      surface.latest != nil
-    else {
-      surfacesLock.unlock()
-      return
-    }
-    surface.awaitingDrawable = false
-    surface.targetTimestamp = target
-    surface.targetPresentationTimestamp = presentationTarget
-    // Keep at most one supplied drawable for a surface. It may wait behind a
-    // different GPU submission, but no off-display surface can block another.
-    surface.pendingDrawable = drawable
-    enqueueReadyLocked(lease.id)
-    surfaces[lease.id] = surface
-    demands = armEligibleSurfacesLocked()
-    surfacesLock.unlock()
-    requestDrawables(demands)
-    scheduleDrain()
-  }
-  /// A failed frame or a frame dropped for a size-mismatched drawable quiesces
-  /// the surface until the view sends a new request.
-  private func finishedWithoutSubmission(surface lease: SurfaceLease, generation: UInt64, failed: Bool) {
-    surfacesLock.lock()
-    if var surface = surfaces[lease.id] {
-      surface.rendering = false
-      surface.failure.finished(failed ? .failed : .staleDrawable,
-        submittedGeneration: generation, currentGeneration: surface.generation)
-      surfaces[lease.id] = surface
-    }
-    gpuBusy = false
-    let demands = armEligibleSurfacesLocked()
-    let work = nextWorkLocked()
-    surfacesLock.unlock()
-    requestDrawables(demands)
-    submit(work)
-  }
-  private func presented(surface lease: SurfaceLease, frameID: UInt64) {
-    var demands: [DrawableDemand] = []
-    surfacesLock.lock()
-    if var surface = surfaces[lease.id], surface.presentation.presented(frameID) {
-      surfaces[lease.id] = surface
-      demands = armEligibleSurfacesLocked()
-    }
-    surfacesLock.unlock()
-    requestDrawables(demands)
-  }
-  private func completed(
-    surface lease: SurfaceLease, generation: UInt64, revision: UInt64, presentedFrameID: UInt64?,
-    command: MTLCommandBuffer
-  ) {
-    FrameLog.gpuFinished(lease.number, milliseconds: (command.gpuEndTime - command.gpuStartTime) * 1000)
-    RendererMetrics.completed(
-      gpuMs: (command.gpuEndTime - command.gpuStartTime) * 1000, error: command.error != nil)
-    surfacesLock.lock()
-    if var surface = surfaces[lease.id] {
-      surface.rendering = false
-      if command.error == nil {
-        lease.recordCompletedRevision(revision)
-        if surface.generation == generation {
-          surface.latest = nil
-          // Defensive release if a duplicate callback raced an older build.
-          surface.pendingDrawable = nil
-        }
-      } else {
-        if let presentedFrameID { surface.presentation.failed(presentedFrameID) }
-        surface.failure.failed(submittedGeneration: generation, currentGeneration: surface.generation)
-      }
-      surfaces[lease.id] = surface
-    }
-    gpuBusy = false
-    let demands = armEligibleSurfacesLocked()
-    let work = nextWorkLocked()
-    surfacesLock.unlock()
-    requestDrawables(demands)
-    submit(work)
-  }
-  private func offscreenCompleted(surface lease: SurfaceLease) {
-    imageTextures = imageTextures.filter { $0.key.surface != lease.id }
-    rowCaches[lease.id] = nil
-    glyphResidency.detachSurface(lease.id)
-    surfacesLock.lock()
-    gpuBusy = false
-    let demands = armEligibleSurfacesLocked()
-    let work = nextWorkLocked()
-    surfacesLock.unlock()
-    requestDrawables(demands)
-    submit(work)
+  func releaseSurfaceResources(_ id: UUID) {
+    imageTextures = imageTextures.filter { $0.key.surface != id }
+    rowCaches[id] = nil
+    glyphResidency.detachSurface(id)
   }
   struct PrewarmKey: Hashable { let cellWidth: Int; let cellHeight: Int; let fontSize: CGFloat; let family: String? }
   var prewarmed: Set<PrewarmKey> = []
-  private func draw(
+  func draw(
     _ request: RenderRequest, texture: MTLTexture, drawable: CAMetalDrawable?, surface: SurfaceLease,
     generation: UInt64, completion: (@Sendable (Bool, Bool) -> Void)? = nil
   ) -> DrawOutcome {
@@ -1526,142 +1184,5 @@ public final class TerminalRendering: @unchecked Sendable {
       images: snap.images.count)
     return .submitted
   }
-
-  /// Renders a snapshot offscreen through the serialized render queue into
-  /// tightly packed BGRA8 sRGB pixels. When `waitForGlyphs` is true, retries
-  /// up to two times if glyphs are still rasterizing or queued for upload.
-  package func renderOffscreenPixels(
-    _ request: RenderRequest, waitForGlyphs: Bool,
-    completion: @escaping @Sendable ([UInt8]?) -> Void
-  ) {
-    executor.async { [self] in
-      guard request.width > 0, request.height > 0 else { completion(nil); return }
-      let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-        pixelFormat: .bgra8Unorm_srgb, width: request.width, height: request.height,
-        mipmapped: false)
-      descriptor.storageMode = TextureStorage.mode(for: device)
-      descriptor.usage = [.renderTarget, .shaderRead]
-      guard let target = device.makeTexture(descriptor: descriptor) else {
-        completion(nil)
-        return
-      }
-      enqueueOffscreenAttempt(
-        request: request, target: target, waitForGlyphs: waitForGlyphs, attempts: 0,
-        completion: completion)
-    }
-  }
-
-  /// Renders a snapshot offscreen as an sRGB `CGImage`, waiting for missing
-  /// glyphs so never-shown or background views include their text.
-  package func renderOffscreenImage(
-    _ request: RenderRequest, completion: @escaping @Sendable (CGImage?) -> Void
-  ) {
-    renderOffscreenPixels(request, waitForGlyphs: true) { bytes in
-      guard let bytes, request.width > 0, request.height > 0,
-        bytes.count == request.width * request.height * 4,
-        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-        let provider = CGDataProvider(data: Data(bytes) as CFData)
-      else {
-        completion(nil)
-        return
-      }
-      let bitmapInfo = CGBitmapInfo(
-        rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue)
-      let image = CGImage(
-        width: request.width, height: request.height, bitsPerComponent: 8, bitsPerPixel: 32,
-        bytesPerRow: request.width * 4, space: colorSpace, bitmapInfo: bitmapInfo,
-        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-      completion(image)
-    }
-  }
-
-  private func enqueueOffscreenAttempt(
-    request: RenderRequest, target: MTLTexture, waitForGlyphs: Bool, attempts: Int,
-    completion: @escaping @Sendable ([UInt8]?) -> Void
-  ) {
-    let lease = SurfaceLease()
-    let attempt = attempts + 1
-    let work = OffscreenRender(request: request, texture: target, lease: lease) {
-      [self] success, hadMissingGlyphs in
-      guard success else { completion(nil); return }
-      if waitForGlyphs && hadMissingGlyphs && attempt < 3 {
-        let diagnostics = glyphResidency.diagnostics()
-        if diagnostics.pendingJobs == 0 && diagnostics.queuedUploads > 0 {
-          executor.async { [self] in
-            enqueueOffscreenAttempt(
-              request: request, target: target, waitForGlyphs: waitForGlyphs, attempts: attempt,
-              completion: completion)
-          }
-          return
-        }
-        if diagnostics.pendingJobs > 0 || diagnostics.capacityWaiting {
-          awaitOffscreenGlyphs { [self] in
-            enqueueOffscreenAttempt(
-              request: request, target: target, waitForGlyphs: waitForGlyphs, attempts: attempt,
-              completion: completion)
-          }
-          return
-        }
-      }
-      var bytes = [UInt8](repeating: 0, count: request.width * request.height * 4)
-      bytes.withUnsafeMutableBytes {
-        target.getBytes(
-          $0.baseAddress!, bytesPerRow: request.width * 4,
-          from: MTLRegionMake2D(0, 0, request.width, request.height), mipmapLevel: 0)
-      }
-      completion(bytes)
-    }
-    surfacesLock.lock()
-    pendingOffscreen.append(work)
-    surfacesLock.unlock()
-    scheduleDrain()
-  }
-
-  private func awaitOffscreenGlyphs(_ retry: @escaping @Sendable () -> Void) {
-    let id = UUID()
-    let wait = OffscreenGlyphWait(retry)
-    let fire: @Sendable () -> Void = { [weak self] in
-      guard let self else { return }
-      dispatchPrecondition(condition: .onQueue(self.executor))
-      guard !wait.fired, let action = wait.retry else { return }
-      wait.fired = true
-      wait.retry = nil
-      self.surfacesLock.lock()
-      self.offscreenGlyphWaiters.removeAll { $0.id == id }
-      self.surfacesLock.unlock()
-      action()
-    }
-    registerOffscreenGlyphWaiter(id: id, wait: wait, fire: fire)
-    executor.asyncAfter(deadline: .now() + .milliseconds(250), execute: fire)
-  }
-
-  private func registerOffscreenGlyphWaiter(
-    id: UUID, wait: OffscreenGlyphWait, fire: @escaping @Sendable () -> Void
-  ) {
-    let waiter = OffscreenGlyphWaiter(id: id) { [weak self] in
-      guard let self else { return }
-      self.executor.async { [weak self] in
-        guard let self, !wait.fired else { return }
-        if self.glyphResidency.diagnostics().pendingJobs > 0 {
-          self.registerOffscreenGlyphWaiter(id: id, wait: wait, fire: fire)
-          return
-        }
-        fire()
-      }
-    }
-    surfacesLock.lock()
-    offscreenGlyphWaiters.append(waiter)
-    surfacesLock.unlock()
-  }
-
-  #if GLYPH_RESIDENCY_TESTING
-  /// Runs the production frame assembly/shaders into a readable attachment.
-  /// Tests own the renderer instance; no window, display link, or app focus.
-  func renderPixelsForTesting(
-    _ request: RenderRequest, completion: @escaping @Sendable ([UInt8]?) -> Void
-  ) {
-    renderOffscreenPixels(request, waitForGlyphs: false, completion: completion)
-  }
-  #endif
 }
 
