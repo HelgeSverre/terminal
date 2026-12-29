@@ -361,4 +361,19 @@ enum SnapshotBridge {
     compare(primaryAnchor, BinarySnapshotOracle.readView(historyCore, now: 0).snapshot!)
     helge_terminal_destroy(historyCore)
   }
+
+  /// Repeated in-place redraws overwrite stale cached entries by row ID rather
+  /// than accumulating old revisions until cache eviction.
+  @MainActor @Test static func rowSnapshotCacheOverwritesInPlaceRevisions() throws {
+    let terminal = try #require(HeadlessTerminal(columns: 40, rows: 6))
+    for frame in 0..<400 {
+      terminal.feed("\u{1b}[1;1Hframe-\(frame)\u{1b}[K\u{1b}[2;1Hstatus-\(frame % 7)\u{1b}[K")
+      let snap = try #require(terminal.core.snapshotValue(scroll: 0, now: UInt64(frame)).snapshot)
+      #expect(snap.rows[0].cells.prefix(6).map(\.text).joined() == "frame-")
+      #expect(terminal.core.rowSnapshotCache.rows.count <= 6)
+    }
+    let finalScreen = try #require(terminal.screen())
+    #expect(finalScreen.rows[0] == "frame-399")
+    #expect(finalScreen.rows[1] == "status-\(399 % 7)")
+  }
 }
