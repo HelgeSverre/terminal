@@ -83,6 +83,7 @@ const els = {
   btnFind: $("btn-find"),
   btnLocalPty: $("btn-local-pty"),
   btnInspector: $("btn-inspector"),
+  btnInspectorClose: $("btn-inspector-close"),
   btnHelp: $("btn-help"),
   helpDialog: $("help-dialog"),
   inspector: $("inspector-panel"),
@@ -433,6 +434,11 @@ function closeFind() {
 }
 
 async function boot() {
+  // Collapse Inspector immediately on narrow/mobile viewports to avoid any layout flash while loading.
+  if (window.matchMedia("(max-width: 960px)").matches) {
+    els.inspector.hidden = true;
+    els.btnInspector.setAttribute("aria-expanded", "false");
+  }
   try {
     els.loadingStatus.textContent = "Loading Obel Mono & TerminalWasm.wasm…";
     const fontLoad = Promise.allSettled([
@@ -497,7 +503,14 @@ async function boot() {
     els.themeSelect.value = initialTheme;
     applyTheme(initialTheme);
 
+    // Slightly tighter default font size on phones for more usable columns.
+    if (window.matchMedia("(max-width: 520px)").matches) {
+      els.fontSizeSelect.value = "12";
+      view.setFontSize(12);
+    }
+
     view.remeasureFont();
+    shell.resize(view.cols, view.rows);
     els.loadingOverlay.hidden = true;
     shell.welcome();
     view.focus();
@@ -507,12 +520,13 @@ async function boot() {
     els.fontSizeSelect.addEventListener("change", () => view.setFontSize(Number(els.fontSizeSelect.value)));
     els.btnFind.addEventListener("click", () => (els.findBar.hidden ? openFind() : closeFind()));
     els.btnLocalPty.addEventListener("click", toggleLocalPty);
-    els.btnInspector.addEventListener("click", () => {
-      const nextHidden = !els.inspector.hidden;
-      els.inspector.hidden = nextHidden;
-      els.btnInspector.setAttribute("aria-expanded", String(!nextHidden));
+    const setInspectorOpen = (open) => {
+      els.inspector.hidden = !open;
+      els.btnInspector.setAttribute("aria-expanded", String(open));
       if (view.autoFit) view.fitToContainer();
-    });
+    };
+    els.btnInspector.addEventListener("click", () => setInspectorOpen(els.inspector.hidden));
+    els.btnInspectorClose?.addEventListener("click", () => setInspectorOpen(false));
     els.btnHelp.addEventListener("click", () => els.helpDialog.showModal());
     els.btnClearLog.addEventListener("click", () => {
       logLines.length = 0;

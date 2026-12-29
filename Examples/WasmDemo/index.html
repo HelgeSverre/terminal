@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="color-scheme" content="dark light">
   <link rel="icon" type="image/png" href="./AppIcon.png">
   <script>
@@ -147,19 +147,23 @@
         <footer class="statusbar">
           <div class="status-left">
             <span>Cursor <strong id="stat-cursor">0,0</strong></span>
-            <span>Rev <strong id="stat-rev">0</strong></span>
+            <span class="stat-rev">Rev <strong id="stat-rev">0</strong></span>
             <span>History <strong id="stat-history">0 rows (0 KB)</strong></span>
           </div>
           <div class="status-right">
             <span>Feed <strong id="stat-throughput">—</strong></span>
             <span>Snap <strong id="stat-snap-ms">—</strong></span>
-            <span>Draw <strong id="stat-draw-ms">—</strong></span>
+            <span class="stat-draw">Draw <strong id="stat-draw-ms">—</strong></span>
             <span>Wasm <strong id="stat-wasm-mem">—</strong></span>
           </div>
         </footer>
       </main>
 
       <aside id="inspector-panel" class="inspector" aria-label="Engine telemetry and controls">
+        <div class="inspector-mobile-head">
+          <span>Inspector</span>
+          <button type="button" id="btn-inspector-close" class="btn btn-xs btn-ghost" aria-label="Close inspector">Done</button>
+        </div>
         <section class="inspector-section">
           <h2>Wasm Runtime</h2>
           <dl class="kv-grid">
@@ -231,7 +235,7 @@
       </header>
       <div class="dialog-body">
         <p>
-          This demo runs the real Swift <code>TerminalEngine</code> target (VT/CSI/OSC/DCS parser, Unicode 18 width &amp; grapheme tables, Thompson NFA regex search, reflow engine, selection proofs, Sixel decoder, and pure-Swift DEFLATE + Kitty/PNG graphics) compiled to <code>wasm32-unknown-wasip1</code> with <code>FoundationEssentials</code>.
+          This demo runs the real Swift <code>TerminalEngine</code> target (VT/CSI/OSC/DCS parser, Unicode 18 width &amp; grapheme tables, Thompson NFA regex search, reflow engine, selection proofs, Sixel decoder, and pure-Swift DEFLATE + Kitty/PNG graphics) compiled to <code>wasm32-unknown-wasip1</code> with zero Foundation runtime dependencies.
         </p>
         <h3>Interactions</h3>
         <ul>

@@ -649,6 +649,25 @@ export class TerminalCanvasView {
       this.input.value = "";
     });
 
+    // Mobile virtual keyboards often deliver characters via `input` instead of printable `keydown`.
+    this.input.addEventListener("input", (e) => {
+      if (this.composing || e.isComposing) return;
+      if (e.inputType === "deleteContentBackward") {
+        this.terminal.followTail();
+        this._emitBytes(this.terminal.encodeKey("", KEY_CODES.Backspace, 0, 0));
+        this.input.value = "";
+        this.requestRender();
+        return;
+      }
+      const text = e.data || this.input.value;
+      if (text) {
+        this.terminal.followTail();
+        this._emitBytes(this.terminal.encodeKey(text, 0, 0, 0));
+        this.input.value = "";
+        this.requestRender();
+      }
+    });
+
     // Paste
     this.input.addEventListener("paste", (e) => {
       e.preventDefault();
@@ -766,6 +785,12 @@ export class TerminalCanvasView {
       e.preventDefault();
       this.canvas.setPointerCapture(e.pointerId);
 
+      // Single-finger touch swipes scroll history cleanly; a tap focuses the virtual keyboard.
+      if (e.pointerType === "touch") {
+        this.dragState = { mode: "touchScroll", lastY: e.clientY, remainder: 0, moved: false };
+        return;
+      }
+
       const granularity = e.altKey ? 3 : e.detail >= 3 ? 2 : e.detail === 2 ? 1 : 0;
       if (granularity === 1 || granularity === 2) {
         this.terminal.selectBegin(pos.row, pos.col, granularity);
@@ -799,6 +824,19 @@ export class TerminalCanvasView {
       }
 
       if (this.dragState) {
+        if (this.dragState.mode === "touchScroll") {
+          const dy = e.clientY - this.dragState.lastY;
+          this.dragState.lastY = e.clientY;
+          if (Math.abs(dy) > 2) this.dragState.moved = true;
+          this.dragState.remainder += dy / Math.max(12, this.cellH);
+          const lines = Math.trunc(this.dragState.remainder);
+          if (lines !== 0) {
+            this.dragState.remainder -= lines;
+            this.terminal.scroll(lines);
+            this.requestRender();
+          }
+          return;
+        }
         if (this.dragState.mode === "drag") {
           if (pos.row !== this.dragState.startRow || pos.boundary !== this.dragState.startCol) {
             this.dragState.moved = true;
@@ -835,6 +873,15 @@ export class TerminalCanvasView {
       const snap = this.snapshot;
 
       if (this.dragState) {
+        if (this.dragState.mode === "touchScroll") {
+          if (!this.dragState.moved) {
+            this.terminal.selectClear();
+            this.focus();
+          }
+          this.dragState = null;
+          this.requestRender();
+          return;
+        }
         if (this.dragState.mode === "drag" && !this.dragState.moved) {
           this.terminal.selectClear();
         } else {

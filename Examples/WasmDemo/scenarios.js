@@ -778,11 +778,25 @@ export class WasmVirtualShell {
     const initLabel = stats.initMs ? `${stats.initMs.toFixed(0)} ms` : "ready";
     let out = `${ESC}[2J${ESC}[H${ESC}]2;Helge Terminal (Wasm Shell)${ESC}\\`;
     out += `${ESC}]7;file://wasm.local/Users/demo/wasm-terminal${ESC}\\`;
-    out += `${ESC}[1;38;2;250;204;21m╭────────────────────────────────────────────────────────────────────╮${ESC}[0m\r\n`;
-    out += `${ESC}[1;38;2;250;204;21m│${ESC}[0m  ${ESC}[1;38;2;250;204;21m>_${ESC}[0m  ${ESC}[1;38;2;230;230;230mHelge Terminal — Swift TerminalEngine in WebAssembly${ESC}[0m          ${ESC}[1;38;2;250;204;21m│${ESC}[0m\r\n`;
-    out += `${ESC}[1;38;2;250;204;21m│${ESC}[0m      ${ESC}[2mObel Mono · wasm32-unknown-wasip1 · ${sizeLabel} · Init: ${initLabel}${ESC}[0m${ESC}[70G${ESC}[1;38;2;250;204;21m│${ESC}[0m\r\n`;
-    out += `${ESC}[1;38;2;250;204;21m╰────────────────────────────────────────────────────────────────────╯${ESC}[0m\r\n\r\n`;
-    out += `  Type ${ESC}[1;38;2;250;204;21mhelp${ESC}[0m, ${ESC}[1;38;2;250;204;21mneofetch${ESC}[0m, ${ESC}[1;38;2;250;204;21mgraphics${ESC}[0m, ${ESC}[1;38;2;250;204;21mtui${ESC}[0m, ${ESC}[1;38;2;250;204;21msnake${ESC}[0m, ${ESC}[1;38;2;250;204;21mbench${ESC}[0m — or click a scenario above.\r\n\r\n`;
+    if (this.cols >= 70) {
+      out += `${ESC}[1;38;2;250;204;21m╭────────────────────────────────────────────────────────────────────╮${ESC}[0m\r\n`;
+      out += `${ESC}[1;38;2;250;204;21m│${ESC}[0m  ${ESC}[1;38;2;250;204;21m>_${ESC}[0m  ${ESC}[1;38;2;230;230;230mHelge Terminal — Swift TerminalEngine in WebAssembly${ESC}[0m          ${ESC}[1;38;2;250;204;21m│${ESC}[0m\r\n`;
+      out += `${ESC}[1;38;2;250;204;21m│${ESC}[0m      ${ESC}[2mObel Mono · wasm32-unknown-wasip1 · ${sizeLabel} · Init: ${initLabel}${ESC}[0m${ESC}[70G${ESC}[1;38;2;250;204;21m│${ESC}[0m\r\n`;
+      out += `${ESC}[1;38;2;250;204;21m╰────────────────────────────────────────────────────────────────────╯${ESC}[0m\r\n\r\n`;
+      out += `  Type ${ESC}[1;38;2;250;204;21mhelp${ESC}[0m, ${ESC}[1;38;2;250;204;21mneofetch${ESC}[0m, ${ESC}[1;38;2;250;204;21mgraphics${ESC}[0m, ${ESC}[1;38;2;250;204;21mtui${ESC}[0m, ${ESC}[1;38;2;250;204;21msnake${ESC}[0m, ${ESC}[1;38;2;250;204;21mbench${ESC}[0m — or click a scenario above.\r\n\r\n`;
+    } else {
+      const inner = Math.max(24, Math.min(this.cols - 2, 54));
+      const bar = "─".repeat(inner);
+      const titleLine = inner >= 40 ? " >_  Helge Terminal (Swift Wasm)" : " >_  Helge Terminal";
+      const metaLine = inner >= 40
+        ? `     wasm32-wasip1 · ${sizeLabel} · ${initLabel}`
+        : `     ${sizeLabel} · Init ${initLabel}`;
+      out += `${ESC}[1;38;2;250;204;21m╭${bar}╮${ESC}[0m\r\n`;
+      out += `${ESC}[1;38;2;250;204;21m│${ESC}[0m${ESC}[1;38;2;230;230;230m${titleLine.slice(0, inner).padEnd(inner)}${ESC}[0m${ESC}[1;38;2;250;204;21m│${ESC}[0m\r\n`;
+      out += `${ESC}[1;38;2;250;204;21m│${ESC}[0m${ESC}[2m${metaLine.slice(0, inner).padEnd(inner)}${ESC}[0m${ESC}[1;38;2;250;204;21m│${ESC}[0m\r\n`;
+      out += `${ESC}[1;38;2;250;204;21m╰${bar}╯${ESC}[0m\r\n\r\n`;
+      out += `Type ${ESC}[1;38;2;250;204;21mhelp${ESC}[0m, ${ESC}[1;38;2;250;204;21mgraphics${ESC}[0m, ${ESC}[1;38;2;250;204;21mtui${ESC}[0m, ${ESC}[1;38;2;250;204;21mbench${ESC}[0m or tap a scenario.\r\n\r\n`;
+    }
     this.emit(out);
     this.prompt();
   }
