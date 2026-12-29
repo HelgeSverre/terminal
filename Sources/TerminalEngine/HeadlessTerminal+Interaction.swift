@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 extension HeadlessTerminal {
   /// A position from a specific published screen. The terminal validates its

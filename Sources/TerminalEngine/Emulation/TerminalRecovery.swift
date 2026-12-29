@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// A bounded, immutable view of primary rows. Recovery never observes the
 /// alternate screen or runs stored bytes through the escape parser.
@@ -55,10 +59,10 @@ package final class TerminalRecoveryCapture: @unchecked Sendable {
   /// At most 512 cells and approximately one millisecond per owner turn.
   /// Rows use value semantics, so output and input may proceed between turns.
   package func advance() -> String? {
-    let deadline = DispatchTime.now().uptimeNanoseconds + 1_000_000
+    let deadline = EngineClock.uptimeNanoseconds + 1_000_000
     var units = 0
     while row >= first && !exhausted && units < 512 {
-      if units.isMultiple(of: 32), DispatchTime.now().uptimeNanoseconds >= deadline { return nil }
+      if units.isMultiple(of: 32), EngineClock.uptimeNanoseconds >= deadline { return nil }
       units += 1
       if column >= 0 {
         let current = source(row)

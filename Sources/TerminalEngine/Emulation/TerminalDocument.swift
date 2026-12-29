@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 struct PromptAnchor: Equatable {
   var row: UInt64

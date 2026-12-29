@@ -73,6 +73,16 @@ logs:
 @update-rehearsal *args: _dev
     target/native/dev update-rehearsal "$@"
 
+# Build TerminalEngine for WebAssembly (wasm32-unknown-wasip1)
+[group('build')]
+@wasm-build *args: _dev
+    target/native/dev wasm-demo --build-only "$@"
+
+# Build and serve the interactive WebAssembly browser demo (with optional local PTY)
+[group('run')]
+@wasm-demo *args: _dev
+    target/native/dev wasm-demo "$@"
+
 [private]
 glyphs: build
     dist/Terminal.app/Contents/MacOS/Terminal --font-catalog "$PWD/reports/font-glyphs.txt"

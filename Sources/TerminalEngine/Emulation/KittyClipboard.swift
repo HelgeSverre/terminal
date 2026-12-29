@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// One representation of clipboard contents: a MIME type and its bytes.
 package struct ClipboardItem: Equatable, Sendable {

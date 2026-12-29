@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// Terminal-oriented Unicode primitives with an explicit, narrow contract.
 ///

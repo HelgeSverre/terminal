@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// History reading has its own bounded, immutable surface. It does not move
 /// the viewport, alter terminal selection, or expose owner-confined rows.

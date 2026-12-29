@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// Shell-reported command boundaries. Output is untrusted: these describe
 /// protocol markers, not verified process execution or commands to rerun.

@@ -4,7 +4,11 @@
 // The Rust Project Developers, under Apache-2.0 OR MIT.  See
 // Resources/Terminal/THIRD_PARTY_NOTICES.md.
 
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// The UI uses the engine's Unicode table for temporary composition cells.
 package func terminalPreeditCellWidth(_ text: String) -> Int { TerminalWidth.width(of: text) }

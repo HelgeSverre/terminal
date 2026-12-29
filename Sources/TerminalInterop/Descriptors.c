@@ -1,6 +1,8 @@
 #include "Bridge.h"
+#if defined(__APPLE__)
 #include <TargetConditionals.h>
-#if TARGET_OS_OSX
+#endif
+#if defined(__APPLE__) && TARGET_OS_OSX
 #include <sys/socket.h>
 #include <sys/uio.h>
 #include <string.h>

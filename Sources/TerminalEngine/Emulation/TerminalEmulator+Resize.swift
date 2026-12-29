@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 extension TerminalEmulator {
   private var resizeGeometry: TerminalResizeGeometry {

@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 extension KittyGraphicsStore {
   private static func blend(_ canvas: inout Data, width: Int, height: Int, pixels: Data, pixelWidth: Int,

@@ -1,6 +1,14 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
+#if canImport(ImageIO)
 import ImageIO
+#endif
 
 /// Collects an iTerm2 inline image as its bytes arrive: what follows
 /// `OSC 1337 ; File=` up to the string terminator, which is
@@ -84,11 +92,18 @@ final class InlineImageDecoder {
     }
     guard let file = Data(base64Encoded: encoded), file.count <= Self.maximumFileBytes else { return nil }
     if !request.inline { download?(filename, file); return nil }
+    #if canImport(CoreGraphics) && canImport(ImageIO)
     guard let source = CGImageSourceCreateWithData(file as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
       let picture = Self.decode(source, frame: 0)
     else { return nil }
     return (request, picture.width, picture.height, picture.rgba, Self.animation(source, first: picture))
+    #else
+    guard let picture = KittyGraphicsStore.decodePortablePNG(file) else { return nil }
+    return (request, picture.width, picture.height, picture.rgba, [])
+    #endif
   }
+
+  #if canImport(CoreGraphics) && canImport(ImageIO)
 
   /// The frames of an animated picture, or none when it is shown as a still:
   /// it has one image, more than the store keeps, or images of different
@@ -151,4 +166,5 @@ final class InlineImageDecoder {
     }
     return drawn ? (width, height, rgba) : nil
   }
+  #endif
 }

@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// Decodes a Sixel picture as its bytes arrive: what follows the `q` of
 /// `DCS P1 ; P2 ; P3 q` up to the string terminator.

@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// A file received through OSC 1337. Receiving it never opens or writes a path.
 /// The embedding application decides whether and where to save these bytes.
@@ -20,7 +24,7 @@ package struct TerminalPendingDownload: Sendable {
 /// queue but is still waiting for a host's main-actor delivery.
 /// Unchecked Sendable: mutable `valid` is guarded exclusively by `lock`.
 package final class TerminalDownloadGeneration: @unchecked Sendable {
-  private let lock = NSLock()
+  private let lock = EngineLock()
   private var valid = true
   package var isLive: Bool { lock.lock(); defer { lock.unlock() }; return valid }
   fileprivate func invalidate() { lock.lock(); valid = false; lock.unlock() }
@@ -66,16 +70,19 @@ final class TerminalDownloads {
   /// Both common path separators are recognized; controls and bidi formatting
   /// cannot disguise the suggested basename. This is a label, never a path.
   static func filename(_ original: String) -> String {
-    let basename = original.replacingOccurrences(of: "\\", with: "/").split(separator: "/", omittingEmptySubsequences: false).last ?? ""
+    let basename = original.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "/" || $0 == "\\" }).last ?? ""
     var name = "", bytes = 0
     for scalar in basename.unicodeScalars {
-      guard !CharacterSet.controlCharacters.contains(scalar), scalar.properties.generalCategory != .format,
+      guard scalar.properties.generalCategory != .control, scalar.properties.generalCategory != .format,
         scalar.properties.generalCategory != .lineSeparator, scalar.properties.generalCategory != .paragraphSeparator else { continue }
       let next = scalar == ":" ? "_" : String(scalar)
       guard bytes + next.utf8.count <= 255 else { break }
       name += next; bytes += next.utf8.count
     }
-    name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    var trimmed = name.unicodeScalars[...]
+    while let first = trimmed.first, first.properties.isWhitespace { trimmed = trimmed.dropFirst() }
+    while let last = trimmed.last, last.properties.isWhitespace { trimmed = trimmed.dropLast() }
+    name = String(trimmed)
     return name.isEmpty || name == "." || name == ".." ? "Unnamed file" : name
   }
 }

@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 package enum TerminalPresentedContentProgress {
   case pending
@@ -103,7 +107,7 @@ final class TerminalPresentedContentValidator {
     row = content.rows.first!.row // admission precedes capture
   }
   func advance(in document: TerminalDocument) -> TerminalPresentedContentProgress {
-    let deadline = DispatchTime.now().uptimeNanoseconds + 1_000_000
+    let deadline = EngineClock.uptimeNanoseconds + 1_000_000
     let screen = content.presentation.screen
     let screenCount = screen == .primary ? document.primary.rows.count : document.alternate.rows.count
     var units = 0
@@ -111,7 +115,7 @@ final class TerminalPresentedContentValidator {
       let id = screen == .primary ? document.primary.rows[screenIndex].id : document.alternate.rows[screenIndex].id
       lookup.addScreenRow(id, at: screenIndex, screen: screen)
       screenIndex += 1; units += 1
-      if units >= 256 || DispatchTime.now().uptimeNanoseconds >= deadline { return .pending }
+      if units >= 256 || EngineClock.uptimeNanoseconds >= deadline { return .pending }
     }
     let last = content.rows.last!.row
     while row <= last {
@@ -136,7 +140,7 @@ final class TerminalPresentedContentValidator {
         }
       }
       row += 1; units += 1
-      if units >= 256 || DispatchTime.now().uptimeNanoseconds >= deadline { return .pending }
+      if units >= 256 || EngineClock.uptimeNanoseconds >= deadline { return .pending }
     }
     return rangeIndex == content.rows.count ? .accepted : .rejected(.staleTarget)
   }

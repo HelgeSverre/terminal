@@ -1,5 +1,12 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 import TerminalInterop
+#if canImport(WASILibc)
+import WASILibc
+#endif
 
 // MARK: C ABI bridge for test and probe harnesses importing Bridge.h.
 

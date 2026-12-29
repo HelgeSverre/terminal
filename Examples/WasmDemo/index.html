@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const saved = localStorage.getItem("color-scheme");
+      if (saved === "light" || saved === "dark") {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
+    } catch {}
+  </script>
+  <title>Helge Terminal — WebAssembly Experiment</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">&gt;_</span>
+        <div class="brand-copy">
+          <h1>Helge Terminal <span class="badge">WASM</span></h1>
+          <p class="subtitle">Real Swift <code>TerminalEngine</code> compiled to <code>wasm32-unknown-wasip1</code></p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <label class="control-group">
+          <span class="control-label">Theme</span>
+          <select id="theme-select" aria-label="Terminal color theme">
+            <option value="helge-dark">Helge Dark</option>
+            <option value="helge-light">Helge Light</option>
+            <option value="tokyo-night">Tokyo Night</option>
+            <option value="gruvbox">Gruvbox Dark</option>
+            <option value="solarized-light">Solarized Light</option>
+          </select>
+        </label>
+
+        <label class="control-group">
+          <span class="control-label">Font</span>
+          <select id="fontsize-select" aria-label="Terminal font size">
+            <option value="12">12 px</option>
+            <option value="13">13 px</option>
+            <option value="14" selected>14 px</option>
+            <option value="16">16 px</option>
+            <option value="18">18 px</option>
+          </select>
+        </label>
+
+        <button type="button" id="btn-find" class="btn" aria-label="Find in terminal history">Find</button>
+        <button type="button" id="btn-local-pty" class="btn btn-accent" title="Connect to local macOS zsh via dev wasm-demo WebSocket bridge">Local Shell</button>
+        <button type="button" id="btn-inspector" class="btn" aria-expanded="true" aria-controls="inspector-panel">Inspector</button>
+        <button type="button" id="btn-help" class="btn btn-ghost" aria-label="Keyboard shortcuts and architecture notes">?</button>
+      </div>
+    </header>
+
+    <nav class="scenario-bar" aria-label="Interactive test scenarios">
+      <span class="scenario-bar-label">Scenarios</span>
+      <ul class="scenario-list">
+        <li><button type="button" class="pill" data-scenario="welcome">Shell</button></li>
+        <li><button type="button" class="pill" data-scenario="colors">SGR &amp; Colors</button></li>
+        <li><button type="button" class="pill" data-scenario="unicode">Unicode 18</button></li>
+        <li><button type="button" class="pill" data-scenario="graphics">Kitty + Sixel + iTerm2</button></li>
+        <li><button type="button" class="pill" data-scenario="osc66">OSC 66 &amp; Links</button></li>
+        <li><button type="button" class="pill" data-scenario="tui">Interactive TUI</button></li>
+        <li><button type="button" class="pill" data-scenario="snake">Snake Game</button></li>
+        <li><button type="button" class="pill" data-scenario="reflow">Reflow Stress</button></li>
+        <li><button type="button" class="pill" data-scenario="bench">5 MB Benchmark</button></li>
+        <li><button type="button" class="pill pill-danger" data-scenario="reset">Hard Reset</button></li>
+      </ul>
+    </nav>
+
+    <div class="workspace">
+      <main class="terminal-column">
+        <div class="terminal-chrome">
+          <div class="window-dots" aria-hidden="true">
+            <span class="dot dot-red"></span>
+            <span class="dot dot-yellow"></span>
+            <span class="dot dot-green"></span>
+          </div>
+          <div class="terminal-title-wrap">
+            <span id="terminal-title" class="terminal-title">Loading TerminalWasm.wasm…</span>
+            <span id="terminal-cwd" class="terminal-cwd"></span>
+          </div>
+          <div class="chrome-right">
+            <span id="connection-badge" class="status-pill status-virtual">Virtual Shell</span>
+            <span id="grid-size-badge" class="mono-dim">80×24</span>
+          </div>
+        </div>
+
+        <search id="find-bar" class="find-bar" hidden>
+          <form id="find-form" class="find-form">
+            <label for="find-input" class="sr-only">Search terminal scrollback</label>
+            <input id="find-input" type="search" placeholder="Search scrollback (Thompson NFA)…" autocomplete="off" spellcheck="false">
+            <label class="find-flag"><input type="checkbox" id="find-case"> Aa</label>
+            <label class="find-flag"><input type="checkbox" id="find-regex"> .*</label>
+            <label class="find-flag"><input type="checkbox" id="find-word"> \b</label>
+            <span id="find-count" class="find-count mono-dim">0 / 0</span>
+            <button type="button" id="find-prev" class="btn btn-sm" aria-label="Previous older match">↑</button>
+            <button type="button" id="find-next" class="btn btn-sm" aria-label="Next newer match">↓</button>
+            <button type="button" id="find-close" class="btn btn-sm" aria-label="Close find bar">✕</button>
+          </form>
+        </search>
+
+        <div id="terminal-stage" class="terminal-stage" tabindex="-1">
+          <canvas id="terminal-canvas" aria-label="WebAssembly terminal display" role="img"></canvas>
+          <textarea
+            id="terminal-input"
+            class="sr-input"
+            autocapitalize="off"
+            autocomplete="off"
+            autocorrect="off"
+            spellcheck="false"
+            aria-label="Terminal keyboard input"
+          ></textarea>
+          <div id="scrollbar-track" class="scrollbar-track" aria-hidden="true">
+            <div id="scrollbar-thumb" class="scrollbar-thumb"></div>
+          </div>
+          <div id="link-tooltip" class="link-tooltip" hidden></div>
+          <div id="loading-overlay" class="loading-overlay">
+            <div class="spinner" aria-hidden="true"></div>
+            <p id="loading-status">Instantiating Swift <code>TerminalWasm.wasm</code>…</p>
+          </div>
+        </div>
+
+        <footer class="statusbar">
+          <div class="status-left">
+            <span>Cursor <strong id="stat-cursor">0,0</strong></span>
+            <span>Rev <strong id="stat-rev">0</strong></span>
+            <span>History <strong id="stat-history">0 rows (0 KB)</strong></span>
+          </div>
+          <div class="status-right">
+            <span>Feed <strong id="stat-throughput">—</strong></span>
+            <span>Snap <strong id="stat-snap-ms">—</strong></span>
+            <span>Draw <strong id="stat-draw-ms">—</strong></span>
+            <span>Wasm <strong id="stat-wasm-mem">—</strong></span>
+          </div>
+        </footer>
+      </main>
+
+      <aside id="inspector-panel" class="inspector" aria-label="Engine telemetry and controls">
+        <section class="inspector-section">
+          <h2>Wasm Runtime</h2>
+          <dl class="kv-grid">
+            <dt>Binary</dt><dd id="info-wasm-size">—</dd>
+            <dt>Init time</dt><dd id="info-init-ms">—</dd>
+            <dt>Linear mem</dt><dd id="info-mem-mb">—</dd>
+            <dt>Images</dt><dd id="info-images">0</dd>
+            <dt>Selection</dt><dd id="info-selection">None</dd>
+          </dl>
+        </section>
+
+        <section class="inspector-section">
+          <h2>Active Modes</h2>
+          <div id="mode-badges" class="mode-badges">
+            <span class="mode-chip" data-mode="alt">ALT</span>
+            <span class="mode-chip" data-mode="app">APP-CUR</span>
+            <span class="mode-chip" data-mode="paste">BRACKET-PASTE</span>
+            <span class="mode-chip" data-mode="mouse">MOUSE</span>
+            <span class="mode-chip" data-mode="sgr">SGR-MOUSE</span>
+            <span class="mode-chip" data-mode="focus">FOCUS</span>
+            <span class="mode-chip" data-mode="rev">REV-VIDEO</span>
+            <span class="mode-chip" data-mode="prompt">OSC-133</span>
+          </div>
+        </section>
+
+        <section class="inspector-section">
+          <h2>Live Reflow Control</h2>
+          <label class="checkbox-row">
+            <input type="checkbox" id="autofit-toggle" checked>
+            <span>Auto-fit grid to viewport</span>
+          </label>
+          <div class="slider-row">
+            <label for="cols-slider">Cols: <strong id="cols-value">80</strong></label>
+            <input type="range" id="cols-slider" min="24" max="160" value="80" disabled>
+          </div>
+          <div class="slider-row">
+            <label for="rows-slider">Rows: <strong id="rows-value">24</strong></label>
+            <input type="range" id="rows-slider" min="10" max="50" value="24" disabled>
+          </div>
+        </section>
+
+        <section class="inspector-section">
+          <h2>Raw Escape Injector</h2>
+          <form id="inject-form" class="inject-form">
+            <label for="inject-input" class="sr-only">Escape sequence to feed into Wasm engine</label>
+            <input id="inject-input" type="text" value="\x1b[1;38;2;90;230;180mInjected via tw_feed()\x1b[0m\r\n" spellcheck="false">
+            <button type="submit" class="btn btn-sm">Feed</button>
+          </form>
+        </section>
+
+        <section class="inspector-section inspector-log-section">
+          <div class="section-head">
+            <h2>Protocol &amp; Replies Log</h2>
+            <button type="button" id="btn-clear-log" class="btn btn-ghost btn-xs">Clear</button>
+          </div>
+          <pre id="protocol-log" class="protocol-log" tabindex="0" role="region" aria-label="Terminal protocol event log"><code>Waiting for Wasm module…</code></pre>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+  <dialog id="help-dialog" class="help-dialog" closedby="any">
+    <form method="dialog" class="help-dialog-inner">
+      <header class="dialog-header">
+        <h2>Helge Terminal — Wasm Experiment</h2>
+        <button type="submit" class="btn btn-sm" value="close" aria-label="Close help">Close</button>
+      </header>
+      <div class="dialog-body">
+        <p>
+          This demo runs the real Swift <code>TerminalEngine</code> target (VT/CSI/OSC/DCS parser, Unicode 18 width &amp; grapheme tables, Thompson NFA regex search, reflow engine, selection proofs, Sixel decoder, and pure-Swift DEFLATE + Kitty/PNG graphics) compiled to <code>wasm32-unknown-wasip1</code> with <code>FoundationEssentials</code>.
+        </p>
+        <h3>Interactions</h3>
+        <ul>
+          <li><strong>Type</strong> directly into the canvas — uses <code>tw_encode_key</code> and supports IME &amp; bracketed paste.</li>
+          <li><strong>Select text</strong> with click-drag, double-click (word), triple-click (line), or <kbd>Alt</kbd>+drag (rectangular block), then press <kbd>Cmd/Ctrl+C</kbd>.</li>
+          <li><strong>Hold <kbd>Shift</kbd></strong> while clicking/dragging to force local selection even inside mouse-reporting TUIs.</li>
+          <li><strong>Find in scrollback</strong> with <kbd>Cmd/Ctrl+F</kbd> (supports regex, case-sensitive, whole-word).</li>
+          <li><strong>Hyperlinks (OSC 8)</strong> highlight on hover — <kbd>Cmd/Ctrl+Click</kbd> to open.</li>
+          <li><strong>Live Reflow</strong>: uncheck <em>Auto-fit grid</em> in the Inspector and drag the Columns slider to watch wrapped scrollback reflow live.</li>
+          <li><strong>Local Shell</strong>: when served via <code>just wasm-demo</code>, click <em>Local Shell</em> to attach a real macOS <code>zsh</code> PTY over loopback WebSocket.</li>
+        </ul>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

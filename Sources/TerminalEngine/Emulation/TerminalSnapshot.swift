@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 // Owned presentation values; no grid pointers or session ownership cross this seam.
 package enum CellKind: UInt8, Equatable, Decodable {

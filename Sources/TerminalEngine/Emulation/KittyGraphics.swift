@@ -1,7 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
-import CoreGraphics
-import ImageIO
-import Compression
+#endif
 
 // KittyGraphicsStore is the sole owner of Kitty image protocol state.  Callers
 // supply a complete APC body (the bytes after ESC _) and a grid context; they
@@ -369,14 +370,23 @@ final class KittyGraphicsStore {
   /// means its natural size. It becomes an image like any other here, so
   /// the storage budget, scrolling and erasing treat it the same. Returns
   /// the cells it covers, or nil when there is no room for it.
+  private func nextAvailableImageID() -> UInt32? {
+    var candidate = UInt32.max
+    while true {
+      if images[candidate] == nil { return candidate }
+      if candidate == 1 { return nil }
+      candidate -= 1
+    }
+  }
+
   func show(width: Int, height: Int, rgba: Data, columns: Int, rows: Int,
             context: KittyGraphicsContext, animation: [InlineImageDecoder.Frame] = [], stretch: Bool = false) -> (columns: Int, rows: Int)? {
     guard width > 0, height > 0, width <= Self.maximumImageDimension, height <= Self.maximumImageDimension,
       rgba.count == width * height * 4, rgba.count <= Self.maximumImageBytes, serial < UInt64.max - UInt64(max(2, animation.count + 1)),
-      let id = (1...Int(UInt32.max)).reversed().first(where: { images[UInt32($0)] == nil })
+      let id = nextAvailableImageID()
     else { return nil }
     let generation = serial + 1
-    var image = Image(id: UInt32(id), generation: generation, created: generation, alternate: context.alternate,
+    var image = Image(id: id, generation: generation, created: generation, alternate: context.alternate,
       width: width, height: height, rgba: rgba)
     if animation.count > 1 {
       guard animation.count <= Self.maximumFrames,
@@ -554,8 +564,13 @@ final class KittyGraphicsStore {
   }
   func number(_ values: [Character: String], _ key: Character, default fallback: Int) throws -> Int {
     guard let string = values[key] else { return fallback }
+    guard let value = UInt32(string), !string.hasPrefix("-"), let intValue = Int(exactly: value) else { throw KittyGraphicsError.invalid }
+    return intValue
+  }
+  func u32(_ values: [Character: String], _ key: Character, default fallback: UInt32) throws -> UInt32 {
+    guard let string = values[key] else { return fallback }
     guard let value = UInt32(string), !string.hasPrefix("-") else { throw KittyGraphicsError.invalid }
-    return Int(value)
+    return value
   }
   private func validateTransport(_ values: [Character: String]) throws {
     if values["I"] != nil && values["i"] != nil { throw KittyGraphicsError.invalid }
@@ -587,23 +602,23 @@ final class KittyGraphicsStore {
         if let id = fields["i"].flatMap(UInt32.init) { resolvedID = id }
         return result
       }
-      var id = (try? number(upload.fields, "i", default: 0)) ?? 0
-      let numbered = UInt32((try? number(upload.fields, "I", default: 0)) ?? 0)
+      var id = (try? u32(upload.fields, "i", default: 0)) ?? 0
+      let numbered = (try? u32(upload.fields, "I", default: 0)) ?? 0
       if id == 0 {
-        guard let available = (1...Int(UInt32.max)).reversed().first(where: { images[UInt32($0)] == nil }) else { throw KittyGraphicsError.noSpace }
+        guard let available = nextAvailableImageID() else { throw KittyGraphicsError.noSpace }
         id = available
       }
       guard serial < UInt64.max else { throw KittyGraphicsError.noSpace }
       let generation = serial + 1
-      let image = Image(id: UInt32(id), generation: generation, created: generation, alternate: context.alternate, width: decoded.width,
+      let image = Image(id: id, generation: generation, created: generation, alternate: context.alternate, width: decoded.width,
         height: decoded.height, rgba: decoded.rgba, indexed: decoded.indexed, indexedAlpha: decoded.indexedAlpha, number: numbered)
-      resolvedID = UInt32(id)
+      resolvedID = id
       if upload.fields["a"] == "T" { _ = try layout(upload.fields, image: image, context: context, serial: generation) }
-      try makeRoom(replacing: UInt32(id), size: image.totalBytes, context: context)
+      try makeRoom(replacing: id, size: image.totalBytes, context: context)
       serial = generation
-      if let old = images[UInt32(id)] { bytes -= old.totalBytes }
-      images[UInt32(id)] = image; bytes += image.totalBytes
-      placements.removeAll { $0.image == UInt32(id) }
+      if let old = images[id] { bytes -= old.totalBytes }
+      images[id] = image; bytes += image.totalBytes
+      placements.removeAll { $0.image == id }
       pruneOrphans()
       return upload.fields["a"] == "T" ? place(upload.fields, image: image, context: context) : .success(nil)
     } catch let error as KittyGraphicsError { return .failure(error) }
@@ -612,8 +627,8 @@ final class KittyGraphicsStore {
   /// The image a frame or animation command is about, by `i` or `I`. A
   /// number is turned into its id in `fields`, for the reply.
   private func target(_ fields: inout [Character: String]) -> Result<UInt32, KittyGraphicsError> {
-    let id = UInt32((try? number(fields, "i", default: 0)) ?? 0)
-    let numbered = UInt32((try? number(fields, "I", default: 0)) ?? 0)
+    let id = (try? u32(fields, "i", default: 0)) ?? 0
+    let numbered = (try? u32(fields, "I", default: 0)) ?? 0
     if numbered != 0 {
       guard let image = image(numbered: numbered) else { return .failure(.notFound) }
       fields["i"] = String(image.id)

@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 // Incremental, allocation-bounded OSC 52 payload decoder. The parser owns
 // transport framing; this type only accepts the base64 payload after `52;c;`.

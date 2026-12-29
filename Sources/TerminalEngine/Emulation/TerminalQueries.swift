@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// The small, audited discovery surface. No terminfo database or filesystem
 /// access happens on the terminal owner. Unknown names fail explicitly.
@@ -129,7 +133,14 @@ enum TerminalQueries {
   }
 
   static func hex(_ value: String) -> String {
-    value.utf8.map { String(format: "%02x", $0) }.joined()
+    let digits: [UInt8] = Array("0123456789abcdef".utf8)
+    var out: [UInt8] = []
+    out.reserveCapacity(value.utf8.count * 2)
+    for byte in value.utf8 {
+      out.append(digits[Int(byte >> 4)])
+      out.append(digits[Int(byte & 0x0f)])
+    }
+    return String(decoding: out, as: UTF8.self)
   }
   private static func unhex(_ value: Substring) -> String? {
     let input = Array(value.utf8)

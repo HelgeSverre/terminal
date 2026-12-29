@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 // `TerminalCell` is the public/read projection of a terminal cell.  Rows do
 // not retain one of these for every column: a String (and its ARC traffic) is

@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 extension TerminalEmulator {
   private struct CSIParameterPacket {
@@ -292,7 +296,9 @@ extension TerminalEmulator {
           }
         }
       }
-      replies.append(contentsOf: "\u{1b}P\(params.first ?? 0)!~\(String(format: "%04X", sum & 0xffff))\u{1b}\\".utf8)
+      let rawHex = String(sum & 0xffff, radix: 16, uppercase: true)
+      let paddedHex = String(repeating: "0", count: max(0, 4 - rawHex.count)) + rawHex
+      replies.append(contentsOf: "\u{1b}P\(params.first ?? 0)!~\(paddedHex)\u{1b}\\".utf8)
     case 0x70 where last == 0x24:
       clearsPending = false
       let mode = params.first ?? 0

@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// Wire formats are independent of tracking (press, drag, all motion). Hosts
 /// provide one-based cell and content-pixel positions in the terminal's size

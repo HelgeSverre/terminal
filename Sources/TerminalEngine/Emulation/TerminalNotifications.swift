@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// A desktop notification a program asked for with OSC 9, OSC 777 `notify`
 /// or OSC 99, or its request to close one it posted. The host decides

@@ -1,7 +1,17 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
+#if canImport(ImageIO)
 import ImageIO
+#endif
+#if canImport(Compression)
 import Compression
+#endif
 
 extension KittyGraphicsStore {
   static func decodeCanonicalBase64(_ encoded: Data) throws -> Data {
@@ -66,14 +76,14 @@ extension KittyGraphicsStore {
   func decode(_ values: [Character: String], bytes: Data) throws -> (width: Int, height: Int, rgba: Data, indexed: Data?, indexedAlpha: Bool) {
     let format = try number(values, "f", default: 32)
     if format == 100 {
-      let payload = values["o"] == "z" ? try inflate(bytes, limit: Self.maximumImageBytes) : bytes
+      let payload = values["o"] == "z" ? try Self.inflate(bytes, limit: Self.maximumImageBytes) : bytes
       let decoded = try png(payload)
       return (decoded.width, decoded.height, decoded.rgba, nil, false)
     }
     let width = try number(values, "s", default: 0), height = try number(values, "v", default: 0)
     let expected = width * height * (format == 8 ? 1 : format == 16 ? 2 : format == 24 ? 3 : 4)
     guard expected > 0, expected <= Self.maximumImageBytes else { throw KittyGraphicsError.tooLarge }
-    let payload = values["o"] == "z" ? try inflate(bytes, limit: expected) : bytes
+    let payload = values["o"] == "z" ? try Self.inflate(bytes, limit: expected) : bytes
     guard expected == payload.count else { throw KittyGraphicsError.invalid }
     if format == 8 || format == 16 {
       let alpha = format == 16
@@ -87,7 +97,7 @@ extension KittyGraphicsStore {
   // The declared dimensions bound output before allocating. `compression` only
   // returns success when one complete zlib stream fits that fixed buffer, so a
   // decompression bomb cannot grow memory beyond the image protocol limit.
-  private func inflate(_ input: Data, limit: Int) throws -> Data {
+  private static func inflate(_ input: Data, limit: Int) throws -> Data {
     guard !input.isEmpty, limit > 0, limit <= Self.maximumImageBytes else { throw KittyGraphicsError.invalid }
     // Compression.framework's ZLIB decoder consumes a raw DEFLATE stream on
     // current macOS. Kitty supplies RFC1950 (zlib) framing,
@@ -106,6 +116,7 @@ extension KittyGraphicsStore {
     guard headerValid else { throw KittyGraphicsError.invalid }
     let sourceCount = input.count - 6
     guard sourceCount > 0 else { throw KittyGraphicsError.invalid }
+    #if canImport(Compression)
     // Reserve one sentinel byte so the decoder can prove stream completion
     // even when the legal payload exactly fills its declared image extent.
     var output = Data(count: limit + 1)
@@ -119,6 +130,20 @@ extension KittyGraphicsStore {
     }
     guard count > 0, count <= limit else { throw KittyGraphicsError.invalid }
     output.removeSubrange(count..<output.count)
+    #else
+    let output: Data
+    do {
+      output = try input.withUnsafeBytes { compressed in
+        try DeflateInflater.inflateRaw(
+          compressed.bindMemory(to: UInt8.self).baseAddress!.advanced(by: 2),
+          count: sourceCount,
+          limit: limit)
+      }
+    } catch {
+      throw KittyGraphicsError.invalid
+    }
+    guard !output.isEmpty else { throw KittyGraphicsError.invalid }
+    #endif
     let computed = output.withUnsafeBytes { raw -> UInt32 in
       let bytes = raw.bindMemory(to: UInt8.self)
       var a: UInt32 = 1, b: UInt32 = 0
@@ -140,7 +165,11 @@ extension KittyGraphicsStore {
     return output
   }
 
-  private func fastDecodePNG(_ input: Data) -> (width: Int, height: Int, rgba: Data)? {
+  static func decodePortablePNG(_ input: Data) -> (width: Int, height: Int, rgba: Data)? {
+    fastDecodePNG(input)
+  }
+
+  private static func fastDecodePNG(_ input: Data) -> (width: Int, height: Int, rgba: Data)? {
     let count = input.count
     guard count >= 33 else { return nil }
 
@@ -387,7 +416,8 @@ extension KittyGraphicsStore {
   }
 
   private func png(_ bytes: Data) throws -> (width: Int, height: Int, rgba: Data) {
-    if let fast = fastDecodePNG(bytes) { return fast }
+    if let fast = Self.fastDecodePNG(bytes) { return fast }
+    #if canImport(CoreGraphics) && canImport(ImageIO)
     guard bytes.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]), bytes.count >= 33 else { throw KittyGraphicsError.invalid }
     // ImageIO erases RGB behind a tRNS color key. Remove only that chunk from
     // its input, then apply the original key/palette alpha to decoded samples.
@@ -482,6 +512,9 @@ extension KittyGraphicsStore {
       }
     }}
     return (width, height, rgba)
+    #else
+    throw KittyGraphicsError.invalid
+    #endif
   }
 }
 

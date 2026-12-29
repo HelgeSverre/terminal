@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 // Immutable owner/worker search seam. The owner supplies a document only to
 // `fill`; `step` retains a single value row and may therefore run without the

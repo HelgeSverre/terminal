@@ -61,6 +61,7 @@ let commands = [
   TestBuildCache.command,
   EmbeddingCheck.command,
   CITiming.command,
+  WasmDemo.command,
 ]
 
 func printUsage() {

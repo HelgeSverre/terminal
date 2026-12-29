@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// Unicode placeholders for Kitty graphics: a cell holding U+10EEEE shows
 /// one cell of an image. Its foreground color names the image, its

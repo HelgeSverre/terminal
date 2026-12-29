@@ -1,5 +1,11 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
+#if canImport(os)
 import os
+#endif
 import TerminalInterop
 
 #if SNAPSHOT_ABI_DIAGNOSTICS
@@ -10,6 +16,7 @@ enum SnapshotABIDiagnostics {
     var borrowedStringAllocations = 0
     var jsonPublications = 0
   }
+  #if canImport(os)
   private static let state = OSAllocatedUnfairLock(initialState: Counters())
   static var borrowedStringAllocations: Int {
     get { state.withLock { $0.borrowedStringAllocations } }
@@ -25,6 +32,24 @@ enum SnapshotABIDiagnostics {
   static func recordJSONPublication() {
     state.withLock { $0.jsonPublications += 1 }
   }
+  #else
+  private static let lock = EngineLock()
+  nonisolated(unsafe) private static var counters = Counters()
+  static var borrowedStringAllocations: Int {
+    get { lock.withLock { counters.borrowedStringAllocations } }
+    set { lock.withLock { counters.borrowedStringAllocations = newValue } }
+  }
+  static var jsonPublications: Int {
+    get { lock.withLock { counters.jsonPublications } }
+    set { lock.withLock { counters.jsonPublications = newValue } }
+  }
+  static func recordBorrowedStringAllocation() {
+    lock.withLock { counters.borrowedStringAllocations += 1 }
+  }
+  static func recordJSONPublication() {
+    lock.withLock { counters.jsonPublications += 1 }
+  }
+  #endif
 }
 #endif
 
@@ -362,6 +387,9 @@ extension TerminalEmulator {
     return ids
   }
   func publishBinary(scroll: Int?, now: UInt64, context: UnsafeMutableRawPointer?, callback: SnapshotCallback?) -> Bool {
+    #if os(WASI)
+    return false
+    #else
     tick(now)
     guard !publicationGated else { return false }
     guard let callback else { return false }
@@ -408,8 +436,12 @@ extension TerminalEmulator {
       }
       return true
     }
+    #endif
   }
   func snapshotJSON(scroll: Int?) -> Data {
+    #if os(WASI)
+    return Data("{}".utf8)
+    #else
     #if SNAPSHOT_ABI_DIAGNOSTICS
     SnapshotABIDiagnostics.recordJSONPublication()
     #endif
@@ -422,7 +454,9 @@ extension TerminalEmulator {
                                 search: visibleSearchHighlights(in: source, offset: offset))
     data["rows"] = rows
     return (try? JSONSerialization.data(withJSONObject: data)) ?? Data("{}".utf8)
+    #endif
   }
+  #if !os(WASI)
   func snapshotMetadata(cursor: TerminalScreen, offset: Int,
                         followingTail: Bool,
                         search: (current: [SearchHighlight], others: [SearchHighlight])) -> [String: Any] {
@@ -441,4 +475,5 @@ extension TerminalEmulator {
     return metadata
   }
   private func colorJSON(_ color: UInt32) -> Any { if color >> 24 == 1 { return ["Indexed": Int(color & 255)] }; if color >> 24 == 2 { return ["Rgb": [Int((color >> 16) & 255), Int((color >> 8) & 255), Int(color & 255)]] }; return "Default" }
+  #endif
 }

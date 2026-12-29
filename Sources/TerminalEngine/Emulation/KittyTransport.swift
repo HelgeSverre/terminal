@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 import TerminalInterop
 
 /// Where a Kitty graphics transmission keeps its data: in the escape code
@@ -7,6 +11,28 @@ import TerminalInterop
 /// last three the payload is the name, and `S` and `O` give the size and
 /// offset to read.
 enum KittyTransport {
+  #if os(WASI)
+  final class Read: @unchecked Sendable {
+    private var result: Result<Data, KittyGraphicsError>?
+    private var callback: (() -> Void)?
+    init(fields: [Character: String], payload: Data, limit: Int,
+         operation: @escaping @Sendable () throws -> Data) {
+      do { result = .success(try operation()) }
+      catch let error as KittyGraphicsError { result = .failure(error) }
+      catch { result = .failure(.invalid) }
+    }
+    func take() -> Result<Data, KittyGraphicsError>? { result }
+    func whenReady(_ ready: @escaping () -> Void) {
+      if result != nil { ready() } else { callback = ready }
+    }
+    func cancel() { result = .failure(.invalid); callback = nil }
+  }
+  static func read(_ fields: [Character: String], payload: Data, limit: Int) throws -> Data {
+    let type = fields["t"] ?? "d"
+    guard type == "d" else { throw KittyGraphicsError.unsupported }
+    return payload
+  }
+  #else
   /// Admission is process-wide: even an uninterruptible filesystem can hold
   /// at most two workers and their bounded payloads. Timeout releases the
   /// terminal owner, not the descriptor still used by the worker.
@@ -135,4 +161,5 @@ enum KittyTransport {
     defer { munmap(mapped, mappedCount) }
     return Data(bytes: mapped.advanced(by: prefix), count: count)
   }
+  #endif
 }

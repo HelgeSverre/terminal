@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 // Selection is owner-lane state. The host sends a hit from the displayed
 // snapshot, never an index to reinterpret against the current viewport.
@@ -34,29 +38,29 @@ final class TerminalSelection {
   // generation may own proof containers. A fast stream of replaced gestures
   // cannot outrun off-owner destruction and build an unbounded retire queue.
   private final class ProofSlots {
-    let semaphore = DispatchSemaphore(value: 4)
-    func acquire() -> ProofSlot? { semaphore.wait(timeout: .now()) == .success ? ProofSlot(self) : nil }
+    let credit = EngineCredit(value: 4)
+    func acquire() -> ProofSlot? { credit.tryAcquire() ? ProofSlot(self) : nil }
   }
   private final class ProofSlot {
     let owner: ProofSlots
     init(_ owner: ProofSlots) { self.owner = owner }
-    deinit { owner.semaphore.signal() }
+    deinit { owner.credit.release() }
   }
   // A failed or cancelled copy may still own its buffer on the retirement
   // queue. Hold admission through that release, not merely through completion.
   private final class CopyBufferLease {
-    private let credit: DispatchSemaphore
-    init?(_ credit: DispatchSemaphore) {
-      guard credit.wait(timeout: .now()) == .success else { return nil }
+    private let credit: EngineCredit
+    init?(_ credit: EngineCredit) {
+      guard credit.tryAcquire() else { return nil }
       self.credit = credit
     }
-    deinit { credit.signal() }
+    deinit { credit.release() }
   }
-  private static let retirement = DispatchQueue(label: "terminal.selection.retirement", qos: .utility)
+  private static let retirement = EngineBackgroundQueue(label: "terminal.selection.retirement", priority: .utility)
   #if DEBUG
   // Unchecked Sendable: mutable `depth` is guarded exclusively by `lock`.
   private final class RetirementPauseState: @unchecked Sendable {
-    private let lock = NSLock()
+    private let lock = EngineLock()
     private var depth = 0
     var isPaused: Bool { lock.lock(); defer { lock.unlock() }; return depth > 0 }
     func enter() { lock.lock(); depth += 1; lock.unlock() }
@@ -67,21 +71,16 @@ final class TerminalSelection {
   // Owner-side test synchronization only; production word work remains asynchronous.
   static func drainWordJobsForTesting() -> Bool { TerminalWordCapture.drainJobsForTesting() }
   static func withWordJobsPausedForTesting(_ body: () -> Void) { TerminalWordCapture.withJobsPausedForTesting(body) }
-  static func drainRetirementForTesting() { retirement.sync {} }
+  static func drainRetirementForTesting() { retirement.drainForTesting() }
   static func withRetirementPausedForTesting(_ body: () -> Void) {
-    let entered = DispatchSemaphore(value: 0), resume = DispatchSemaphore(value: 0)
-    retirement.async { entered.signal(); resume.wait() }
-    entered.wait()
-    retirementPause.enter()
-    defer {
-      retirementPause.leave()
-      resume.signal()
-    }
-    body()
+    retirement.withPausedForTesting(
+      onEnter: { retirementPause.enter() },
+      onLeave: { retirementPause.leave() },
+      body)
   }
   #endif
   private let proofSlots = ProofSlots()
-  private let copyBufferCredit = DispatchSemaphore(value: 1)
+  private let copyBufferCredit = EngineCredit(value: 1)
   // Unchecked Sendable: mutable selection state is confined to the owning
   // `TerminalEmulator` thread until transferred to `retirement` for release.
   private final class State: @unchecked Sendable {
@@ -406,7 +405,7 @@ final class TerminalSelection {
       }
       return nil
     }
-    let deadline = DispatchTime.now().uptimeNanoseconds + 1_000_000
+    let deadline = EngineClock.uptimeNanoseconds + 1_000_000
     var units = 0
     switch work.work {
     case .capture:
@@ -449,7 +448,7 @@ final class TerminalSelection {
                                                        observesSoftEdge: index < work.last))
         }
         work.next += 1; units += 1
-        if units >= 256 || DispatchTime.now().uptimeNanoseconds >= deadline { return nil }
+        if units >= 256 || EngineClock.uptimeNanoseconds >= deadline { return nil }
       }
       let empty = work.state.phase == .committed && !work.state.hasSelectedContent
       assign(empty ? nil : work.state, screen: work.state.screen); revision &+= 1; pending = nil
@@ -467,7 +466,7 @@ final class TerminalSelection {
             while end > span.columns.lowerBound && row.kind(at: end - 1) == 0 && row.style(at: end - 1).background == 0 { end -= 1; units += 1 }
           }
           work.copyEnd = end
-          if units >= 2048 || DispatchTime.now().uptimeNanoseconds >= deadline { return nil }
+          if units >= 2048 || EngineClock.uptimeNanoseconds >= deadline { return nil }
         }
         let end = work.copyEnd!
         var column = max(span.columns.lowerBound, work.copyColumn)
@@ -503,7 +502,7 @@ final class TerminalSelection {
           }
           guard work.text.utf8.count <= Self.maximumCopyBytes - text.utf8.count else { cancel(in: &document); return .failure(.limitExceeded) }
           work.text += text; column += 1; units += 1; work.copyColumn = column
-          if units >= 2048 || (units.isMultiple(of: 64) && DispatchTime.now().uptimeNanoseconds >= deadline) { return nil }
+          if units >= 2048 || (units.isMultiple(of: 64) && EngineClock.uptimeNanoseconds >= deadline) { return nil }
         }
         // A row cut for a narrower screen still has the rest of its text,
         // kept aside: a selection that runs to the row's end copies it too.
@@ -524,7 +523,7 @@ final class TerminalSelection {
           work.text += "\n"
         }
         work.copyIndex += 1; work.copyColumn = 0; work.copyEnd = nil; units += 1
-        if units >= 2048 || DispatchTime.now().uptimeNanoseconds >= deadline { return nil }
+        if units >= 2048 || EngineClock.uptimeNanoseconds >= deadline { return nil }
       }
       // Success transfers immutable storage to the caller (Session separately
       // bounds undelivered results). Clearing this alias cannot free that
@@ -566,11 +565,11 @@ private final class TerminalWordCapture: @unchecked Sendable {
   func cancel() { job?.cancel() }
   func releaseResources() { cancel(); cells.removeAll(); text = ""; job = nil }
   func advance(document: TerminalDocument, screen: TerminalSelectionScreen) -> Result<(Boundary, Boundary), TerminalSelectionFailure>? {
-    let deadline = DispatchTime.now().uptimeNanoseconds + 1_000_000
+    let deadline = EngineClock.uptimeNanoseconds + 1_000_000
     var units = 0
     while units < 512 {
       units += 1
-      if units.isMultiple(of: 32) && DispatchTime.now().uptimeNanoseconds >= deadline { return nil }
+      if units.isMultiple(of: 32) && EngineClock.uptimeNanoseconds >= deadline { return nil }
       switch phase {
       case .backward:
         if first > 0 && document.selectionRow(at: first - 1, screen: screen).softWrapped {
@@ -617,8 +616,8 @@ private final class TerminalWordCapture: @unchecked Sendable {
             return min(cells.count - 1, lower)
           }
           guard !cells.isEmpty else { return .failure(.noSelection) }
-          let first = cells[index(containing: range.location)]
-          let last = cells[index(containing: NSMaxRange(range) - 1)]
+          let first = cells[index(containing: range.lowerBound)]
+          let last = cells[index(containing: range.upperBound - 1)]
           return .success((Boundary(row: first.row, column: first.column), Boundary(row: last.row, column: last.column + last.width)))
         }
       }
@@ -632,39 +631,69 @@ private final class TerminalWordCapture: @unchecked Sendable {
   // Unchecked Sendable: mutable `cancelled` and `value` are guarded by `lock`.
   private final class WordJob: @unchecked Sendable {
     #if DEBUG
-    static func drainForTesting() -> Bool {
-      let finished = DispatchSemaphore(value: 0)
-      queue.async { finished.signal() }
-      return finished.wait(timeout: .now() + .seconds(5)) == .success
-    }
-    static func withPausedForTesting(_ body: () -> Void) {
-      let entered = DispatchSemaphore(value: 0), resume = DispatchSemaphore(value: 0)
-      queue.async { entered.signal(); resume.wait() }
-      entered.wait(); defer { resume.signal() }
-      body()
-    }
+    static func drainForTesting() -> Bool { queue.drainForTesting(timeoutSeconds: 5) }
+    static func withPausedForTesting(_ body: () -> Void) { queue.withPausedForTesting(body) }
     #endif
-    private static let queue = DispatchQueue(label: "terminal.selection.words", qos: .userInitiated)
-    private static let slots = DispatchSemaphore(value: 4)
-    private let lock = NSLock()
+    private static let queue = EngineBackgroundQueue(label: "terminal.selection.words", priority: .userInitiated)
+    private static let slots = EngineCredit(value: 4)
+    private let lock = EngineLock()
     private var cancelled = false
-    private var value: Result<NSRange, TerminalSelectionFailure>?
-    var result: Result<NSRange, TerminalSelectionFailure>? { lock.lock(); defer { lock.unlock() }; return value }
+    private var value: Result<Range<Int>, TerminalSelectionFailure>?
+    var result: Result<Range<Int>, TerminalSelectionFailure>? { lock.lock(); defer { lock.unlock() }; return value }
     func cancel() { lock.lock(); cancelled = true; lock.unlock() }
     private var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
     init?(text: String, target: Int, punctuation: String) {
-      guard Self.slots.wait(timeout: .now()) == .success else { return nil }
+      guard Self.slots.tryAcquire() else { return nil }
       Self.queue.async { [self] in
         // The slots bound the work waiting for the worker, so one is given
         // back when this job's work is done. Waiting for the job object to
         // be released instead held it until a low-priority queue got round
         // to that, and under load a later word selection was then refused.
-        defer { Self.slots.signal() }
+        defer { Self.slots.release() }
         let result = segment(text, target: target, punctuation: punctuation)
         lock.lock(); value = cancelled ? .failure(.cancelled) : result; lock.unlock()
       }
     }
-    private func segment(_ text: String, target: Int, punctuation: String) -> Result<NSRange, TerminalSelectionFailure> {
+    private func segment(_ text: String, target: Int, punctuation: String) -> Result<Range<Int>, TerminalSelectionFailure> {
+      #if os(WASI)
+      let punctuationScalars = Set(punctuation.unicodeScalars)
+      enum Kind { case word, connector, whitespace, other }
+      func classify(_ ch: Character) -> Kind {
+        let scalars = ch.unicodeScalars
+        if scalars.allSatisfy({ $0.properties.isWhitespace }) { return .whitespace }
+        if scalars.allSatisfy({ punctuationScalars.contains($0) }) { return .connector }
+        if scalars.contains(where: { $0.properties.isAlphabetic || $0.properties.numericType != nil }) { return .word }
+        return .other
+      }
+      struct Token { var range: Range<Int>; var lastConnector: Bool; var wordOrConnector: Bool; var whitespace: Bool }
+      var tokens: [Token] = []
+      var offset = 0
+      for ch in text {
+        if tokens.count >= TerminalWordCapture.maximumCells || isCancelled {
+          return .failure(isCancelled ? .cancelled : .limitExceeded)
+        }
+        let len = ch.utf16.count
+        let range = offset..<(offset + len)
+        let kind = classify(ch)
+        let isWord = kind == .word
+        let connector = kind == .connector
+        let whitespace = kind == .whitespace
+        if let last = tokens.last,
+           (last.whitespace && whitespace)
+           || (last.wordOrConnector && isWord)
+           || (last.wordOrConnector && connector)
+           || (last.lastConnector && isWord) {
+          tokens[tokens.count - 1].range = last.range.lowerBound..<range.upperBound
+          tokens[tokens.count - 1].lastConnector = connector
+          tokens[tokens.count - 1].wordOrConnector = last.wordOrConnector || isWord || connector
+        } else {
+          tokens.append(Token(range: range, lastConnector: connector, wordOrConnector: isWord || connector, whitespace: whitespace))
+        }
+        offset += len
+      }
+      guard let token = tokens.first(where: { $0.range.contains(target) }) else { return .failure(.noSelection) }
+      return .success(token.range)
+      #else
       struct Token { var range: NSRange; var lastConnector: Bool; var wordOrConnector: Bool; var whitespace: Bool }
       let source = text as NSString
       var words: [NSRange] = []
@@ -693,7 +722,8 @@ private final class TerminalWordCapture: @unchecked Sendable {
         offset = NSMaxRange(range)
       }
       guard let token = tokens.first(where: { NSLocationInRange(target, $0.range) }) else { return .failure(.noSelection) }
-      return .success(token.range)
+      return .success(token.range.location..<NSMaxRange(token.range))
+      #endif
     }
   }
 }

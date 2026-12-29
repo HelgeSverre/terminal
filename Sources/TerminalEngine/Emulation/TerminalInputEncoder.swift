@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// The one place that turns an AppKit key event into bytes for a PTY.  Callers
 /// supply semantic key/mode data; they do not decide between legacy and Kitty
@@ -193,11 +197,30 @@ package enum TerminalInputEncoder {
 
   static func paste(_ text: String, modes: Modes) -> Data? {
     guard text.utf8.count <= 1_048_576 else { return nil }
-    let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
-    let clean = String(normalized.unicodeScalars.filter {
-      $0.properties.generalCategory != .control || $0 == "\n" || $0 == "\r" || $0 == "\t"
-    }.map(Character.init))
-      .replacingOccurrences(of: "\n", with: "\r")
+    var normalized: [Unicode.Scalar] = []
+    normalized.reserveCapacity(text.unicodeScalars.count)
+    var iterator = text.unicodeScalars.makeIterator()
+    var pending = iterator.next()
+    while let current = pending {
+      let next = iterator.next()
+      if current == "\r", next == "\n" {
+        normalized.append("\n")
+        pending = iterator.next()
+      } else {
+        normalized.append(current)
+        pending = next
+      }
+    }
+    var cleaned: [Unicode.Scalar] = []
+    cleaned.reserveCapacity(normalized.count)
+    for scalar in normalized {
+      if scalar == "\n" {
+        cleaned.append("\r")
+      } else if scalar.properties.generalCategory != .control || scalar == "\r" || scalar == "\t" {
+        cleaned.append(scalar)
+      }
+    }
+    let clean = String(String.UnicodeScalarView(cleaned))
     return Data((modes.bracketedPaste ? "\u{1b}[200~\(clean)\u{1b}[201~" : clean).utf8)
   }
 

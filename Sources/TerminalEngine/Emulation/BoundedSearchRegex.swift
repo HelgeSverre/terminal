@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// A Thompson NFA with leftmost-longest, nonempty matching. Parsing depth,
 /// instruction count, class size and active match length are all bounded.

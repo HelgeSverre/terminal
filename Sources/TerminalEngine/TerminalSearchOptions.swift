@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// Search of terminal scalars, without locale-dependent normalization.
 public struct TerminalSearchOptions: Equatable, Sendable {

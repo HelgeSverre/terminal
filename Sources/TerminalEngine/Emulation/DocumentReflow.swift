@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 package struct TerminalResizeGeometry: Equatable {
   package let columns: Int
@@ -34,7 +38,7 @@ package enum TerminalResizeProgress {
 final class ReflowReservationLedger: @unchecked Sendable {
   static let shared = ReflowReservationLedger()
   static let operationLimit: UInt64 = 96 * 1024 * 1024
-  private let lock = NSLock()
+  private let lock = EngineLock()
   private let limit: UInt64
   private var reserved: UInt64 = 0
   init(limit: UInt64 = 128 * 1024 * 1024) { self.limit = limit }
@@ -80,12 +84,12 @@ final class DocumentReflowTransaction {
   // case of such an enum copies a document-sized return buffer per atom.
   private enum Step { case ready, pressure, rejected(TerminalResizeRejection) }
   private enum Phase { case setup, prompt, extents, packingPlan, retentionPlan, screenPlan, allocation, packing, history, screen, alternate, complete }
-  private static let retirement = DispatchQueue(label: "terminal.reflow.retirement", qos: .utility)
+  private static let retirement = EngineBackgroundQueue(label: "terminal.reflow.retirement", priority: .utility)
   private var state: State?
   private var earlyStatus: Step?
   // Unchecked Sendable: mutable `finished` is guarded exclusively by `lock`.
   private final class RetirementFence: @unchecked Sendable {
-    private let lock = NSLock()
+    private let lock = EngineLock()
     private var finished = false
     var isFinished: Bool { lock.lock(); defer { lock.unlock() }; return finished }
     func finish() { lock.lock(); finished = true; lock.unlock() }
@@ -157,7 +161,7 @@ final class DocumentReflowTransaction {
       }
     }
     guard let state else { return .rejected(.noOperation) }
-    let deadline = DispatchTime.now().uptimeNanoseconds + 1_000_000
+    let deadline = EngineClock.uptimeNanoseconds + 1_000_000
     var work = 0
     var nextClockCheck = 64
     repeat {
@@ -173,7 +177,7 @@ final class DocumentReflowTransaction {
         }
       }
       if work >= nextClockCheck {
-        if DispatchTime.now().uptimeNanoseconds >= deadline { break }
+        if EngineClock.uptimeNanoseconds >= deadline { break }
         nextClockCheck = work + 64
       }
     } while work < Self.workBudget
@@ -229,12 +233,9 @@ final class DocumentReflowTransaction {
   }
   deinit { retire() }
   #if DEBUG
-  static func drainRetirementForTesting() { retirement.sync {} }
+  static func drainRetirementForTesting() { retirement.drainForTesting() }
   static func withRetirementPausedForTesting(_ body: () -> Void) {
-    let entered = DispatchSemaphore(value: 0), resume = DispatchSemaphore(value: 0)
-    retirement.async { entered.signal(); resume.wait() }
-    entered.wait(); defer { resume.signal() }
-    body()
+    retirement.withPausedForTesting(body)
   }
   #endif
 

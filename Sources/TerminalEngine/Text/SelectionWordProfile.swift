@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 // One value owns validation for preferences, automation and owner selection.
 // Order has no semantic meaning: sorted unique scalars make equality stable.

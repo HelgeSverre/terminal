@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// A terminal's state in a form another process can restore: the rows as a
 /// byte stream a fresh terminal of the same size paints itself from, and
@@ -68,6 +72,9 @@ struct TerminalHandoffState: Codable, Equatable {
 // decoder code. The version is required. A wrong type still fails the decode.
 extension TerminalHandoffState {
   static func decode(_ data: Data) throws -> Self {
+    #if os(WASI)
+    return try JSONDecoder().decode(Self.self, from: data)
+    #else
     func merge(_ base: Any, _ new: Any) -> Any {
       guard let base = base as? [String: Any], let new = new as? [String: Any] else { return new }
       return base.merging(new) { merge($0, $1) }
@@ -76,6 +83,7 @@ extension TerminalHandoffState {
     guard (state as? [String: Any])?["version"] != nil else { throw CocoaError(.coderValueNotFound) }
     let defaults = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Self()))
     return try JSONDecoder().decode(Self.self, from: JSONSerialization.data(withJSONObject: merge(defaults, state)))
+    #endif
   }
 }
 

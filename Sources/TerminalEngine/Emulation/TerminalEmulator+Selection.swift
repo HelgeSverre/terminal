@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 extension TerminalEmulator {
   var selectionScreen: TerminalSelectionScreen { usingAlternate ? .alternate : .primary }

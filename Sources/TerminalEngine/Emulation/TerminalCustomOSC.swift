@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// A numeric OSC escape observed by the host. Output is untrusted terminal
 /// data; payloads are sanitized and bounded before delivery.

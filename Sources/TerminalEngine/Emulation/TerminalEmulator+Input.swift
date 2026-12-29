@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 extension TerminalEmulator {
   package func input(_ text: String, key: UInt32, modifiers: UInt32, event: UInt32,

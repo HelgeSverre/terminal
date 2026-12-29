@@ -1,4 +1,8 @@
+#if os(WASI)
+import FoundationEssentials
+#else
 import Foundation
+#endif
 
 /// A terminal with no window and no process: bytes go in, and the screen's
 /// text and the terminal's replies come out. It suits tests, recordings and
@@ -277,5 +281,5 @@ public final class HeadlessTerminal {
       selection: Selection(snapshot.selection), presentation: snapshot.selectionPresentation)
   }
 
-  private static var now: UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
+  private static var now: UInt64 { EngineClock.uptimeMilliseconds }
 }
