@@ -254,7 +254,9 @@ extension TerminalEmulator {
   func enqueueClipboard(_ data: Data) { _ = enqueueClipboard([.text(data)]) }
   /// Queues a write for the host; false when as many as it may hold wait.
   func enqueueClipboard(_ items: [ClipboardItem], kitty: Bool = false) -> Bool {
-    guard items.reduce(0, { $0 + $1.data.count }) <= OSC52Decoder.maximumDecodedBytes,
+    let cost = items.reduce(0) { $0 + $1.data.count }
+    guard cost <= (kitty ? KittyClipboard.maximumBytes : OSC52Decoder.maximumDecodedBytes),
+      cost <= KittyClipboard.maximumBytes - clipboardCosts.values.reduce(0, +),
       pendingClipboardRequests.count < Self.maximumPendingClipboardRequests else { return false }
     var requestID = nextClipboardRequestID
     repeat {
@@ -263,6 +265,8 @@ extension TerminalEmulator {
       if requestID != 0 && pendingClipboardRequests[requestID] == nil { break }
       requestID = nextClipboardRequestID
     } while true
+    clipboardCosts[requestID] = cost
+    if kitty { clipboardCredentials[requestID] = kittyClipboard.credential }
     pendingClipboardRequests[requestID] = kitty
     clipboardRequests.append((requestID, items))
     return true

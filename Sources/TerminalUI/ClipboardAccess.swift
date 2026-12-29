@@ -75,6 +75,27 @@ public final class ClipboardAccess {
   private let readDenialSilencesSession: Bool
   private var queued: [Pending] = []
   private var active: Pending?
+  /// Called on the main thread at the front of the existing prompt queue.
+  /// Return true only after explicitly authorizing the displayed program
+  /// for this session and direction. False falls back to ordinary policy.
+  public enum Direction: Hashable { case read, write }
+  public var approveProgram: ((UUID, String, Direction) -> Bool)? {
+    didSet { grants.removeAll() }
+  }
+  private struct Grant: Hashable {
+    let credential: KittyClipboard.Credential
+    let direction: Direction
+  }
+  private var grants: [UUID: Set<Grant>] = [:]
+  private func approved(_ session: UUID, _ credential: KittyClipboard.Credential?, _ direction: Direction) -> Bool {
+    guard let credential, let approveProgram else { return false }
+    let key = Grant(credential: credential, direction: direction)
+    if grants[session]?.contains(key) == true { return true }
+    guard (grants[session]?.count ?? 0) < 32, approveProgram(session, credential.name, direction) else { return false }
+    grants[session, default: []].insert(key)
+    return true
+  }
+
   private var deniedSessions = Set<UUID>()
   private var queuedReads: [PendingRead] = []
   private var activeRead: PendingRead?
@@ -231,7 +252,7 @@ public final class ClipboardAccess {
     var result: [ClipboardItem] = [], total = 0
     for mime in types {
       guard let type = Self.pasteboardType(forMIME: mime), let data = pasteboard.data(forType: type),
-        total + data.count <= KittyClipboard.maximumBytes else { continue }
+        total + data.count <= KittyClipboard.maximumReadBytes else { continue }
       total += data.count
       result.append(ClipboardItem(mime: mime, data: data))
     }
@@ -326,6 +347,7 @@ public final class ClipboardAccess {
 
   @MainActor package func cancel(sessionID: UUID) {
     precondition(Thread.isMainThread)
+    grants[sessionID] = nil
     pastePasswords.removeValue(forKey: sessionID)
     queued.removeAll { pending in
       guard pending.request.sessionID == sessionID else { return false }
@@ -402,6 +424,13 @@ public final class ClipboardAccess {
         continue
       }
       activeRead = pending
+      if approved(pending.request.sessionID, pending.request.credential, .read) {
+        guard activeRead === pending else { return }
+        activeRead = nil
+        pending.request.answer(items: pending.request.isLive ? items(pending.types) : nil)
+        continue
+      }
+      guard activeRead === pending else { return }
       let handle = decideRead(pending.request.sessionID, pending.types, pending.window, queuedReads.count) { [weak self, weak pending] answer in
         guard let self, let pending, self.activeRead === pending else { return }
         self.activeRead = nil
@@ -444,7 +473,10 @@ public final class ClipboardAccess {
         continue
       }
       active = pending
-      pending.dismiss = decide(pending.request, pending.window) { [weak self, weak pending] decision in
+      let policy: DecisionHandler = approved(pending.request.sessionID, pending.request.credential, .write)
+        ? ClipboardAccess.allow : decide
+      guard active === pending else { return }
+      pending.dismiss = policy(pending.request, pending.window) { [weak self, weak pending] decision in
         guard let self, let pending, self.active === pending else { return }
         let allowed = decision == .allow && !pending.cancelled && pending.request.isLive
         if decision == .deny, self.denialSilencesSession { self.deniedSessions.insert(pending.request.sessionID) }

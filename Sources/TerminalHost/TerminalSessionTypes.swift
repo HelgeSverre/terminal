@@ -137,6 +137,7 @@ public struct LaunchSpec: Equatable, Sendable {
   package var isLoginShell: Bool { executable == Self.loginShellPath && arguments == [executable, "-l"] }
 }
 package final class ClipboardWriteRequest {
+  package let credential: KittyClipboard.Credential?
   package let sessionID: UUID
   /// The text: OSC 52's, or an OSC 5522 write's text/plain (empty without one).
   package let data: Data
@@ -145,9 +146,10 @@ package final class ClipboardWriteRequest {
   private let live: () -> Bool
   private let completion: (Bool, @escaping @MainActor (Bool) -> Void) -> Void
   private var resolved = false
-  package init(sessionID: UUID, data: Data, items: [ClipboardItem]? = nil, live: @escaping () -> Bool,
+  package init(sessionID: UUID, data: Data, items: [ClipboardItem]? = nil, credential: KittyClipboard.Credential? = nil, live: @escaping () -> Bool,
        completion: @escaping (Bool, @escaping @MainActor (Bool) -> Void) -> Void) {
     self.sessionID = sessionID; self.data = data; self.live = live; self.completion = completion
+    self.credential = credential
     self.items = items ?? [.text(data)]
   }
   package var isLive: Bool { live() }
@@ -163,6 +165,7 @@ package final class ClipboardWriteRequest {
 /// A program's request to read the clipboard with OSC 5522. The host
 /// answers once, on the main thread; a request it drops is refused.
 package final class ClipboardReadRequest {
+  package let credential: KittyClipboard.Credential?
   package let sessionID: UUID
   /// The MIME types asked for, or nil to ask which there are.
   package let types: [String]?
@@ -177,7 +180,7 @@ package final class ClipboardReadRequest {
     live: @escaping () -> Bool = { true },
     send: @escaping (Data) -> Void
   ) {
-    self.sessionID = sessionID; types = read.types; password = read.password
+    self.sessionID = sessionID; types = read.types; password = read.password; credential = read.credential
     self.live = live; self.send = send
   }
   package var isLive: Bool { live() }

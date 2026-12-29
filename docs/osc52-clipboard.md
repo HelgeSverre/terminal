@@ -40,7 +40,7 @@ When the outstanding-request cap is full, decoding retains no output payload.
 
 ## Kitty clipboard protocol (OSC 5522)
 
-OSC 5522 writes go through the same `ClipboardAccess` queue, bounds and
+OSC 5522 writes go through the same `ClipboardAccess` queue and
 ordering as OSC 52 writes, carrying every MIME type the program sent; each
 becomes its pasteboard type (`text/plain` is the string type, others go
 through `UTType`). Unlike OSC 52, OSC 5522 can read. Listing the MIME types on
@@ -63,3 +63,16 @@ dismisses its active prompt, refuses its queued reads, clears any pending paste
 password, and advances to the next waiting session. Reads return at most
 1 MiB in all.
 
+OSC 5522 accepts up to 64 MiB in one assembly, including alias representations,
+and 64 MiB in completed writes awaiting a decision. Up to 32 MIME types and
+aliases share each transfer. A read skips representations exceeding the remaining
+1 MiB allowance. Replies are encoded in 4096-byte chunks within the session
+input budget. OSC 52 retains its separate 1 MiB limit.
+
+Hosts can set `ClipboardAccess.approveProgram` to ask the user to authorize a
+program for the current session and direction. The name is untrusted.
+Only approve after explicit consent. Returning false keeps the host's normal
+policy, including any unconditional write permission. A grant requires the same
+name and password and expires on session cancellation. At most 32 grants are
+kept per session. Replacing the callback clears grants. The password stays in
+memory and is never passed to the prompt. Paste passwords still work once for 30 seconds.

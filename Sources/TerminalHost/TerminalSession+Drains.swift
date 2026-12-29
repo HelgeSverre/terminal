@@ -51,7 +51,7 @@ extension TerminalSession {
     }
     for (requestID, items) in core?.takeClipboardWrites() ?? [] {
       let request = ClipboardWriteRequest(
-        sessionID: clipboardSessionID, data: items.plainText, items: items,
+        sessionID: clipboardSessionID, data: items.plainText, items: items, credential: core?.clipboardCredential(requestID),
         live: { [weak self] in self?.acceptingClipboardRequests == true },
         completion: { [weak self] allowed, completion in
           guard let self else { DispatchQueue.main.async { completion(false) }; return }

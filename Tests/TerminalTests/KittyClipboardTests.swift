@@ -37,7 +37,9 @@ import Testing
     #expect(String(decoding: terminal.takeReplies(), as: UTF8.self) == Self.status("write", "ENOSYS"))
     let chunk = Data(repeating: 65, count: 4096).base64EncodedString()
     terminal.feed(Self.osc("type=write") + String(repeating: Self.osc("type=wdata:mime=\(Self.b64("text/plain"));\(chunk)"), count: 257))
-    #expect(String(decoding: terminal.takeReplies(), as: UTF8.self) == Self.status("write", "EFBIG"), "OSC 52's 1 MiB")
+    terminal.feed(Self.osc("type=wdata"))
+    #expect(core.takeClipboardWrites().first?.items.first?.data.count == 257 * 4096)
+    #expect(KittyClipboard.maximumBytes == 64 * 1024 * 1024)
   }
 
   @Test func readsAreHandedToTheHost() throws {
@@ -45,7 +47,7 @@ import Testing
     terminal.feed(Self.osc("type=read;\(Self.b64("."))") + Self.osc("type=read:pw=\(Self.b64("s3cret")):name=\(Self.b64("Paste event"));\(Self.b64("text/plain image/png"))")
       + Self.osc("type=read:pw=\(Self.b64("nameless"));\(Self.b64("text/plain"))"))
     #expect(terminal.core.takeClipboardReads() == [
-      KittyClipboard.Read(types: nil, password: nil), KittyClipboard.Read(types: ["text/plain", "image/png"], password: "s3cret"),
+      KittyClipboard.Read(types: nil, password: nil), KittyClipboard.Read(types: ["text/plain", "image/png"], password: "s3cret", credential: .init(name: "Paste event", secret: "s3cret")),
       KittyClipboard.Read(types: ["text/plain"], password: nil),
     ], "a password without a name does not count")
     terminal.feed(Self.osc("type=read:loc=primary;\(Self.b64("."))"))
@@ -360,6 +362,31 @@ import Testing
     #expect(await TestEnvironment.wait { line.sent.contains(Self.status("write", "EPERM")) }, "\(line.sent)")
     #expect(pasteboard.string(forType: .string) == "mine")
     _ = view
+  }
+
+  @Test func programApprovalIsConfinedToOneSession() {
+    let board = NSPasteboard(name: .init("terminal-test-\(UUID().uuidString)"))
+    defer { board.releaseGlobally() }
+    let access = ClipboardAccess(writingTo: board, decidingReads: { _, _, answer in answer(.deny) })
+    var asks = 0
+    access.approveProgram = { _, name, direction in
+      asks += 1
+      return name == "editor" && direction == .read
+    }
+    func read(_ session: UUID, secret: String) {
+      let program = KittyClipboard.Credential(name: "editor", secret: secret)
+      let query = KittyClipboard.Read(types: ["text/plain"], password: secret, credential: program)
+      access.read(ClipboardReadRequest(sessionID: session, read: query) { _ in }, from: nil)
+    }
+    let first = UUID()
+    read(first, secret: "a")
+    read(first, secret: "a")
+    #expect(asks == 1)
+    read(first, secret: "b")
+    read(UUID(), secret: "a")
+    access.cancel(sessionID: first)
+    read(first, secret: "a")
+    #expect(asks == 4)
   }
 
   @Test func readingWithoutAskingIsSavedAndOffByDefault() throws {
