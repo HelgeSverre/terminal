@@ -25,8 +25,28 @@ runs:
         if [ ! -x "$binaryen_dir/bin/wasm-opt" ]; then
           mkdir -p "$binaryen_dir"
           archive="$RUNNER_TEMP/binaryen.tar.gz"
-          curl -fsSL --retry 3 -o "$archive" "$BINARYEN_URL"
-          echo "$BINARYEN_SHA256  $archive" | sha256sum --check
+          node -e '
+            const fs = require("fs"), crypto = require("crypto");
+            const [url, out, expected] = process.argv.slice(1);
+            (async () => {
+              let lastErr;
+              for (let attempt = 1; attempt <= 3; attempt++) {
+                try {
+                  const res = await fetch(url, { redirect: "follow" });
+                  if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
+                  const buf = Buffer.from(await res.arrayBuffer());
+                  const actual = crypto.createHash("sha256").update(buf).digest("hex");
+                  if (actual !== expected) throw new Error(`SHA-256 mismatch: expected ${expected}, got ${actual}`);
+                  fs.writeFileSync(out, buf);
+                  return;
+                } catch (err) {
+                  lastErr = err;
+                  if (attempt < 3) await new Promise((r) => setTimeout(r, attempt * 2000));
+                }
+              }
+              throw lastErr;
+            })();
+          ' "$BINARYEN_URL" "$archive" "$BINARYEN_SHA256"
           tar -xzf "$archive" --strip-components=1 -C "$binaryen_dir"
           rm -f "$archive"
         fi
