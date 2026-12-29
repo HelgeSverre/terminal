@@ -1352,15 +1352,11 @@ package final class TerminalEmulator {
   // Rebuild if reflow/prototype changes or eviction removes an extremum/tail.
   // At most 256 entries; no cached rows, cells or per-history-row metadata.
   var virtualOriginCache: VirtualOriginCache?
-  struct RowSnapshotCacheKey: Hashable {
-    let id: UInt64
-    let revision: UInt64
-  }
   struct RowSnapshotCache {
     var paletteRevision: UInt64 = 0
     var columns: Int = 0
     var documentGeneration = UUID()
-    var rows: [RowSnapshotCacheKey: RowSnapshot] = [:]
+    var rows: [UInt64: RowSnapshot] = [:]
   }
   @exclusivity(unchecked) var rowSnapshotCache = RowSnapshotCache()
   /// Mode 2027. Set: a grapheme cluster, such as an emoji with a skin tone,

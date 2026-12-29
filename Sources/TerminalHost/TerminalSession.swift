@@ -157,6 +157,8 @@ public final class TerminalSession: @unchecked Sendable {
   var configuration = TerminalSessionConfiguration()
   var imageCache: [ImageKey: ImagePixels] = [:]
   var publishScheduled = false
+  var publishTicket: UInt64 = 0
+  var keyResponse = KeyResponseWindow()
   var lastPublishUptime: UInt64 = 0
   static let publishIntervalNanoseconds: UInt64 = 8_000_000
   var mainDelivery = MainDeliveryState()
@@ -528,6 +530,7 @@ public final class TerminalSession: @unchecked Sendable {
     streamStatistics?.pumpTurns += 1
     var complete = true
     var publishNeeded = true
+    var interactiveOutput = false
     switch event {
     case .output(let bytes, let offset):
       guard writeBytes < 3 * 1024 * 1024 else {
@@ -548,6 +551,7 @@ public final class TerminalSession: @unchecked Sendable {
       bytesParsed += UInt64(used)
       if used > 0 {
         lastParseNs = DispatchTime.now().uptimeNanoseconds
+        interactiveOutput = keyResponse.consume(at: lastParseNs, bytes: used)
         recoveryDidChange(at: lastParseNs)
       }
       drainReplies()
@@ -600,6 +604,7 @@ public final class TerminalSession: @unchecked Sendable {
       // unknown physical key). Only bytes accepted for PTY delivery are a
       // semantic edit that retires the owner-held selection.
       if accepted && writeID != writesBefore && key != 2 && event != 2, let core {
+        if key != 1 { keyResponse.record(at: DispatchTime.now().uptimeNanoseconds) }
         if clearSelectionForAcceptedInput(core) { publishNeeded = true }
       }
       if accepted && key != 2 && event != 2 && configuration.followTailOnInput, core?.followTail() == true {
@@ -630,6 +635,7 @@ public final class TerminalSession: @unchecked Sendable {
       release(cost)
       if !accepted { report("Input rejected by encoding policy") }
       if accepted && writeID != writesBefore && input.isKeyAction, let core {
+        keyResponse.record(at: DispatchTime.now().uptimeNanoseconds)
         if clearSelectionForAcceptedInput(core) { publishNeeded = true }
       }
       if accepted && input.isKeyAction && configuration.followTailOnInput, core?.followTail() == true {
@@ -871,7 +877,7 @@ public final class TerminalSession: @unchecked Sendable {
     }
     flush()
     updateReadInterest()
-    if publishNeeded { schedulePublish() }
+    if publishNeeded { schedulePublish(interactive: interactiveOutput) }
     scheduleOwner()
   }
   package func semanticProbe(_ completion: @escaping @MainActor (Double) -> Void) {

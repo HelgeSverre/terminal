@@ -46,16 +46,26 @@ extension TerminalSession {
   /// Leading-edge publish throttle: publishes immediately when the session has
   /// been quiet for at least 8 ms (so idle keystrokes do not wait on a timer),
   /// and coalesces rapid output to at most one snapshot every 8 ms.
-  func schedulePublish() {
-    guard !publishScheduled else { return }
+  func schedulePublish(interactive: Bool = false) {
     let now = DispatchTime.now().uptimeNanoseconds
+    // One early delivery per accepted key. Keep a lower bound even during
+    // auto-repeat and retire an outstanding timer before bypassing it.
+    if interactive, now &- lastPublishUptime >= 4_000_000 {
+      publishTicket &+= 1
+      publishScheduled = false
+      publish()
+      return
+    }
+    guard !publishScheduled else { return }
     if lastPublishUptime == 0 || now &- lastPublishUptime >= Self.publishIntervalNanoseconds {
       publish()
       return
     }
     let remaining = Self.publishIntervalNanoseconds - (now &- lastPublishUptime)
     publishScheduled = true
+    let ticket = publishTicket
     queue.asyncAfter(deadline: .now() + .nanoseconds(Int(remaining))) { [self] in
+      guard ticket == publishTicket else { return }
       publishScheduled = false
       publish()
     }

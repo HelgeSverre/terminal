@@ -249,8 +249,10 @@ extension TerminalEmulator {
     for row in presentationRows {
       guard row.count == columns else { return (nil, "Invalid snapshot dimensions or palette") }
       if row.id != 0 {
-        let key = RowSnapshotCacheKey(id: row.id, revision: row.revision)
-        if let cached = rowSnapshotCache.rows[key] {
+        // Only the most recent revision is reusable. Updating a fixed set
+        // of rows no longer fills and periodically rebuilds the dictionary.
+        let key = row.id
+        if let cached = rowSnapshotCache.rows[key], cached.revision == row.revision {
           if cached.soft_wrapped == row.softWrapped {
             rows.append(cached)
           } else {
@@ -273,7 +275,7 @@ extension TerminalEmulator {
     if rowSnapshotCache.rows.count > cacheLimit {
       rowSnapshotCache.rows.removeAll(keepingCapacity: true)
       for row in rows where row.id != 0 {
-        rowSnapshotCache.rows[RowSnapshotCacheKey(id: row.id, revision: row.revision)] = row
+        rowSnapshotCache.rows[row.id] = row
       }
     }
     let highlights = visibleSearchHighlights(in: selected.rows, offset: selected.offset)
