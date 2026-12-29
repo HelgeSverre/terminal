@@ -181,6 +181,7 @@ jobs:
             wasm-v1-swift6.4.4-
       - uses: ./.github/actions/wasm-toolchain
       - name: Build, guard, optimize, and verify TerminalWasm.wasm
+        shell: bash
         run: |
           set -euo pipefail
           map_path="$PWD/target/swiftpm/wasm/release/TerminalWasm.map"

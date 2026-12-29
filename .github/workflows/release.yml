@@ -203,6 +203,7 @@ jobs:
           node-version: "22"
       - uses: ./.github/actions/wasm-toolchain
       - name: Build, optimize, verify, and package @helgesverre/terminal-wasm
+        shell: bash
         env:
           RELEASE_VERSION: ${{ needs.build.outputs.version }}
         run: |
@@ -281,6 +282,7 @@ jobs:
           name: wasm-release
           path: dist/wasm-package
       - name: Attach Wasm release archive to GitHub Release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ needs.build.outputs.version }}
