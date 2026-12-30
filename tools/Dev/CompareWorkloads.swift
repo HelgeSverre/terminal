@@ -2,9 +2,9 @@ import Darwin
 import Foundation
 
 /// Shared terminal-launching definitions for multi-terminal benchmarks
-/// (Terminal, Ghostty, Kitty, Alacritty, WezTerm, iTerm2).
+/// (Terminal, Ghostty, Witty, Kitty, Alacritty, WezTerm, iTerm2).
 enum BenchTarget {
-  static let allOrder = ["terminal", "ghostty", "kitty", "alacritty", "wezterm", "iterm2"]
+  static let allOrder = ["terminal", "ghostty", "witty", "kitty", "alacritty", "wezterm", "iterm2"]
 
   struct Target {
     let name: String
@@ -17,6 +17,7 @@ enum BenchTarget {
   static let targets: [Target] = [
     Target(name: "terminal", bundle: Repository.path("dist/Terminal.app"), binary: "Terminal", sharesInstance: false),
     Target(name: "ghostty", bundle: "/Applications/Ghostty.app", binary: "ghostty", sharesInstance: false),
+    Target(name: "witty", bundle: "/Applications/Witty.app", binary: "witty", sharesInstance: false),
     Target(name: "kitty", bundle: "/Applications/kitty.app", binary: "kitty", sharesInstance: false),
     Target(name: "alacritty", bundle: "/Applications/Alacritty.app", binary: "alacritty", sharesInstance: false),
     Target(name: "wezterm", bundle: "/Applications/WezTerm.app", binary: "wezterm-gui", sharesInstance: false),
@@ -108,7 +109,8 @@ enum BenchTarget {
       return ([executable, "--columns", "\(columns)", "--rows", "\(rows)", "--font-size", "13",
                "--history-limit", "\(historyLines)", "--history-byte-limit", "\(bytes)",
                "--exit-after-command", "--execute"] + driver, [:])
-    case "ghostty":
+    case "ghostty", "witty":
+      // Witty is a fork of Ghostty and reads the same settings.
       return ([executable, "--config-default-files=false", "--config-file=\(configs.ghostty)", "-e"] + driver, [:])
     case "kitty":
       let cmd = [executable, "--config", "NONE", "--session", "none"]
@@ -133,7 +135,7 @@ enum BenchTarget {
   }
 }
 
-/// Compares real-world workloads across Terminal, Ghostty, Kitty, Alacritty, WezTerm and iTerm2:
+/// Compares real-world workloads across Terminal, Ghostty, Witty, Kitty, Alacritty, WezTerm and iTerm2:
 /// 1. Primary-screen scrollback flood (history retention & eviction)
 /// 2. 60 Hz incremental TUI load on a large 160x48 grid (CPU % & footprint)
 /// 3. Memory at scale: idle -> 50k colored/Unicode lines -> post-clear (\033[3J)

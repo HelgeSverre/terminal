@@ -41,6 +41,10 @@ struct Terminal {
       Terminal(name: "ghostty", executable: "/Applications/Ghostty.app/Contents/MacOS/ghostty", bare: ghostty) {
         ghostty + ["-e", $0, $1]
       },
+      // Witty is a fork of Ghostty and takes its settings and arguments.
+      Terminal(name: "witty", executable: "/Applications/Witty.app/Contents/MacOS/witty", bare: ghostty) {
+        ghostty + ["-e", $0, $1]
+      },
       Terminal(name: "kitty", executable: "/Applications/kitty.app/Contents/MacOS/kitty", bare: kitty) {
         kitty + [$0, $1]
       },

@@ -1,6 +1,7 @@
 import Foundation
 
-/// Compares PTY throughput of the optimized local app with Ghostty and Kitty.
+/// Compares PTY throughput of the optimized local app with Ghostty, Kitty
+/// and, when it is installed, Witty.
 ///
 /// The contract is fixed: the installed reference terminals, two opposite
 /// orders, one driver, bundles copied aside before the first launch so that
@@ -8,10 +9,19 @@ import Foundation
 enum CompareTerminals {
   static let command = Command(
     name: "compare-terminals", usage: "NEW_REPORT_DIRECTORY",
-    summary: "Measure PTY throughput of dist/Terminal.app, Ghostty and Kitty in both orders (BENCH_BYTES, BENCH_RUNS).",
+    summary: "Measure PTY throughput of dist/Terminal.app, Ghostty, Witty and Kitty in both orders (BENCH_BYTES, BENCH_RUNS).",
     run: run)
 
-  static let orders = [["terminal", "ghostty", "kitty"], ["kitty", "ghostty", "terminal"]]
+  /// The reference bundles. Witty, a fork of Ghostty that takes Ghostty's
+  /// settings, is measured when it is installed; the others are required.
+  static let bundles = ["ghostty": "/Applications/Ghostty.app", "witty": "/Applications/Witty.app",
+                        "kitty": "/Applications/kitty.app"]
+  static var orders: [[String]] {
+    let installed = ["terminal", "ghostty", "witty", "kitty"].filter {
+      $0 != "witty" || FileManager.default.fileExists(atPath: bundles["witty"]!)
+    }
+    return [installed, installed.reversed()]
+  }
 
   /// Ghostty's launch settings: the same font and cell grid as the other two.
   static let ghosttyConfiguration = """
@@ -133,6 +143,7 @@ enum CompareTerminals {
         let executables = try freezeApps(into: temporary)
         result["ghostty_version"] = try host(executables["ghostty"]!, "+version")
         result["kitty_version"] = try host(executables["kitty"]!, "--version")
+        if let witty = executables["witty"] { result["witty_version"] = try host(witty, "+version") }
         let configuration = output + "/ghostty.conf"
         try CompareTerminals.ghosttyConfiguration.write(toFile: configuration, atomically: true, encoding: .utf8)
         for (index, order) in CompareTerminals.orders.enumerated() {
@@ -145,8 +156,9 @@ enum CompareTerminals {
     /// hash is taken before and after the copy: an app rebuilt in between is
     /// not a measurement target.
     private mutating func freezeApps(into temporary: String) throws -> [String: String] {
-      let bundles = [("terminal", Repository.path("dist/Terminal.app")), ("ghostty", "/Applications/Ghostty.app"),
-                     ("kitty", "/Applications/kitty.app")]
+      let bundles = CompareTerminals.orders[0].map {
+        ($0, CompareTerminals.bundles[$0] ?? Repository.path("dist/Terminal.app"))
+      }
       var executables: [String: String] = [:]
       apps = [:]
       for (name, bundle) in bundles {
@@ -260,7 +272,7 @@ enum CompareTerminals {
     case "terminal":
       return [executable, "--columns", "100", "--rows", "30", "--font-size", "14", "--history-limit", "10000",
               "--exit-after-command", "--execute"] + driver
-    case "ghostty":
+    case "ghostty", "witty":
       return [executable, "--config-default-files=false", "--config-file=\(configuration)", "-e"] + driver
     case "kitty":
       return [executable, "--config", "NONE", "--session", "none"]

@@ -32,12 +32,13 @@ enum Benchmarks {
     let title: String
     let bundle: String
     /// The Homebrew cask whose version is taken as the latest release. Apple
-    /// Terminal has none: it comes with macOS.
+    /// Terminal has none: it comes with macOS. Witty has none either.
     let cask: String?
   }
 
   static let references = [
     Reference(name: "ghostty", title: "Ghostty", bundle: "/Applications/Ghostty.app", cask: "ghostty"),
+    Reference(name: "witty", title: "Witty", bundle: "/Applications/Witty.app", cask: nil),
     Reference(name: "kitty", title: "Kitty", bundle: "/Applications/kitty.app", cask: "kitty"),
     Reference(name: "alacritty", title: "Alacritty", bundle: "/Applications/Alacritty.app", cask: "alacritty"),
     Reference(name: "wezterm", title: "WezTerm", bundle: "/Applications/WezTerm.app", cask: "wezterm"),
@@ -448,7 +449,7 @@ enum Benchmarks {
     for reference in references {
       guard let version = versions[reference.name] else { continue }
       lines.append("| \(reference.title) | \(version["installed"] ?? "") "
-        + "| \(version["latest"] ?? "comes with macOS") |")
+        + "| \(version["latest"] ?? (reference.name == "witty" ? "not checked: no cask" : "comes with macOS")) |")
     }
     lines += [
       "",
