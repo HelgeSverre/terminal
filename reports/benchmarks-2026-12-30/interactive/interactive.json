@@ -1,0 +1,150 @@
+{
+  "apps": {
+    "alacritty": {
+      "key_to_photon": {
+        "attempts": 50,
+        "p50_ms": 9.385125,
+        "p95_ms": 14.701958,
+        "samples": 50
+      },
+      "resize_reflow": {
+        "p50_ms": 39.8845,
+        "p95_ms": 52.192667,
+        "samples": 6
+      },
+      "scroll_smoothness": {
+        "cpu_percent": 0.0,
+        "distinct_frames": 1,
+        "dropped_over_16_7ms": 0,
+        "effective_fps": 0.25,
+        "p50_delta_ms": 0.0,
+        "p95_delta_ms": 0.0
+      }
+    },
+    "ghostty": {
+      "key_to_photon": {
+        "attempts": 50,
+        "p50_ms": 11.28775,
+        "p95_ms": 24.542291,
+        "samples": 50
+      },
+      "resize_reflow": {
+        "p50_ms": 47.938166,
+        "p95_ms": 52.190625,
+        "samples": 6
+      },
+      "scroll_smoothness": {
+        "cpu_percent": 17.75,
+        "distinct_frames": 478,
+        "dropped_over_16_7ms": 1,
+        "effective_fps": 119.5,
+        "p50_delta_ms": 8.262125,
+        "p95_delta_ms": 10.420208
+      }
+    },
+    "iterm2": {
+      "key_to_photon": {
+        "attempts": 50,
+        "p50_ms": 17.468042,
+        "p95_ms": 27.085958,
+        "samples": 50
+      },
+      "resize_reflow": {
+        "p50_ms": 0.0,
+        "p95_ms": 0.0,
+        "samples": 0
+      },
+      "scroll_smoothness": {
+        "cpu_percent": 31.500000000000007,
+        "distinct_frames": 310,
+        "dropped_over_16_7ms": 16,
+        "effective_fps": 77.5,
+        "p50_delta_ms": 8.352333,
+        "p95_delta_ms": 16.887416
+      }
+    },
+    "kitty": {
+      "key_to_photon": {
+        "attempts": 50,
+        "p50_ms": 10.164167,
+        "p95_ms": 18.165667,
+        "samples": 50
+      },
+      "resize_reflow": {
+        "p50_ms": 137.340875,
+        "p95_ms": 138.062625,
+        "samples": 6
+      },
+      "scroll_smoothness": {
+        "cpu_percent": 18.25,
+        "distinct_frames": 351,
+        "dropped_over_16_7ms": 74,
+        "effective_fps": 87.75,
+        "p50_delta_ms": 9.429458,
+        "p95_delta_ms": 18.932167
+      }
+    },
+    "terminal": {
+      "key_to_photon": {
+        "attempts": 50,
+        "p50_ms": 15.424792,
+        "p95_ms": 21.275041,
+        "samples": 50
+      },
+      "resize_reflow": {
+        "p50_ms": 6.926167,
+        "p95_ms": 50.329417,
+        "samples": 6
+      },
+      "scroll_smoothness": {
+        "cpu_percent": 35.25,
+        "distinct_frames": 476,
+        "dropped_over_16_7ms": 3,
+        "effective_fps": 119.0,
+        "p50_delta_ms": 8.282208,
+        "p95_delta_ms": 10.508416
+      }
+    },
+    "wezterm": {
+      "key_to_photon": {
+        "attempts": 50,
+        "p50_ms": 31.477,
+        "p95_ms": 33.486917,
+        "samples": 50
+      },
+      "resize_reflow": {
+        "p50_ms": 182.280208,
+        "p95_ms": 190.411167,
+        "samples": 6
+      },
+      "scroll_smoothness": {
+        "cpu_percent": 0.0,
+        "distinct_frames": 1,
+        "dropped_over_16_7ms": 0,
+        "effective_fps": 0.25,
+        "p50_delta_ms": 0.0,
+        "p95_delta_ms": 0.0
+      }
+    },
+    "witty": {
+      "key_to_photon": {
+        "attempts": 50,
+        "p50_ms": 15.904834,
+        "p95_ms": 18.968166,
+        "samples": 50
+      },
+      "resize_reflow": {
+        "error": "witty AX window not accessible"
+      },
+      "scroll_smoothness": {
+        "cpu_percent": 18.999999999999996,
+        "distinct_frames": 160,
+        "dropped_over_16_7ms": 154,
+        "effective_fps": 40.0,
+        "p50_delta_ms": 24.992125,
+        "p95_delta_ms": 33.233042
+      }
+    }
+  },
+  "skipped": {}
+}
