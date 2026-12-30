@@ -26,13 +26,14 @@ enum BenchTarget {
 
   struct PreparedConfigs {
     let ghostty: String
+    let witty: String
     let alacritty: String
     let wezterm: String
   }
 
   static func writeConfigs(into directory: String, columns: Int, rows: Int, historyLines: Int) throws -> PreparedConfigs {
     let ghosttyPath = directory + "/ghostty.conf"
-    try """
+    let ghosttySettings = """
       config-default-files = false
       font-family = Obel Mono
       font-size = 13
@@ -49,7 +50,10 @@ enum BenchTarget {
       quit-after-last-window-closed = true
       window-save-state = never
 
-      """.write(toFile: ghosttyPath, atomically: true, encoding: .utf8)
+      """
+    try ghosttySettings.write(toFile: ghosttyPath, atomically: true, encoding: .utf8)
+    let wittyPath = directory + "/witty.conf"
+    try wittySettings(fromGhostty: ghosttySettings).write(toFile: wittyPath, atomically: true, encoding: .utf8)
 
     let alacrittyPath = directory + "/alacritty.toml"
     try """
@@ -77,7 +81,18 @@ enum BenchTarget {
 
       """.write(toFile: weztermPath, atomically: true, encoding: .utf8)
 
-    return PreparedConfigs(ghostty: ghosttyPath, alacritty: alacrittyPath, wezterm: weztermPath)
+    return PreparedConfigs(ghostty: ghosttyPath, witty: wittyPath, alacritty: alacrittyPath, wezterm: weztermPath)
+  }
+
+  /// Witty forked from Ghostty before the scrollback limit was split into
+  /// lines and bytes: it knows one limit, in bytes, and puts a dialog over
+  /// the window for a setting it does not know. Its history is therefore
+  /// bounded by the byte limit alone.
+  static func wittySettings(fromGhostty settings: String) -> String {
+    settings.split(separator: "\n", omittingEmptySubsequences: false).compactMap { line in
+      line.hasPrefix("scrollback-limit-lines") ? nil
+        : line.replacingOccurrences(of: "scrollback-limit-bytes", with: "scrollback-limit")
+    }.joined(separator: "\n")
   }
 
   static func kittySettings(columns: Int, rows: Int, historyLines: Int) -> [(String, String)] {
@@ -110,8 +125,8 @@ enum BenchTarget {
                "--history-limit", "\(historyLines)", "--history-byte-limit", "\(bytes)",
                "--exit-after-command", "--execute"] + driver, [:])
     case "ghostty", "witty":
-      // Witty is a fork of Ghostty and reads the same settings.
-      return ([executable, "--config-default-files=false", "--config-file=\(configs.ghostty)", "-e"] + driver, [:])
+      let settings = name == "witty" ? configs.witty : configs.ghostty
+      return ([executable, "--config-default-files=false", "--config-file=\(settings)", "-e"] + driver, [:])
     case "kitty":
       let cmd = [executable, "--config", "NONE", "--session", "none"]
         + kittySettings(columns: columns, rows: rows, historyLines: historyLines).flatMap { ["--override", "\($0)=\($1)"] }

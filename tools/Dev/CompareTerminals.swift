@@ -146,6 +146,8 @@ enum CompareTerminals {
         if let witty = executables["witty"] { result["witty_version"] = try host(witty, "+version") }
         let configuration = output + "/ghostty.conf"
         try CompareTerminals.ghosttyConfiguration.write(toFile: configuration, atomically: true, encoding: .utf8)
+        try BenchTarget.wittySettings(fromGhostty: CompareTerminals.ghosttyConfiguration)
+          .write(toFile: output + "/witty.conf", atomically: true, encoding: .utf8)
         for (index, order) in CompareTerminals.orders.enumerated() {
           try measure(order, trial: index + 1, executables: executables, driver: driver, configuration: configuration)
         }
@@ -272,8 +274,12 @@ enum CompareTerminals {
     case "terminal":
       return [executable, "--columns", "100", "--rows", "30", "--font-size", "14", "--history-limit", "10000",
               "--exit-after-command", "--execute"] + driver
-    case "ghostty", "witty":
+    case "ghostty":
       return [executable, "--config-default-files=false", "--config-file=\(configuration)", "-e"] + driver
+    case "witty":
+      // Beside Ghostty's settings, without the two Witty does not know.
+      let settings = (configuration as NSString).deletingLastPathComponent + "/witty.conf"
+      return [executable, "--config-default-files=false", "--config-file=\(settings)", "-e"] + driver
     case "kitty":
       return [executable, "--config", "NONE", "--session", "none"]
         + kittySettings.flatMap { ["--override", "\($0)=\($1)"] } + driver
